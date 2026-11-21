@@ -45,6 +45,34 @@ their reachable HTTPS origin. Localhost works only when the recipient can reach 
 to the frontend's externally reachable origin (for example, `https://app.example.com`); it falls
 back to `APP_URL` when omitted.
 
+## Unified local stack
+
+From this repository, with sibling `ptr-frontend` and `ptr-admin` checkouts present, create a
+private `.env` from `.env.example` and set real `OPENAI_API_KEY` and `OPENAI_MODEL` values plus
+the required local credentials. Only backend and its one-shot migration load this file; the
+portal receives only the server-side `API_KEY` needed by its proxy. Do not commit `.env`.
+
+```bash
+docker compose -f docker-compose.local.yml config --quiet
+docker compose -f docker-compose.local.yml up -d --build --wait
+docker compose -f docker-compose.local.yml ps -a
+```
+
+The stack uses the `ptr-local` project and builds all three applications from their existing
+Dockerfiles. PostgreSQL and Redis remain on the private Compose network with persistent named
+volumes. The production-mode migration must exit successfully before the backend starts; portal
+and admin wait for backend health. Host endpoints are backend `http://localhost:3300/health`,
+portal `http://localhost:4300`, admin `http://localhost:4301/nginx-health`, and the local mailbox
+`http://localhost:3400/api/messages`. The admin's `runtime-config.js` points to port 3300.
+Backend email links point to port 4300, and outbound Resend calls are routed only to the local
+mailbox. The mailbox retains message bodies and verification links in memory, so treat its API as
+sensitive and keep it bound to loopback. The backend alone has the full `.env`; its container
+service hosts, mail route, URLs, and production CORS origins are overridden for this stack.
+
+To stop without deleting database or Redis data, run
+`docker compose -f docker-compose.local.yml down` (never add `-v` unless data loss is intended).
+Ports 3300, 4300, 4301, and 3400 must be free before startup.
+
 The unified scheduler runs every five minutes. Daily digests are due every calendar day at 09:00
 in each user's timezone; weekly digests are due Friday at 14:00. Both verified email and completed
 onboarding are required for normal scheduled delivery.
