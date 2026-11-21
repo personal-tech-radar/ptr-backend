@@ -116,7 +116,11 @@ describe('AiAnalysisService', () => {
     it('skips a non-English article before full analysis', async () => {
       mockAnalysisRepo.findOne.mockResolvedValue(null);
       mockOpenAi.chat.completions.create.mockResolvedValueOnce(
-        openAiResponse({ isEnglish: false, isPotentiallyRelevant: true, shortReason: 'other language' }),
+        openAiResponse({
+          isEnglish: false,
+          isPotentiallyRelevant: true,
+          shortReason: 'other language',
+        }),
       );
 
       await service.analyzeArticle(articleId);
@@ -124,7 +128,10 @@ describe('AiAnalysisService', () => {
       expect(mockAnalysisRepo.save).toHaveBeenCalledWith(
         expect.objectContaining({ preScreenIsRelevant: false, preScreenReason: 'non_english' }),
       );
-      expect(mockArticlesService.updateStatus).toHaveBeenCalledWith(articleId, ArticleStatus.SKIPPED);
+      expect(mockArticlesService.updateStatus).toHaveBeenCalledWith(
+        articleId,
+        ArticleStatus.SKIPPED,
+      );
       expect(mockOpenAi.chat.completions.create).toHaveBeenCalledTimes(1);
     });
 
@@ -165,10 +172,41 @@ describe('AiAnalysisService', () => {
       await service.analyzeArticle(articleId);
 
       expect(mockOpenAi.chat.completions.create).toHaveBeenCalledTimes(1);
+      expect(mockContentStreamQueryService.findAll).not.toHaveBeenCalled();
       expect(mockDataSource.transaction).not.toHaveBeenCalled();
       expect(mockArticlesService.updateStatus).toHaveBeenCalledWith(
         articleId,
         ArticleStatus.SKIPPED,
+      );
+    });
+
+    it('accepts a taxonomy-relevant article even when no legacy stream fits', async () => {
+      mockAnalysisRepo.findOne.mockResolvedValue(null);
+      mockAnalysisRepo.save.mockResolvedValue({
+        id: 'aa-1',
+        articleId,
+        preScreenIsRelevant: true,
+        fullAnalysisAt: null,
+      });
+      mockPreScreen(true, 'Matches Kubernetes');
+      mockFullAnalysis({ mainStreamKey: '', secondaryStreamKeys: [] });
+
+      await service.analyzeArticle(articleId);
+
+      const preScreenCalls = mockOpenAi.chat.completions.create.mock.calls as unknown as Array<
+        [{ messages: { content: string }[] }]
+      >;
+      const preScreenRequest = preScreenCalls[0][0];
+      expect(preScreenRequest.messages[1].content).not.toContain('Supported streams:');
+      expect(mockContentStreamQueryService.findAll).not.toHaveBeenCalled();
+      expect(mockManager.save).toHaveBeenCalledWith(
+        ArticleAnalysis,
+        expect.objectContaining({ shortSummary: 'summary', mainStreamId: null }),
+      );
+      expect(mockManager.save).not.toHaveBeenCalledWith(ArticleStream, expect.anything());
+      expect(mockArticlesService.updateStatus).toHaveBeenCalledWith(
+        articleId,
+        ArticleStatus.ANALYZED,
       );
     });
 

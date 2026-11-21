@@ -135,7 +135,6 @@ export class AiAnalysisService implements OnModuleInit {
         article.title,
         article.summaryFromFeed,
         undefined,
-        undefined,
         article.rawContent,
       );
 
@@ -192,8 +191,10 @@ export class AiAnalysisService implements OnModuleInit {
   async preAnalyzeArticle(
     articleId: string,
     requiredTaxonomyName?: string,
-    requiredStreamKey?: string,
+    _requiredStreamKey?: string,
   ): Promise<ArticleAnalysis> {
+    // Keep the legacy caller signature, but streams no longer gate pre-screen eligibility.
+    void _requiredStreamKey;
     const existing = await this.analysisRepo.findOne({ where: { articleId } });
     if (existing) return existing;
 
@@ -202,7 +203,6 @@ export class AiAnalysisService implements OnModuleInit {
       article.title,
       article.summaryFromFeed,
       requiredTaxonomyName,
-      requiredStreamKey,
       article.rawContent,
     );
 
@@ -424,35 +424,30 @@ export class AiAnalysisService implements OnModuleInit {
     title: string,
     summaryFromFeed: string | null,
     requiredTaxonomyName?: string,
-    requiredStreamKey?: string,
     rawContent?: string | null,
   ): Promise<PreAnalysisResult> {
     const model = process.env.OPENAI_MODEL || 'gpt-4o-mini';
 
-    const [taxonomy, streams] = await Promise.all([
-      this.technologyInterestQueryService.findAllActive(),
-      this.contentStreamQueryService.findAll(),
-    ]);
+    const taxonomy = await this.technologyInterestQueryService.findAllActive();
 
     const userContent = [
       `Title: ${title}`,
       summaryFromFeed ? `Description: ${summaryFromFeed.slice(0, 500)}` : null,
-      rawContent ? `Article content excerpt:\n${rawContent.replace(/<[^>]+>/g, ' ').slice(0, 6000)}` : null,
-      `Supported streams: ${requiredStreamKey ?? streams.map((stream) => stream.key).join(', ')}`,
-      `Technologies: ${
-        requiredTaxonomyName ??
-        taxonomy
-          .filter((item) => item.kind === TechnologyInterestKind.TECHNOLOGY)
-          .map((item) => item.name)
-          .join(', ')
-      }`,
-      `Interests: ${
-        requiredTaxonomyName ??
-        taxonomy
-          .filter((item) => item.kind === TechnologyInterestKind.INTEREST)
-          .map((item) => item.name)
-          .join(', ')
-      }`,
+      rawContent
+        ? `Article content excerpt:\n${rawContent.replace(/<[^>]+>/g, ' ').slice(0, 6000)}`
+        : null,
+      requiredTaxonomyName
+        ? `Required technology or interest: ${requiredTaxonomyName}`
+        : `Technologies: ${taxonomy
+            .filter((item) => item.kind === TechnologyInterestKind.TECHNOLOGY)
+            .map((item) => item.name)
+            .join(', ')}`,
+      requiredTaxonomyName
+        ? null
+        : `Interests: ${taxonomy
+            .filter((item) => item.kind === TechnologyInterestKind.INTEREST)
+            .map((item) => item.name)
+            .join(', ')}`,
     ]
       .filter(Boolean)
       .join('\n');

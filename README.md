@@ -108,14 +108,18 @@ The fixed streams are `releases_and_changes`, `security`, `industry_pulse`,
 
 ## Global analysis and personalization
 
-Every publication is stored globally. Pre-analysis accepts an article only when it matches at
-least one supported stream and at least one catalog technology or interest. A rejected pre-analysis
+Every publication is stored globally. Pre-analysis accepts an English article when it matches at
+least one catalog technology or interest; a stream match is not required. A rejected pre-analysis
 is retained with `skipped` status. Full LLM analysis runs globally at most once and stores quality,
 taxonomy, streams, primary stream, normalized difficulty (`beginner`, `intermediate`, `advanced`),
 short and long summaries, and release/security metadata. `shortSummary` is used in feeds and
 digests; `longSummary` is a grounded three-paragraph article-page explanation. Existing analyses
 were backfilled from their short summaries by migration. Historical `architect` difficulty values
 migrate to `advanced`.
+
+The five legacy stream classifications remain a compatibility projection in full-analysis records
+and existing feed/API responses; they do not determine pre-screen eligibility. Article summaries
+remain global rather than being labeled Discover or Protect at analysis time.
 
 For enrichment, the model receives the current taxonomy catalog and article content where available.
 Signals resolve to existing canonical technology/interest entries or aliases, with bounded similarity
