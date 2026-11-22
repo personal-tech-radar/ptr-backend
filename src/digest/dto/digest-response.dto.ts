@@ -4,6 +4,7 @@ import { ArticleResponseDto } from '../../articles/dto/article-response.dto';
 import { ScoringResultBreakdown } from '../../scoring/scoring.types';
 import { Digest, DigestDeliveryMode, DigestStatus, DigestType } from '../entities/digest.entity';
 import { DigestItem } from '../entities/digest-item.entity';
+import { DigestDirection } from '../entities/digest-item.entity';
 
 export class DigestResponseDto {
   @ApiProperty()
@@ -86,6 +87,9 @@ export class DigestItemResponseDto {
 
   @ApiPropertyOptional({ description: 'Ranking score breakdown for this item, if recorded' })
   scoreBreakdown: ScoringResultBreakdown | null;
+
+  @ApiPropertyOptional({ enum: DigestDirection, nullable: true })
+  direction: DigestDirection | null;
 }
 
 export class DigestDetailResponseDto extends DigestResponseDto {
@@ -140,6 +144,7 @@ function toDigestItemResponseDto(item: DigestItem): DigestItemResponseDto {
     },
     position: item.position,
     scoreBreakdown: item.scoreBreakdown,
+    direction: item.direction,
   };
 }
 

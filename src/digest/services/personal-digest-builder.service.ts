@@ -17,6 +17,7 @@ import {
 import { SourceIngestionAttempt } from '../../sources/entities/source-ingestion-attempt.entity';
 import { Source, SourceStatus, SourceType } from '../../sources/entities/source.entity';
 import { TechnologyInterestKind } from '../../taxonomy/entities/technology-interest.entity';
+import { TechnologyInterestQueryService } from '../../taxonomy/services/technology-interest-query.service';
 import { PersonalArticleLinkContext } from '../../user-actions/entities/personal-article-link.entity';
 import { PermanentArticleActionType } from '../../user-actions/entities/permanent-article-action.entity';
 import { PermanentArticleActionService } from '../../user-actions/services/permanent-article-action.service';
@@ -28,7 +29,7 @@ import {
   PersonalDigestConfig,
   PersonalDigestScoredCandidate,
 } from '../digest.types';
-import { DigestItem } from '../entities/digest-item.entity';
+import { DigestDirection, DigestItem } from '../entities/digest-item.entity';
 import { DigestStreamPage } from '../entities/digest-stream-page.entity';
 import { Digest, DigestDeliveryMode, DigestStatus, DigestType } from '../entities/digest.entity';
 import { AiDigestService } from './ai-digest.service';
@@ -39,7 +40,7 @@ import {
 } from './email-template.service';
 
 const CONFIG: Record<DigestType, PersonalDigestConfig> = {
-  [DigestType.DAILY]: { periodHours: 24, articlesPerStream: 2, subjectSuffix: 'Daily Brief' },
+  [DigestType.DAILY]: { periodHours: 24, articlesPerStream: 3, subjectSuffix: 'Daily Brief' },
   [DigestType.WEEKLY]: { periodHours: 168, articlesPerStream: 3, subjectSuffix: 'Weekly Brief' },
 };
 
@@ -68,6 +69,7 @@ export class PersonalDigestBuilderService {
     private readonly aiDigestService: AiDigestService,
     private readonly emailTemplateService: EmailTemplateService,
     private readonly metricsService: MetricsService,
+    private readonly technologyInterestQueryService: TechnologyInterestQueryService,
   ) {}
 
   async buildForUser(
@@ -100,10 +102,13 @@ export class PersonalDigestBuilderService {
     });
     const periodStart = previous?.sentAt && previous.sentAt > capStart ? previous.sentAt : capStart;
     const candidates = await this.fetchCandidates(periodStart, periodEnd);
-    const scored = (await this.scoreForUser(user.id, candidates))
+    const scored = (await this.scoreForUser(user.id, candidates, type === DigestType.DAILY))
       .filter((item) => item.result.eligible)
       .sort((a, b) => b.result.score - a.result.score);
-    const selected = this.selectByPrimaryStream(scored, config.articlesPerStream);
+    const selected =
+      type === DigestType.DAILY
+        ? await this.selectDaily(scored, config.articlesPerStream, user.id)
+        : this.selectByPrimaryStream(scored, config.articlesPerStream);
     const statistics = await this.buildStatistics(periodStart, periodEnd, selected.length);
 
     if (selected.length === 0) {
@@ -147,6 +152,8 @@ export class PersonalDigestBuilderService {
     );
     const emailItems: DigestEmailItem[] = selected.map((item, index) => {
       const analysis = item.candidate.analysis;
+      const direction =
+        'direction' in item ? (item as { direction: DigestDirection }).direction : null;
       const trackingUrl = `${(process.env.APP_URL ?? '').replace(/\/$/, '')}/r/${linkMap.get(analysis.articleId)}`;
       const actions = actionMap.get(analysis.articleId)!;
       return {
@@ -162,6 +169,7 @@ export class PersonalDigestBuilderService {
           actions[PermanentArticleActionType.NOT_USEFUL],
         ),
         saveUrl: this.permanentActionService.buildUrl(actions[PermanentArticleActionType.SAVE]),
+        direction,
       };
     });
     const digest = await this.digestRepo.save(
@@ -198,14 +206,17 @@ export class PersonalDigestBuilderService {
     );
 
     await this.digestItemRepo.save(
-      selected.map((item, index) =>
-        this.digestItemRepo.create({
+      selected.map((item, index) => {
+        const direction =
+          'direction' in item ? (item as { direction: DigestDirection }).direction : null;
+        return this.digestItemRepo.create({
           digestId: digest.id,
           articleId: item.candidate.analysis.articleId,
           position: index + 1,
           scoreBreakdown: item.result.breakdown,
-        }),
-      ),
+          direction,
+        });
+      }),
     );
     const streamIds = [
       ...new Set(selected.map((item) => item.candidate.analysis.mainStreamId).filter(Boolean)),
@@ -230,6 +241,7 @@ export class PersonalDigestBuilderService {
       emailItems,
       statistics,
       streamLinks,
+      type === DigestType.DAILY ? `${appUrl}/radar` : undefined,
     );
     digest.textBody = this.emailTemplateService.renderText(
       subject,
@@ -237,6 +249,7 @@ export class PersonalDigestBuilderService {
       emailItems,
       statistics,
       streamLinks,
+      type === DigestType.DAILY ? `${appUrl}/radar` : undefined,
     );
     await this.digestRepo.save(digest);
     await this.metricsService.increment('digests_total', { outcome: 'generated', type });
@@ -272,6 +285,7 @@ export class PersonalDigestBuilderService {
   private async scoreForUser(
     userId: string,
     analyses: ArticleAnalysis[],
+    ignoreStreamMismatch = false,
   ): Promise<PersonalDigestScoredCandidate[]> {
     if (analyses.length === 0) return [];
     const articleIds = analyses.map((analysis) => analysis.articleId);
@@ -301,8 +315,75 @@ export class PersonalDigestBuilderService {
           .filter((stream) => stream.articleId === analysis.articleId)
           .map((stream) => stream.streamId),
       };
-      return { candidate, result: this.relevanceScoringService.computeScore(candidate, profile) };
+      return {
+        candidate,
+        result: this.relevanceScoringService.computeScore(candidate, profile, undefined, {
+          ignoreStreamMismatch,
+        }),
+      };
     });
+  }
+
+  private async selectDaily(
+    scored: PersonalDigestScoredCandidate[],
+    perDirection: number,
+    userId: string,
+  ): Promise<Array<PersonalDigestScoredCandidate & { direction: DigestDirection }>> {
+    const selections = await this.technologyInterestQueryService.findSelectedByUser(userId);
+    const interests = selections
+      .filter((item) => item.kind === TechnologyInterestKind.INTEREST)
+      .map((item) => item.name);
+    const technologies = selections
+      .filter((item) => item.kind === TechnologyInterestKind.TECHNOLOGY)
+      .map((item) => item.name);
+    const sourceIds = [...new Set(scored.map((item) => item.candidate.analysis.article.sourceId))];
+    const activeCandidates = await this.candidateRepo.find({
+      where: { activatedSourceId: In(sourceIds), status: SourceCandidateStatus.ACTIVE },
+    });
+    const candidateSourceIds = new Set(
+      activeCandidates.map((candidate) => candidate.activatedSourceId).filter(Boolean),
+    );
+    const classified: Array<
+      PersonalDigestScoredCandidate & { direction: DigestDirection; isCandidate: boolean }
+    > = [];
+    for (const item of scored) {
+      const direction = await this.aiDigestService.classifyDirection(
+        item.candidate.analysis,
+        interests,
+        technologies,
+      );
+      classified.push({
+        ...item,
+        direction,
+        isCandidate: candidateSourceIds.has(item.candidate.analysis.article.sourceId),
+      });
+    }
+    const selected: Array<
+      PersonalDigestScoredCandidate & { direction: DigestDirection; isCandidate: boolean }
+    > = [];
+    const counts = new Map<DigestDirection, number>();
+    const used = new Set<string>();
+    const add = (item: (typeof classified)[number]) => {
+      const count = counts.get(item.direction) ?? 0;
+      if (
+        used.has(item.candidate.analysis.articleId) ||
+        count >= perDirection ||
+        selected.length >= perDirection * 2
+      ) {
+        return false;
+      }
+      used.add(item.candidate.analysis.articleId);
+      counts.set(item.direction, count + 1);
+      selected.push(item);
+      return true;
+    };
+    let reserved = 0;
+    for (const item of classified) {
+      if (!item.isCandidate || reserved >= 2) continue;
+      if (add(item)) reserved++;
+    }
+    for (const item of classified) add(item);
+    return selected.map(({ isCandidate: _isCandidate, ...item }) => item);
   }
 
   private selectByPrimaryStream(

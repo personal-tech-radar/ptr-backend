@@ -27,7 +27,7 @@ describe('PersonalDigestBuilderService', () => {
       { find: jest.fn().mockResolvedValue([]) } as any,
       { count: jest.fn().mockResolvedValue(0) } as any,
       { count: jest.fn().mockResolvedValue(0) } as any,
-      { count: jest.fn().mockResolvedValue(0) } as any,
+      { count: jest.fn().mockResolvedValue(0), find: jest.fn().mockResolvedValue([]) } as any,
       {
         count: jest.fn().mockResolvedValue(0),
         createQueryBuilder: jest.fn(() => ({
@@ -47,6 +47,7 @@ describe('PersonalDigestBuilderService', () => {
       { generateIntro: jest.fn() } as any,
       { renderHtml: jest.fn(), renderText: jest.fn() } as any,
       metrics as any,
+      { findSelectedByUser: jest.fn().mockResolvedValue([]) } as any,
     );
   });
 

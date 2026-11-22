@@ -28,9 +28,12 @@ export class RelevanceScoringService {
     article: ScorableArticle,
     profile: ScoringProfile,
     config: ScoringConfig = DEFAULT_SCORING_CONFIG,
+    options: { ignoreStreamMismatch?: boolean } = {},
   ): ScoringResult {
-    // Stream mismatch excludes an article; interactions affect only source adjustment.
-    const eligible = article.streamIds.some((id) => profile.contentStreamIds.includes(id));
+    // Stream mismatch remains the legacy eligibility rule unless a new digest path opts out.
+    const eligible =
+      options.ignoreStreamMismatch ||
+      article.streamIds.some((id) => profile.contentStreamIds.includes(id));
     if (!eligible) {
       return { eligible: false, score: 0, breakdown: { ...EMPTY_BREAKDOWN } };
     }

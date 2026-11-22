@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { DigestStats } from '../digest.types';
+import { DigestDirection } from '../entities/digest-item.entity';
 
 export interface DigestEmailItem {
   position: number;
@@ -14,6 +15,7 @@ export interface DigestEmailItem {
   notUsefulUrl: string;
   matchedInterests?: string[];
   saveUrl?: string;
+  direction?: DigestDirection | null;
 }
 
 export interface DigestEmailStreamLink {
@@ -45,9 +47,10 @@ export class EmailTemplateService {
     items: DigestEmailItem[],
     stats?: DigestStats,
     streamLinks: DigestEmailStreamLink[] = [],
+    viewAllUrl?: string,
   ): string {
     const cadence = /weekly/i.test(subject) ? 'Weekly digest' : 'Daily digest';
-    const renderedItems = items.map((item) => this.renderItemHtml(item)).join('');
+    const renderedItems = this.renderSectionsHtml(items, viewAllUrl);
 
     return `<!DOCTYPE html>
 <html lang="en">
@@ -91,6 +94,7 @@ export class EmailTemplateService {
     items: DigestEmailItem[],
     stats?: DigestStats,
     streamLinks: DigestEmailStreamLink[] = [],
+    viewAllUrl?: string,
   ): string {
     const lines: string[] = ['Personal Tech Radar', subject, '', intro, ''];
     if (streamLinks.length > 0) {
@@ -98,6 +102,7 @@ export class EmailTemplateService {
       for (const stream of streamLinks) lines.push(`${stream.name}: ${stream.url}`);
       lines.push('');
     }
+    if (viewAllUrl) lines.push(`View all: ${viewAllUrl}`, '');
     for (const item of items) {
       lines.push(`${item.position}. ${item.title}`, item.sourceName, item.shortSummary);
       if (item.whyItMatters) lines.push(item.whyItMatters);
@@ -145,6 +150,18 @@ export class EmailTemplateService {
           ${item.saveUrl ? `<a href="${escapeAttribute(item.saveUrl)}" style="color:${COLORS.orange};text-decoration:none;border:1px solid ${COLORS.orange};padding:6px 12px;margin:0 6px 6px 0;display:inline-block;">[x] Save</a>` : ''}
         </div>
       </div>`;
+  }
+
+  private renderSectionsHtml(items: DigestEmailItem[], viewAllUrl?: string): string {
+    if (!items.some((item) => item.direction)) {
+      return items.map((item) => this.renderItemHtml(item)).join('');
+    }
+    const section = (direction: DigestDirection, title: string) => {
+      const selected = items.filter((item) => item.direction === direction);
+      if (selected.length === 0) return '';
+      return `<h2 style="font-size:14px;color:${COLORS.cyan};margin:28px 0 16px;">${title}</h2>${selected.map((item) => this.renderItemHtml(item)).join('')}`;
+    };
+    return `${viewAllUrl ? `<div style="margin:0 0 28px;padding:14px 16px;background:${COLORS.surface};border:1px solid ${COLORS.line};"><a href="${escapeAttribute(viewAllUrl)}" style="color:${COLORS.blue};">View all on your radar</a></div>` : ''}${section(DigestDirection.DISCOVER, 'Discover')}${section(DigestDirection.PROTECT, 'Protect')}`;
   }
 
   private renderStreamLinksHtml(streamLinks: DigestEmailStreamLink[]): string {

@@ -244,11 +244,13 @@ periods begin at the previous successful weekly delivery and are capped at seven
 digests use those same maximum windows. A unique `(user, type, localPeriod)` identity makes
 generation idempotent. Delivery retries resend the stored digest and permanent action UUIDs.
 
-Daily selection allows two articles per selected primary stream; weekly allows three. Streams with
-no result are omitted, an article appears once per digest, and opened/saved or previously delivered
-articles remain eligible. Empty results persist as `skipped_empty` and are not emailed.
+Daily selection classifies each publication for the user into Discover or Protect, with up to three
+articles in each section. Up to two suitable Candidate-source publications receive reserved
+opportunities without a score boost. Weekly retains its legacy primary-stream selection. Empty
+results persist as `skipped_empty` and are not emailed.
 
-Both email types render one description paragraph, tracked title/publication/Open links, and
+Daily email renders Discover and Protect sections plus a `/radar` View all link. Both email types
+render one description paragraph, tracked title/publication/Open links, and
 permanent JWT-free Save, Useful, and Not useful actions. Temporary UUID digest-stream pages expose
 only selected articles and actions, never profile data. Digest statistics are immutable generation
 snapshots.
