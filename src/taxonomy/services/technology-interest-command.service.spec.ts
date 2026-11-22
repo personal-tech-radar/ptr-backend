@@ -3,6 +3,7 @@ import { TechnologyInterestCommandService } from './technology-interest-command.
 import { TechnologyInterestResolverService } from './technology-interest-resolver.service';
 import { TechnologyInterest, TechnologyInterestKind } from '../entities/technology-interest.entity';
 import { UserTechnologyInterest } from '../entities/user-technology-interest.entity';
+import { TaxonomySourceDiscoveryRequest } from '../entities/taxonomy-source-discovery-request.entity';
 
 describe('TechnologyInterestCommandService', () => {
   let service: TechnologyInterestCommandService;
@@ -46,6 +47,7 @@ describe('TechnologyInterestCommandService', () => {
   };
 
   const mockManager = {
+    createQueryBuilder: jest.fn(() => mockLinkInsert),
     findOne: jest.fn(),
     find: jest.fn(),
     update: jest.fn(),
@@ -89,6 +91,7 @@ describe('TechnologyInterestCommandService', () => {
         technologyInterestId: 'ti-1',
       });
       expect(mockDiscoveryScheduler.schedule).toHaveBeenCalledWith('ti-1', 'user-1', false);
+      expect(mockLinkInsert.into).toHaveBeenCalledWith(TaxonomySourceDiscoveryRequest);
     });
 
     it('does not create a duplicate link when the user is already linked (upsert-ignore)', async () => {
@@ -102,11 +105,12 @@ describe('TechnologyInterestCommandService', () => {
 
     it('revisits durable scheduling intent when enqueue failed after the link was committed', async () => {
       mockResolverService.resolve.mockResolvedValue({ entity, created: false });
-      mockDiscoveryScheduler.schedule.mockRejectedValueOnce(new Error('Redis unavailable'));
+      mockDiscoveryScheduler.schedule.mockRejectedValueOnce(new Error('Request read failed'));
 
       await expect(
         service.createOrReuse('user-1', TechnologyInterestKind.TECHNOLOGY, 'Node.js'),
-      ).rejects.toThrow('Redis unavailable');
+      ).rejects.toThrow('Request read failed');
+      expect(mockLinkInsert.into).toHaveBeenCalledWith(TaxonomySourceDiscoveryRequest);
       mockLinkInsert.execute.mockResolvedValueOnce({ raw: [] });
       await expect(
         service.createOrReuse('user-1', TechnologyInterestKind.TECHNOLOGY, 'Node.js'),

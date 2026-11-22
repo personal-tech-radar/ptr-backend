@@ -12,6 +12,10 @@ import { DiscoveryOperationType } from '../../sources/entities/discovery-quota-r
 import { DiscoveryQuotaService } from '../../sources/services/discovery-quota.service';
 import { UpdateTechnologyInterestDto } from '../dto/update-technology-interest.dto';
 import { TechnologyInterest, TechnologyInterestKind } from '../entities/technology-interest.entity';
+import {
+  TaxonomySourceDiscoveryRequest,
+  TaxonomySourceDiscoveryStatus,
+} from '../entities/taxonomy-source-discovery-request.entity';
 import { UserTechnologyInterest } from '../entities/user-technology-interest.entity';
 import { normalizeTechnologyInterestName } from '../util/normalize-technology-interest-name.util';
 import { TechnologyInterestResolverService } from './technology-interest-resolver.service';
@@ -53,15 +57,32 @@ export class TechnologyInterestCommandService {
       },
     );
 
-    const inserted = await this.userTechnologyInterestRepo
-      .createQueryBuilder()
-      .insert()
-      .into(UserTechnologyInterest)
-      .values({ userId, technologyInterestId: entity.id })
-      .orIgnore()
-      .returning('id')
-      .execute();
-    const newSelection = created || (Array.isArray(inserted.raw) && inserted.raw.length > 0);
+    // Commit the link and its recoverable scheduling intent together.
+    const newSelection = await this.dataSource.transaction(async (manager) => {
+      const inserted = await manager
+        .createQueryBuilder()
+        .insert()
+        .into(UserTechnologyInterest)
+        .values({ userId, technologyInterestId: entity.id })
+        .orIgnore()
+        .returning('id')
+        .execute();
+      const selected = created || (Array.isArray(inserted.raw) && inserted.raw.length > 0);
+      if (selected) {
+        await manager
+          .createQueryBuilder()
+          .insert()
+          .into(TaxonomySourceDiscoveryRequest)
+          .values({
+            technologyInterestId: entity.id,
+            status: TaxonomySourceDiscoveryStatus.FAILED,
+            lastScheduledAt: null,
+          })
+          .orIgnore()
+          .execute();
+      }
+      return selected;
+    });
     await this.discoveryScheduler.schedule(entity.id, userId, !newSelection);
 
     this.logger.info('Technology/interest resolved and linked to user', {

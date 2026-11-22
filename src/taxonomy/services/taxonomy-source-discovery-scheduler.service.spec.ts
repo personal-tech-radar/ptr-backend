@@ -72,6 +72,38 @@ describe('TaxonomySourceDiscoverySchedulerService', () => {
     expect(queue.prepareTaxonomySourceDiscoveryRetry).toHaveBeenCalledTimes(2);
   });
 
+  it('recovers committed intent after the scheduler request read fails', async () => {
+    request = { status: TaxonomySourceDiscoveryStatus.FAILED, lastScheduledAt: null };
+    manager.findOne.mockImplementationOnce(() => Promise.resolve(taxonomy));
+    manager.findOne.mockRejectedValueOnce(new Error('Database request read failed'));
+
+    await expect(service.schedule('taxonomy-1', 'user-1')).rejects.toThrow(
+      'Database request read failed',
+    );
+    expect(request.status).toBe(TaxonomySourceDiscoveryStatus.FAILED);
+    await expect(service.schedule('taxonomy-1', 'user-1', true)).resolves.toBe(true);
+    await expect(service.schedule('taxonomy-1', 'user-1', true)).resolves.toBe(false);
+    expect(queue.prepareTaxonomySourceDiscoveryRetry).toHaveBeenCalledTimes(1);
+  });
+
+  it('recovers committed intent after the scheduler request save fails', async () => {
+    request = { status: TaxonomySourceDiscoveryStatus.FAILED, lastScheduledAt: null };
+    manager.save.mockRejectedValueOnce(new Error('Database request save failed'));
+
+    await expect(service.schedule('taxonomy-1', 'user-1')).rejects.toThrow(
+      'Database request save failed',
+    );
+    expect(queue.compensatePreparedTaxonomySourceDiscoveryRetry).toHaveBeenCalledWith(
+      'taxonomy-taxonomy-1',
+    );
+    // The transaction rolled back, leaving the intent committed by the selection transaction.
+    request = { status: TaxonomySourceDiscoveryStatus.FAILED, lastScheduledAt: null };
+    await expect(service.schedule('taxonomy-1', 'user-1', true)).resolves.toBe(true);
+    await expect(service.schedule('taxonomy-1', 'user-1', true)).resolves.toBe(false);
+    expect(queue.prepareTaxonomySourceDiscoveryRetry).toHaveBeenCalledTimes(2);
+    expect(queue.activatePreparedTaxonomySourceDiscoveryRetry).toHaveBeenCalledTimes(1);
+  });
+
   it('recovers a cancelled queued job only after cooldown, with one replacement', async () => {
     request = {
       status: TaxonomySourceDiscoveryStatus.QUEUED,

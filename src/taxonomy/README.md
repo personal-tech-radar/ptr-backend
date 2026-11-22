@@ -13,8 +13,10 @@ selection tables. Technologies and interests share one table and are distinguish
 3. A new catalog row or a user's newly added selection can schedule one deterministic
    `taxonomy-{id}` BullMQ job. A durable per-taxonomy timestamp limits automatic discovery to
    once per seven days, and a locked taxonomy row prevents concurrent scheduling. Existing
-   selections do not retrigger discovery unless they recover failed enqueue intent or a cancelled
-   queued job after cooldown. Administrator retry remains a separate manual action.
+   selections do not retrigger discovery unless they recover committed, unscheduled intent or a
+   missing queued job after cooldown. User links and their initial intent commit atomically.
+   Cancelling a pending job marks its request failed immediately while retaining the cooldown;
+   administrator retry remains a separate manual action.
 4. `TaxonomySourceDiscoveryProcessor` asks the configured LLM for structured source proposals.
 5. Technologies use all five streams; interests use industry pulse, engineering experience, and
    expert opinions and practices only.

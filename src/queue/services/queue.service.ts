@@ -1,7 +1,13 @@
 import { InjectQueue } from '@nestjs/bullmq';
 import { Injectable } from '@nestjs/common';
+import { InjectDataSource } from '@nestjs/typeorm';
 import { Queue } from 'bullmq';
+import { DataSource } from 'typeorm';
 import { DigestType } from '../../digest/entities/digest.entity';
+import {
+  TaxonomySourceDiscoveryRequest,
+  TaxonomySourceDiscoveryStatus,
+} from '../../taxonomy/entities/taxonomy-source-discovery-request.entity';
 
 export const QUEUE_FEED_FETCH = 'feed-fetch';
 export const QUEUE_ARTICLE_ANALYSIS = 'article-analysis';
@@ -45,6 +51,7 @@ export class QueueService {
     private readonly webSourceBrowserFetchQueue: Queue,
     @InjectQueue(QUEUE_TAXONOMY_SOURCE_DISCOVERY)
     private readonly taxonomySourceDiscoveryQueue: Queue,
+    @InjectDataSource() private readonly dataSource: DataSource,
   ) {}
 
   async addFetchSourceJob(
@@ -243,6 +250,30 @@ export class QueueService {
     const state = await job.getState();
     if (!['waiting', 'delayed', 'paused', 'prioritized'].includes(state)) return false;
     await job.remove();
+    const jobData: unknown = job.data;
+    const technologyInterestId =
+      typeof jobData === 'object' && jobData !== null && 'technologyInterestId' in jobData
+        ? jobData.technologyInterestId
+        : undefined;
+    if (
+      queueName === QUEUE_TAXONOMY_SOURCE_DISCOVERY &&
+      job.name === 'discover-taxonomy-sources' &&
+      typeof technologyInterestId === 'string'
+    ) {
+      await this.dataSource.transaction(async (manager) => {
+        const request = await manager.findOne(TaxonomySourceDiscoveryRequest, {
+          where: { technologyInterestId },
+          lock: { mode: 'pessimistic_write' },
+        });
+        if (request?.status === TaxonomySourceDiscoveryStatus.QUEUED) {
+          // Preserve lastScheduledAt so automatic discovery still observes its cooldown.
+          request.status = TaxonomySourceDiscoveryStatus.FAILED;
+          request.failedAt = new Date();
+          request.lastError = 'Cancelled by administrator';
+          await manager.save(TaxonomySourceDiscoveryRequest, request);
+        }
+      });
+    }
     return true;
   }
 

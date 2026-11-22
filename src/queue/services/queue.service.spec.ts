@@ -1,6 +1,10 @@
 /* eslint-disable @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-assignment */
 import { DigestType } from '../../digest/entities/digest.entity';
 import {
+  TaxonomySourceDiscoveryRequest,
+  TaxonomySourceDiscoveryStatus,
+} from '../../taxonomy/entities/taxonomy-source-discovery-request.entity';
+import {
   PLAYWRIGHT_QUEUE_CONCURRENCY,
   QUEUE_ARTICLE_ANALYSIS,
   QUEUE_DIGEST,
@@ -17,6 +21,14 @@ describe('QueueService', () => {
   const mockDigestQueue = { add: jest.fn(), getJob: jest.fn() };
   const mockWebSourceBrowserFetchQueue = { add: jest.fn() };
   const mockTaxonomySourceDiscoveryQueue = { add: jest.fn(), getJob: jest.fn() };
+  const request = {
+    status: TaxonomySourceDiscoveryStatus.QUEUED,
+    lastScheduledAt: new Date('2026-11-20T00:00:00Z'),
+  };
+  const manager = { findOne: jest.fn(), save: jest.fn() };
+  const dataSource = {
+    transaction: jest.fn((work: (manager: typeof manager) => unknown) => work(manager)),
+  };
 
   let service: QueueService;
 
@@ -28,12 +40,15 @@ describe('QueueService', () => {
       mockDigestQueue as any,
       mockWebSourceBrowserFetchQueue as any,
       mockTaxonomySourceDiscoveryQueue as any,
+      dataSource as any,
     );
     mockArticleAnalysisQueue.getJob.mockResolvedValue(null);
     mockArticleAnalysisQueue.add.mockResolvedValue({ id: 'article-article-1' });
     mockDigestQueue.getJob.mockResolvedValue(null);
     mockTaxonomySourceDiscoveryQueue.getJob.mockResolvedValue(null);
     mockTaxonomySourceDiscoveryQueue.add.mockResolvedValue({ id: 'taxonomy-tech-1' });
+    request.status = TaxonomySourceDiscoveryStatus.QUEUED;
+    manager.findOne.mockResolvedValue(request);
   });
 
   it.each(['completed', 'failed'])(
@@ -147,6 +162,31 @@ describe('QueueService', () => {
     expect(mockArticleAnalysisQueue.add).not.toHaveBeenCalled();
     expect(mockDigestQueue.add).not.toHaveBeenCalled();
     expect(mockWebSourceBrowserFetchQueue.add).not.toHaveBeenCalled();
+  });
+
+  it('reconciles an admin-cancelled pending discovery immediately without clearing cooldown', async () => {
+    const remove = jest.fn().mockResolvedValue(undefined);
+    mockTaxonomySourceDiscoveryQueue.getJob.mockResolvedValue({
+      name: 'discover-taxonomy-sources',
+      data: { technologyInterestId: 'tech-1' },
+      getState: jest.fn().mockResolvedValue('waiting'),
+      remove,
+    });
+
+    await expect(
+      service.cancelPendingJob(QUEUE_TAXONOMY_SOURCE_DISCOVERY, 'taxonomy-tech-1'),
+    ).resolves.toBe(true);
+    expect(remove).toHaveBeenCalledTimes(1);
+    expect(manager.findOne).toHaveBeenCalledWith(TaxonomySourceDiscoveryRequest, {
+      where: { technologyInterestId: 'tech-1' },
+      lock: { mode: 'pessimistic_write' },
+    });
+    expect(request).toMatchObject({
+      status: TaxonomySourceDiscoveryStatus.FAILED,
+      lastScheduledAt: new Date('2026-11-20T00:00:00Z'),
+      lastError: 'Cancelled by administrator',
+    });
+    expect(manager.save).toHaveBeenCalledWith(TaxonomySourceDiscoveryRequest, request);
   });
 
   it.each(['completed', 'failed'])(
