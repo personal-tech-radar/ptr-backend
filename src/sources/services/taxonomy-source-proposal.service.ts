@@ -9,7 +9,6 @@ export interface TaxonomySourceProposal {
   name: string;
   url: string;
   expectedSourceType: SourceType;
-  streamKey: string;
   reason: string;
 }
 
@@ -29,11 +28,7 @@ export class TaxonomySourceProposalService implements OnModuleInit {
     );
   }
 
-  async propose(
-    taxonomyName: string,
-    taxonomyKind: string,
-    streamKey: string,
-  ): Promise<TaxonomySourceProposal[]> {
+  async propose(taxonomyName: string, taxonomyKind: string): Promise<TaxonomySourceProposal[]> {
     let response: Awaited<ReturnType<OpenAI['chat']['completions']['create']>>;
     try {
       response = await this.openai.chat.completions.create({
@@ -42,7 +37,7 @@ export class TaxonomySourceProposalService implements OnModuleInit {
           { role: 'system', content: this.prompt },
           {
             role: 'user',
-            content: `Kind: ${taxonomyKind}\nName: ${taxonomyName}\nStream: ${streamKey}`,
+            content: `Kind: ${taxonomyKind}\nName: ${taxonomyName}`,
           },
         ],
         response_format: { type: 'json_object' },
@@ -66,14 +61,12 @@ export class TaxonomySourceProposalService implements OnModuleInit {
         name: stringValue(item.name),
         url: stringValue(item.url),
         expectedSourceType: item.expectedSourceType as SourceType,
-        streamKey: stringValue(item.streamKey, streamKey),
         reason: stringValue(item.reason),
       }))
       .filter(
         (item) =>
           item.name.length > 0 &&
           /^https?:\/\//i.test(item.url) &&
-          item.streamKey === streamKey &&
           Object.values(SourceType).includes(item.expectedSourceType),
       )
       .slice(0, 3);

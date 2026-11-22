@@ -53,4 +53,23 @@ describe('IngestionScheduleService', () => {
     ]);
     await expect(service.findDue(new Date('2026-07-31T12:00:00Z'))).resolves.toEqual([]);
   });
+
+  it('schedules a taxonomy candidate without a legacy stream association', async () => {
+    coverageRepo.find.mockResolvedValue([
+      {
+        sourceId: 'candidate-source',
+        contentStreamId: null,
+        contentStream: null,
+        source: {
+          status: SourceStatus.CANDIDATE,
+          lastAttemptAt: null,
+          lastSuccessfulFetchAt: null,
+        },
+      },
+    ]);
+
+    await expect(service.findDue()).resolves.toEqual([
+      { sourceId: 'candidate-source', streamIds: [], priority: 4 },
+    ]);
+  });
 });

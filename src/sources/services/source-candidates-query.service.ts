@@ -19,7 +19,10 @@ export class SourceCandidatesQueryService {
     const page = query.page ?? 1;
     const limit = query.limit ?? 20;
 
-    const qb = this.candidateRepo.createQueryBuilder('candidate');
+    const qb = this.candidateRepo
+      .createQueryBuilder('candidate')
+      .leftJoinAndSelect('candidate.technologyInterest', 'technologyInterest')
+      .leftJoinAndSelect('candidate.activatedSource', 'activatedSource');
     if (query.status) {
       qb.andWhere('candidate.status = :status', { status: query.status });
     }
@@ -41,7 +44,10 @@ export class SourceCandidatesQueryService {
       throw new BadRequestException(`Invalid ID format: ${id}`);
     }
 
-    const candidate = await this.candidateRepo.findOne({ where: { id } });
+    const candidate = await this.candidateRepo.findOne({
+      where: { id },
+      relations: { technologyInterest: true, activatedSource: true },
+    });
     if (!candidate) {
       throw new NotFoundException(`Source candidate ${id} not found`);
     }

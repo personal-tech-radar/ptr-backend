@@ -42,7 +42,10 @@ export class IngestionScheduleService {
     const coverages = await this.coverageRepo.find({
       relations: { source: true, contentStream: true },
       where: {
-        source: { status: In([SourceStatus.ACTIVE, SourceStatus.DEGRADED]), enabled: true },
+        source: {
+          status: In([SourceStatus.CANDIDATE, SourceStatus.ACTIVE, SourceStatus.DEGRADED]),
+          enabled: true,
+        },
       },
     });
     const grouped = new Map<string, SourceCoverage[]>();
@@ -53,8 +56,8 @@ export class IngestionScheduleService {
     const jobs: DueSourceJob[] = [];
     for (const [sourceId, sourceCoverages] of grouped) {
       const shortestHours = Math.min(
-        ...sourceCoverages.map(
-          (coverage) => STREAM_INTERVAL_HOURS[coverage.contentStream.key] ?? 12,
+        ...sourceCoverages.map((coverage) =>
+          coverage.contentStream ? (STREAM_INTERVAL_HOURS[coverage.contentStream.key] ?? 12) : 12,
         ),
       );
       const source = sourceCoverages[0].source;
@@ -62,9 +65,13 @@ export class IngestionScheduleService {
       if (last && now.getTime() - last.getTime() < shortestHours * 3_600_000) continue;
       jobs.push({
         sourceId,
-        streamIds: sourceCoverages.map((coverage) => coverage.contentStreamId),
+        streamIds: sourceCoverages.flatMap((coverage) =>
+          coverage.contentStreamId ? [coverage.contentStreamId] : [],
+        ),
         priority: Math.min(
-          ...sourceCoverages.map((coverage) => STREAM_PRIORITY[coverage.contentStream.key] ?? 4),
+          ...sourceCoverages.map((coverage) =>
+            coverage.contentStream ? (STREAM_PRIORITY[coverage.contentStream.key] ?? 4) : 4,
+          ),
         ),
       });
     }
@@ -74,7 +81,7 @@ export class IngestionScheduleService {
       .createQueryBuilder('source')
       .where('source.enabled = true')
       .andWhere('source.status IN (:...statuses)', {
-        statuses: [SourceStatus.ACTIVE, SourceStatus.DEGRADED],
+        statuses: [SourceStatus.CANDIDATE, SourceStatus.ACTIVE, SourceStatus.DEGRADED],
       })
       .andWhere('source.id NOT IN (SELECT coverage."sourceId" FROM source_coverages coverage)')
       .getMany();

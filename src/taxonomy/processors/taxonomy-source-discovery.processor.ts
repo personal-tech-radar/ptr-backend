@@ -12,7 +12,6 @@ import {
   TaxonomySourceDiscoveryStatus,
 } from '../entities/taxonomy-source-discovery-request.entity';
 import { TechnologyInterest, TechnologyInterestKind } from '../entities/technology-interest.entity';
-import { ContentStream } from '../entities/content-stream.entity';
 import { SourceCandidatesService } from '../../sources/services/source-candidates.service';
 import { TaxonomySourceProposalService } from '../../sources/services/taxonomy-source-proposal.service';
 import { SourceDiscoveryOrigin } from '../../sources/entities/source-candidate.entity';
@@ -20,7 +19,7 @@ import { MetricsService } from '../../common/metrics/metrics.service';
 import { SanitizedProviderError } from '../../common/error/sanitized-provider.error';
 import { sanitizeLogText } from '../../common/logging/logging.service';
 
-// Proposes sources with the LLM and delegates validation and activation to the shared coordinator.
+// Proposes sources with the LLM and delegates deterministic verification to the shared coordinator.
 @Processor(QUEUE_TAXONOMY_SOURCE_DISCOVERY, {
   concurrency: TAXONOMY_SOURCE_DISCOVERY_QUEUE_CONCURRENCY,
 })
@@ -32,8 +31,6 @@ export class TaxonomySourceDiscoveryProcessor extends WorkerHost {
     private readonly discoveryRequestRepo: Repository<TaxonomySourceDiscoveryRequest>,
     @InjectRepository(TechnologyInterest)
     private readonly taxonomyRepo: Repository<TechnologyInterest>,
-    @InjectRepository(ContentStream)
-    private readonly streamRepo: Repository<ContentStream>,
     private readonly proposalService: TaxonomySourceProposalService,
     private readonly candidateService: SourceCandidatesService,
     private readonly metricsService: MetricsService,
@@ -50,7 +47,7 @@ export class TaxonomySourceDiscoveryProcessor extends WorkerHost {
     if (job.name === 'process-source-candidate') {
       const { candidateId } = job.data as { candidateId: string };
       try {
-        await this.candidateService.promote(candidateId);
+        await this.candidateService.verify(candidateId);
       } catch (error) {
         if (!this.isFinalAttempt(job)) throw error;
         await this.candidateService.rejectProcessingFailure(candidateId, error);
@@ -67,50 +64,31 @@ export class TaxonomySourceDiscoveryProcessor extends WorkerHost {
     const taxonomy = await this.taxonomyRepo.findOne({ where: { id: technologyInterestId } });
     if (!taxonomy) return;
 
-    const applicableKeys =
-      taxonomy.kind === TechnologyInterestKind.TECHNOLOGY
-        ? [
-            'releases_and_changes',
-            'security',
-            'industry_pulse',
-            'engineering_experience',
-            'expert_opinions_and_practices',
-          ]
-        : ['industry_pulse', 'engineering_experience', 'expert_opinions_and_practices'];
-    const streams = await this.streamRepo
-      .createQueryBuilder('stream')
-      .where('stream.key IN (:...keys)', { keys: applicableKeys })
-      .getMany();
-
     const request = await this.markRunning(technologyInterestId);
     try {
       await this.metricsService.increment('discovery_jobs_total', { kind: taxonomy.kind });
 
-      for (const stream of streams) {
-        const proposals = await this.proposalService.propose(
-          taxonomy.name,
-          taxonomy.kind,
-          stream.key,
-        );
-        for (const proposal of proposals) {
-          const candidate = await this.candidateService.create({
+      const proposals = await this.proposalService.propose(taxonomy.name, taxonomy.kind);
+      for (const proposal of proposals) {
+        try {
+          await this.candidateService.verifyAndPersist({
             url: proposal.url,
             origin:
               taxonomy.kind === TechnologyInterestKind.TECHNOLOGY
                 ? SourceDiscoveryOrigin.TECHNOLOGY
                 : SourceDiscoveryOrigin.INTEREST,
             technologyInterestId: taxonomy.id,
-            contentStreamId: stream.id,
             proposedName: proposal.name,
             expectedSourceType: proposal.expectedSourceType,
             relevanceReason: proposal.reason,
           });
-          try {
-            await this.candidateService.promote(candidate.id);
-          } catch (error) {
-            if (!this.isFinalAttempt(job)) throw error;
-            await this.candidateService.rejectProcessingFailure(candidate.id, error);
-          }
+        } catch (error) {
+          if (!this.isFinalAttempt(job)) throw error;
+          this.logger.warn('Taxonomy source proposal rejected during verification', {
+            technologyInterestId,
+            url: proposal.url,
+            error: sanitizeLogText(error instanceof Error ? error.message : String(error)),
+          });
         }
       }
 
@@ -123,7 +101,7 @@ export class TaxonomySourceDiscoveryProcessor extends WorkerHost {
       this.logger.info('Taxonomy source discovery completed', {
         technologyInterestId,
         requestId: request.id,
-        streamCount: streams.length,
+        proposalCount: proposals.length,
       });
     } catch (error) {
       const safeError = this.safeWorkerError(error, technologyInterestId);

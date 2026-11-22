@@ -12,8 +12,8 @@ versioned feed caches, and exporter-neutral internal counters.
   password rotation, logout revocation, and administrator management.
 - `taxonomy`: one `TechnologyInterest` catalog with a `technology`/`interest` discriminator and
   exactly five system streams.
-- `sources`: one discovery/onboarding coordinator, source identity resolution, candidates,
-  coverage, health, and administration.
+- `sources`: stream-independent taxonomy proposals, deterministic feed/section verification,
+  fetchable candidate sources, identity resolution, coverage, health, and administration.
 - `feed-fetcher` and `ai-analysis`: global ingestion, pre-analysis, and one-time full analysis.
   The Playwright queue is an isolated slow sub-step of this same logical pipeline.
 - `scoring`, `feed`, and `public-feed`: deterministic personalization and versioned Redis caches.
@@ -215,9 +215,12 @@ article's pending state commits, and a failed PostgreSQL transaction compensates
 queue work. PostgreSQL and Redis are coordinated recoverably rather than described as one ACID
 transaction.
 
-Taxonomy source-discovery retry follows the same recoverable coordination model. A unique request
-row per taxonomy records lifecycle, attempt count, retry count, timestamps, and a sanitized terminal
-error; provider credentials are never retained in BullMQ failure history.
+Taxonomy source discovery proposes sources once per taxonomy, without legacy stream keys. It rejects
+homepages and individual articles, verifies a reachable RSS/Atom feed or article-section listing and
+real article links, and persists verified candidates as enabled `candidate` sources. Those sources use
+the existing scheduler, RSS/web ingestion, deduplication, error accounting, and analysis queues;
+promotion to `active` is intentionally outside this milestone. A unique request row per taxonomy
+records lifecycle, attempts, timestamps, and sanitized terminal errors.
 
 Personal links use permanent `GET /r/:uuid` redirects. The first user/article opening increments
 the personal counter and opened

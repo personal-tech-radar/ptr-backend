@@ -34,7 +34,7 @@ export class SourceCandidatesController {
   @ApiOperation({
     summary: 'List source candidates with pagination and status filter',
     description:
-      'Returns candidate proposals from user submission or taxonomy discovery, including origin, requested stream, terminal status, linked source when activated, and specific rejection code and reason.',
+      'Returns candidate proposals from user submission or taxonomy discovery, including origin, requested stream, terminal status, linked fetchable source when verified, and specific rejection code and reason.',
   })
   @ApiResponse({ status: 200, type: PaginatedResponseDto })
   @ApiResponse({ status: 401, type: ErrorResponseDto })
@@ -50,7 +50,7 @@ export class SourceCandidatesController {
   @ApiOperation({
     summary: 'Get a single source candidate by ID',
     description:
-      'Returns the persisted candidate, its discovery provenance, processing outcome, rejection details, and activated source relationship when available.',
+      'Returns the persisted candidate, its discovery provenance, processing outcome, rejection details, and fetchable source relationship when available.',
   })
   @ApiResponse({ status: 200, type: SourceCandidateResponseDto })
   @ApiResponse({ status: 401, type: ErrorResponseDto })
@@ -64,16 +64,16 @@ export class SourceCandidatesController {
   @Post(':id/retry')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
-    summary: 'Retry deterministic candidate validation and activation',
+    summary: 'Retry deterministic candidate verification and fetchable-source creation',
     description:
-      'Re-runs the shared onboarding coordinator for an existing candidate. Validation, retries, identity resolution, deduplication, activation, and terminal rejection use the same flow as every discovery entry point.',
+      'Re-runs the shared onboarding coordinator for an existing candidate. Validation, retries, identity resolution, deduplication, fetchable-source creation, and terminal rejection use the same flow as every discovery entry point.',
   })
   @ApiResponse({ status: 200, type: SourceCandidateResponseDto })
   @ApiResponse({ status: 401, type: ErrorResponseDto })
   @ApiResponse({ status: 403, type: ErrorResponseDto })
   @ApiResponse({ status: 404, description: 'Source candidate not found' })
   async retry(@Param('id') id: string): Promise<SourceCandidateResponseDto> {
-    const candidate = await this.sourceCandidatesService.promote(id);
+    const candidate = await this.sourceCandidatesService.verify(id);
     return toSourceCandidateResponseDto(candidate);
   }
 }

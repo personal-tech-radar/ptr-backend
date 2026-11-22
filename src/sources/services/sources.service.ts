@@ -17,6 +17,7 @@ import { SourceIngestionAttempt } from '../entities/source-ingestion-attempt.ent
 import { MetricsService } from '../../common/metrics/metrics.service';
 import { DiscoveryQuotaRecord } from '../entities/discovery-quota-record.entity';
 import { TaxonomySourceDiscoveryRequest } from '../../taxonomy/entities/taxonomy-source-discovery-request.entity';
+import { TechnologyInterestKind } from '../../taxonomy/entities/technology-interest.entity';
 import { QueueService } from '../../queue/services/queue.service';
 import { SourceCoverage } from '../entities/source-coverage.entity';
 import { WebSourceConfig } from '../entities/web-source-config.entity';
@@ -303,31 +304,35 @@ export class SourcesService {
     return sources.map((source) => {
       const sourceCoverages = coverages.filter((coverage) => coverage.sourceId === source.id);
       const technologies = sourceCoverages
-        .filter((coverage) => coverage.technologyInterest.kind === 'technology')
+        .filter(
+          (coverage) => coverage.technologyInterest.kind === TechnologyInterestKind.TECHNOLOGY,
+        )
         .map((coverage) => ({
           id: coverage.technologyInterestId,
           name: coverage.technologyInterest.name,
         }));
       const interests = sourceCoverages
-        .filter((coverage) => coverage.technologyInterest.kind === 'interest')
+        .filter((coverage) => coverage.technologyInterest.kind === TechnologyInterestKind.INTEREST)
         .map((coverage) => ({
           id: coverage.technologyInterestId,
           name: coverage.technologyInterest.name,
         }));
-      const streams = sourceCoverages.map((coverage) => ({
-        id: coverage.contentStreamId,
-        key: coverage.contentStream.key,
-      }));
+      const streams = sourceCoverages.flatMap((coverage) =>
+        coverage.contentStreamId && coverage.contentStream
+          ? [{ id: coverage.contentStreamId, key: coverage.contentStream.key }]
+          : [],
+      );
       const intervalHours = Math.min(
-        ...sourceCoverages.map(
-          (coverage) =>
-            ({
-              security: 1,
-              releases_and_changes: 3,
-              industry_pulse: 2,
-              engineering_experience: 12,
-              expert_opinions_and_practices: 12,
-            })[coverage.contentStream.key] ?? 12,
+        ...sourceCoverages.map((coverage) =>
+          coverage.contentStream
+            ? ({
+                security: 1,
+                releases_and_changes: 3,
+                industry_pulse: 2,
+                engineering_experience: 12,
+                expert_opinions_and_practices: 12,
+              }[coverage.contentStream.key] ?? 12)
+            : 12,
         ),
       );
       const last = source.lastSuccessfulFetchAt ?? source.lastAttemptAt;
@@ -383,10 +388,12 @@ export class SourcesService {
     attemptId: string,
     publicationsProcessed: number,
   ): Promise<void> {
+    const source = await this.getSourceOrFail(sourceId);
     const now = new Date();
     await this.dataSource.transaction(async (manager) => {
       await manager.update(Source, sourceId, {
-        status: SourceStatus.ACTIVE,
+        status:
+          source.status === SourceStatus.CANDIDATE ? SourceStatus.CANDIDATE : SourceStatus.ACTIVE,
         enabled: true,
         consecutiveFailures: 0,
         lastSuccessfulFetchAt: now,
@@ -412,11 +419,15 @@ export class SourcesService {
     const source = await this.getSourceOrFail(sourceId);
     const failures = source.consecutiveFailures + 1;
     const status =
-      failures >= 6
-        ? SourceStatus.DISABLED
-        : failures >= 3
-          ? SourceStatus.DEGRADED
-          : SourceStatus.ACTIVE;
+      source.status === SourceStatus.CANDIDATE
+        ? failures >= 6
+          ? SourceStatus.DISABLED
+          : SourceStatus.CANDIDATE
+        : failures >= 6
+          ? SourceStatus.DISABLED
+          : failures >= 3
+            ? SourceStatus.DEGRADED
+            : SourceStatus.ACTIVE;
     const message = error instanceof Error ? error.message : String(error);
     const now = new Date();
     await this.dataSource.transaction(async (manager) => {

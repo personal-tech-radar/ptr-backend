@@ -3,6 +3,7 @@ import {
   SourceCandidate,
   SourceCandidateDetectedType,
   SourceCandidateStatus,
+  SourceDiscoveryOrigin,
 } from '../entities/source-candidate.entity';
 
 export class SourceCandidateResponseDto {
@@ -17,6 +18,21 @@ export class SourceCandidateResponseDto {
 
   @ApiPropertyOptional()
   seedKey: string | null;
+
+  @ApiProperty({ enum: SourceDiscoveryOrigin })
+  origin: SourceDiscoveryOrigin;
+
+  @ApiPropertyOptional()
+  technologyInterestId: string | null;
+
+  @ApiPropertyOptional()
+  technologyInterestName: string | null;
+
+  @ApiPropertyOptional()
+  proposedName: string | null;
+
+  @ApiPropertyOptional()
+  relevanceReason: string | null;
 
   @ApiProperty({ enum: SourceCandidateStatus })
   status: SourceCandidateStatus;
@@ -58,6 +74,11 @@ export function toSourceCandidateResponseDto(
   dto.normalizedUrl = candidate.normalizedUrl;
   dto.domain = candidate.domain;
   dto.seedKey = candidate.seedKey;
+  dto.origin = candidate.origin;
+  dto.technologyInterestId = candidate.technologyInterestId;
+  dto.technologyInterestName = candidate.technologyInterest?.name ?? null;
+  dto.proposedName = candidate.proposedName;
+  dto.relevanceReason = candidate.relevanceReason;
   dto.status = candidate.status;
   dto.detectedType = candidate.detectedType;
   dto.proposedConfig = candidate.proposedConfig;

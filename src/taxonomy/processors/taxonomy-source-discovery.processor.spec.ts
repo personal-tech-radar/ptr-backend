@@ -28,11 +28,10 @@ describe('TaxonomySourceDiscoveryProcessor', () => {
     save: jest.fn(),
   };
   const taxonomyRepo = { findOne: jest.fn() };
-  const streamRepo = { createQueryBuilder: jest.fn() };
   const proposalService = { propose: jest.fn() };
   const candidateService = {
-    create: jest.fn(),
-    promote: jest.fn(),
+    verifyAndPersist: jest.fn(),
+    verify: jest.fn(),
     rejectProcessingFailure: jest.fn(),
   };
   const metrics = { observeQueueLag: jest.fn(), increment: jest.fn() };
@@ -61,16 +60,11 @@ describe('TaxonomySourceDiscoveryProcessor', () => {
       name: 'OpenTelemetry',
       kind: TechnologyInterestKind.TECHNOLOGY,
     });
-    streamRepo.createQueryBuilder.mockReturnValue({
-      where: jest.fn().mockReturnThis(),
-      getMany: jest.fn().mockResolvedValue([{ id: 'stream-1', key: 'releases_and_changes' }]),
-    });
     proposalService.propose.mockResolvedValue([]);
-    candidateService.promote.mockResolvedValue({ status: 'active' });
+    candidateService.verify.mockResolvedValue({ status: 'verified' });
     processor = new TaxonomySourceDiscoveryProcessor(
       discoveryRepo as never,
       taxonomyRepo as never,
-      streamRepo as never,
       proposalService as never,
       candidateService as never,
       metrics as never,
@@ -85,7 +79,7 @@ describe('TaxonomySourceDiscoveryProcessor', () => {
       attemptsMade: 0,
       opts: { attempts: 3 },
     } as never);
-    expect(candidateService.promote).toHaveBeenCalledWith('candidate');
+    expect(candidateService.verify).toHaveBeenCalledWith('candidate');
   });
 
   it('transitions one logical request through running to completed', async () => {
@@ -95,6 +89,32 @@ describe('TaxonomySourceDiscoveryProcessor', () => {
     expect(request.attemptCount).toBe(1);
     expect(request.status).toBe(TaxonomySourceDiscoveryStatus.COMPLETED);
     expect(request.completedAt).toBeInstanceOf(Date);
+  });
+
+  it('verifies taxonomy proposals without a legacy stream association', async () => {
+    proposalService.propose.mockResolvedValue([
+      {
+        name: 'OpenTelemetry Blog',
+        url: 'https://opentelemetry.io/blog/',
+        expectedSourceType: 'web',
+        reason: 'Official project publication',
+      },
+    ]);
+
+    await processor.process(thisJob(0));
+
+    expect(proposalService.propose).toHaveBeenCalledWith('OpenTelemetry', 'technology');
+    expect(candidateService.verifyAndPersist).toHaveBeenCalledWith({
+      url: 'https://opentelemetry.io/blog/',
+      origin: 'technology',
+      technologyInterestId: 'taxonomy-1',
+      proposedName: 'OpenTelemetry Blog',
+      expectedSourceType: 'web',
+      relevanceReason: 'Official project publication',
+    });
+    expect(candidateService.verifyAndPersist.mock.calls[0][0]).not.toHaveProperty(
+      'contentStreamId',
+    );
   });
 
   it('reuses the same request across retries and marks only the exhausted attempt failed', async () => {

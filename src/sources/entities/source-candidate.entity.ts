@@ -15,6 +15,7 @@ import { ContentStream } from '../../taxonomy/entities/content-stream.entity';
 
 export enum SourceCandidateStatus {
   PENDING = 'pending',
+  VERIFIED = 'verified',
   REJECTED = 'rejected',
   ACTIVE = 'active',
 }
@@ -36,6 +37,7 @@ export enum SourceCandidateRejectionCode {
   STREAM_MISMATCH = 'stream_mismatch',
   DUPLICATE = 'duplicate',
   PROCESSING_FAILED = 'processing_failed',
+  INVALID_ENTRY_POINT = 'invalid_entry_point',
 }
 
 export enum SourceCandidateDetectedType {

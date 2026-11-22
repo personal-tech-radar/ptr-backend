@@ -22,6 +22,7 @@ export enum SourceCategory {
 }
 
 export enum SourceStatus {
+  CANDIDATE = 'candidate',
   ACTIVE = 'active',
   DEGRADED = 'degraded',
   DISABLED = 'disabled',
