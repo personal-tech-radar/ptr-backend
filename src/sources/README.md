@@ -21,8 +21,12 @@ A submitted candidate is `pending` while queued. Deterministic verification make
 `rejected`. Taxonomy proposals are verified before candidate persistence, so homepages, individual
 articles, unreachable feeds/listings, and listings without a reachable article link are not stored as
 candidates. A verified candidate owns or reuses a normal `Source` in `candidate` status. RSS/Atom
-candidates (including GitHub release Atom feeds) store the reachable feed URL; web candidates store the validated section URL and replayable
+candidates store the reachable RSS/Atom feed URL; web candidates store the validated section URL and replayable
 discovery recipe.
+
+GitHub Releases feeds and release pages are explicitly rejected during user submission, taxonomy
+candidate verification, and manifest synchronization. Existing legacy rows are not deleted;
+the removal migration fails until operators disable or migrate them.
 
 Candidate sources are enabled and enter the existing scheduler, RSS/web fetchers, deduplication,
 ingestion-attempt accounting, and article-analysis queue. Successful ingestion deliberately preserves

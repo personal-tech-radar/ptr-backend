@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { createHash } from 'crypto';
 import { Repository } from 'typeorm';
@@ -12,7 +12,7 @@ import {
 import { SourceStatus } from '../entities/source.entity';
 import { SourceSubmissionOutcome, SourceSubmissionResponseDto } from '../dto/submit-source.dto';
 import { DiscoveryQuotaService } from './discovery-quota.service';
-import { SourceCandidatesService } from './source-candidates.service';
+import { isGithubReleaseFeedUrl, SourceCandidatesService } from './source-candidates.service';
 import { SourceIdentityService } from './source-identity.service';
 
 @Injectable()
@@ -28,6 +28,9 @@ export class SourceSubmissionService {
 
   async submit(userId: string, url: string): Promise<SourceSubmissionResponseDto> {
     const identity = this.identityService.resolve(url);
+    if (isGithubReleaseFeedUrl(identity.normalizedUrl)) {
+      throw new BadRequestException('GitHub Releases are not supported as source candidates');
+    }
     const source = await this.identityService.findEquivalent(identity.normalizedUrl);
     if (source) {
       const outcome =

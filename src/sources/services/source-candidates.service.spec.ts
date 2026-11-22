@@ -138,37 +138,65 @@ describe('SourceCandidatesService', () => {
     expect(sourceIdentityService.resolveOrCreate).not.toHaveBeenCalled();
   });
 
-  it('accepts a GitHub release Atom feed as github_release and creates that source type', async () => {
+  it('accepts an RSS feed and creates an RSS source', async () => {
     extractionService.extract.mockReturnValue({
       success: true,
       isArticle: true,
-      title: 'Nest release',
+      title: 'RSS article',
     });
     discoveryService.discoverEntryPoints.mockResolvedValue({
       success: true,
-      method: WebDiscoveryMethod.ATOM,
-      entryUrls: ['https://github.com/nestjs/nest/releases/tag/v11.0.0'],
-      feedUrl: 'https://github.com/nestjs/nest/releases.atom',
+      method: WebDiscoveryMethod.RSS,
+      entryUrls: ['https://example.com/articles/rss-article'],
+      feedUrl: 'https://example.com/feed.xml',
     });
 
     const result = await service.verifyAndPersist({
-      url: 'https://github.com/nestjs/nest/releases.atom',
-      expectedSourceType: SourceType.GITHUB_RELEASE,
+      url: 'https://example.com/feed.xml',
+      expectedSourceType: SourceType.RSS,
     });
 
-    expect(result).toMatchObject({
-      status: SourceCandidateStatus.VERIFIED,
-      detectedType: SourceCandidateDetectedType.GITHUB_RELEASE,
-    });
+    expect(result.detectedType).toBe(SourceCandidateDetectedType.RSS);
     const createCallback = sourceIdentityService.resolveOrCreate.mock.calls[0][1];
     const manager = {
       create: jest.fn((_entity, value) => value),
       save: jest.fn((_entity, value) => Promise.resolve({ id: 'source-1', ...value })),
     };
-    await createCallback(manager, 'https://github.com/nestjs/nest/releases.atom');
+    await createCallback(manager, 'https://example.com/feed.xml');
     expect(manager.create).toHaveBeenCalledWith(
       expect.anything(),
-      expect.objectContaining({ type: SourceType.GITHUB_RELEASE }),
+      expect.objectContaining({ type: SourceType.RSS }),
+    );
+  });
+
+  it('accepts a non-GitHub Atom feed and creates an Atom source', async () => {
+    extractionService.extract.mockReturnValue({
+      success: true,
+      isArticle: true,
+      title: 'Atom article',
+    });
+    discoveryService.discoverEntryPoints.mockResolvedValue({
+      success: true,
+      method: WebDiscoveryMethod.ATOM,
+      entryUrls: ['https://example.com/articles/atom-article'],
+      feedUrl: 'https://example.com/feed.atom',
+    });
+
+    const result = await service.verifyAndPersist({
+      url: 'https://example.com/feed.atom',
+      expectedSourceType: SourceType.ATOM,
+    });
+
+    expect(result.detectedType).toBe(SourceCandidateDetectedType.ATOM);
+    const createCallback = sourceIdentityService.resolveOrCreate.mock.calls[0][1];
+    const manager = {
+      create: jest.fn((_entity, value) => value),
+      save: jest.fn((_entity, value) => Promise.resolve({ id: 'source-1', ...value })),
+    };
+    await createCallback(manager, 'https://example.com/feed.atom');
+    expect(manager.create).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ type: SourceType.ATOM }),
     );
   });
 

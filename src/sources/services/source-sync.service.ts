@@ -9,7 +9,11 @@ import { normalizeUrl } from '../../common/util/url-normalize.util';
 import { UpdateSourceDto } from '../dto/update-source.dto';
 import { SourceCandidate, SourceCandidateStatus } from '../entities/source-candidate.entity';
 import { Source, SourceCategory, SourceType } from '../entities/source.entity';
-import { CreateSourceCandidateInput, SourceCandidatesService } from './source-candidates.service';
+import {
+  CreateSourceCandidateInput,
+  isGithubReleaseFeedUrl,
+  SourceCandidatesService,
+} from './source-candidates.service';
 import { SourcesService } from './sources.service';
 
 export type ManifestDiscoveryMode = 'auto' | 'rss' | 'web';
@@ -28,12 +32,7 @@ export interface ManifestEntryV2 {
   seedKey: string;
   name: string;
   seedUrl: string;
-  // Optional, and only meaningful for discovery.mode === 'rss': disambiguates rss/atom/
-  // github_release, which all resolve to the same discovery strategy ("require a working feed
-  // at seedUrl") but must still persist as the correct SourceType. Not part of the v2 shape
-  // sketched in the phase plan — see the judgment-call comment above SourceSyncService for why
-  // it was added. Ignored for 'auto'/'web': those modes derive the real SourceType from whatever
-  // discovery actually finds, never from this field.
+  // Optional, and only meaningful for discovery.mode === 'rss': disambiguates RSS from Atom.
   sourceType?: SourceType;
   category: SourceCategory;
   trustScore: number;
@@ -281,6 +280,9 @@ export class SourceSyncService {
     summary: SyncSummary,
   ): Promise<void> {
     validateManifestEntry(entry);
+    if (isGithubReleaseFeedUrl(entry.seedUrl)) {
+      throw new BadRequestException('GitHub Releases are not supported as manifest sources');
+    }
     const matchKey = normalizeUrl(entry.seedUrl);
     const existing = existingByNormalizedUrl.get(matchKey);
 

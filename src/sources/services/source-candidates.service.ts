@@ -161,7 +161,11 @@ export class SourceCandidatesService {
 
     await this.rejectIndividualArticleEntryPoint(normalizedUrl, discovery.feedUrl ?? null);
 
-    const detectedType = this.mapDetectedType(discovery.method, discovery.feedUrl ?? normalizedUrl);
+    if (isGithubReleaseFeedUrl(normalizedUrl) || isGithubReleaseFeedUrl(discovery.feedUrl ?? '')) {
+      throw new BadRequestException('GitHub Releases are not supported as source candidates');
+    }
+
+    const detectedType = this.mapDetectedType(discovery.method);
     if (expectedSourceType !== null && String(expectedSourceType) !== String(detectedType)) {
       throw new BadRequestException(
         `Candidate source type does not match expected source type: expected ${expectedSourceType}, detected ${detectedType}`,
@@ -301,8 +305,7 @@ export class SourceCandidatesService {
       DEFAULT_CANDIDATE_CATEGORY;
     const isFeed =
       (verified.detectedType === SourceCandidateDetectedType.RSS ||
-        verified.detectedType === SourceCandidateDetectedType.ATOM ||
-        verified.detectedType === SourceCandidateDetectedType.GITHUB_RELEASE) &&
+        verified.detectedType === SourceCandidateDetectedType.ATOM) &&
       !!verified.discovery.feedUrl;
     const identityUrl = isFeed ? verified.discovery.feedUrl! : candidate.normalizedUrl;
 
@@ -315,11 +318,9 @@ export class SourceCandidatesService {
             name,
             url: normalizedUrl,
             type: isFeed
-              ? verified.detectedType === SourceCandidateDetectedType.GITHUB_RELEASE
-                ? SourceType.GITHUB_RELEASE
-                : verified.detectedType === SourceCandidateDetectedType.ATOM
-                  ? SourceType.ATOM
-                  : SourceType.RSS
+              ? verified.detectedType === SourceCandidateDetectedType.ATOM
+                ? SourceType.ATOM
+                : SourceType.RSS
               : SourceType.WEB,
             category,
             enabled: true,
@@ -397,30 +398,10 @@ export class SourceCandidatesService {
     return candidate;
   }
 
-  private mapDetectedType(
-    method: DiscoveryResult['method'],
-    feedUrl: string,
-  ): SourceCandidateDetectedType {
+  private mapDetectedType(method: DiscoveryResult['method']): SourceCandidateDetectedType {
     if (method === WebDiscoveryMethod.RSS) return SourceCandidateDetectedType.RSS;
-    if (method === WebDiscoveryMethod.ATOM) {
-      if (this.isGithubReleaseFeed(feedUrl)) return SourceCandidateDetectedType.GITHUB_RELEASE;
-      return SourceCandidateDetectedType.ATOM;
-    }
+    if (method === WebDiscoveryMethod.ATOM) return SourceCandidateDetectedType.ATOM;
     return SourceCandidateDetectedType.WEB;
-  }
-
-  private isGithubReleaseFeed(feedUrl: string): boolean {
-    try {
-      const parsed = new URL(feedUrl);
-      const segments = parsed.pathname.split('/').filter(Boolean);
-      return (
-        parsed.hostname.toLowerCase().replace(/^www\./, '') === 'github.com' &&
-        segments.length === 3 &&
-        segments[2].toLowerCase() === 'releases.atom'
-      );
-    } catch {
-      return false;
-    }
   }
 
   private extractDomain(normalizedUrl: string): string {
@@ -429,5 +410,19 @@ export class SourceCandidatesService {
     } catch {
       return normalizedUrl;
     }
+  }
+}
+
+export function isGithubReleaseFeedUrl(value: string): boolean {
+  try {
+    const parsed = new URL(value);
+    const segments = parsed.pathname.split('/').filter(Boolean);
+    return (
+      parsed.hostname.toLowerCase().replace(/^www\./, '') === 'github.com' &&
+      segments.length >= 3 &&
+      (segments[2].toLowerCase() === 'releases.atom' || segments[2].toLowerCase() === 'releases')
+    );
+  } catch {
+    return false;
   }
 }

@@ -297,16 +297,22 @@ describe('SourceSyncService', () => {
     });
   });
 
-  describe('sourceType handling for feed-mode entries', () => {
-    it('uses the manifest sourceType directly (e.g. github_release) rather than sniffing it', async () => {
-      const entry = rssEntry({ sourceType: SourceType.GITHUB_RELEASE });
-
-      await service.syncAll([entry]);
-
-      expect(mockSourcesService.createOrReuse).toHaveBeenCalledWith(
-        expect.objectContaining({ type: SourceType.GITHUB_RELEASE }),
-      );
+  it('rejects GitHub Releases manifest entries without creating candidates or sources', async () => {
+    const entry = rssEntry({
+      seedUrl: 'https://github.com/nestjs/nest/releases.atom',
+      sourceType: SourceType.RSS,
     });
+
+    const summary = await service.syncAll([entry]);
+
+    expect(summary.failed).toEqual([
+      expect.objectContaining({
+        seedKey: entry.seedKey,
+        reason: expect.stringContaining('GitHub Releases'),
+      }),
+    ]);
+    expect(mockSourcesService.createOrReuse).not.toHaveBeenCalled();
+    expect(mockSourceCandidatesService.create).not.toHaveBeenCalled();
   });
 
   describe('manifest entry validation', () => {
