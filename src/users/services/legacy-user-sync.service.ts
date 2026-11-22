@@ -255,7 +255,7 @@ export class LegacyUserSyncService {
     created: boolean,
   ): Promise<void> {
     const fields: Partial<User> = {
-      emailVerifiedAt: user.emailVerifiedAt ?? new Date(),
+      emailVerifiedAt: user.emailVerifiedAt,
     };
     if (created || user.dailyDigestEnabled === undefined || user.dailyDigestEnabled === null) {
       fields.dailyDigestEnabled = entry.dailyDigestEnabled;

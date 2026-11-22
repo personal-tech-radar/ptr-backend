@@ -273,6 +273,22 @@ describe('LegacyUserSyncService', () => {
         expect.objectContaining({ emailVerifiedAt: alreadyVerifiedAt }),
       );
     });
+
+    it('preserves a null emailVerifiedAt for an existing unverified user', async () => {
+      mockUserQueryService.findByEmailIncludingDeleted.mockResolvedValue({
+        id: 'existing-id',
+        email: entry.email,
+        deletedAt: null,
+        emailVerifiedAt: null,
+      });
+
+      await service.sync(entry);
+
+      expect(mockUserRepo.update).toHaveBeenCalledWith(
+        'existing-id',
+        expect.objectContaining({ emailVerifiedAt: null }),
+      );
+    });
   });
 
   describe('idempotent legacy-row retag', () => {
