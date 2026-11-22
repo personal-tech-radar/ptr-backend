@@ -297,7 +297,7 @@ export class PersonalDigestBuilderService {
       emailItems,
       statistics,
       streamLinks,
-      type === DigestType.DAILY ? `${appUrl}/radar` : undefined,
+      `${appUrl}/radar`,
     );
     digest.textBody = this.emailTemplateService.renderText(
       subject,
@@ -305,7 +305,7 @@ export class PersonalDigestBuilderService {
       emailItems,
       statistics,
       streamLinks,
-      type === DigestType.DAILY ? `${appUrl}/radar` : undefined,
+      `${appUrl}/radar`,
     );
     await this.digestRepo.save(digest);
     await this.metricsService.increment('digests_total', { outcome: 'generated', type });
