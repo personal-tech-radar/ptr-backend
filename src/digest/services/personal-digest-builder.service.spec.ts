@@ -24,7 +24,11 @@ describe('PersonalDigestBuilderService', () => {
     qb.getMany.mockResolvedValue([]);
     digestRepo.findOne.mockResolvedValue(null);
     service = new PersonalDigestBuilderService(
-      { createQueryBuilder: jest.fn(() => qb), count: jest.fn().mockResolvedValue(0) } as any,
+      {
+        createQueryBuilder: jest.fn(() => qb),
+        count: jest.fn().mockResolvedValue(0),
+        find: jest.fn().mockResolvedValue([]),
+      } as any,
       { find: jest.fn().mockResolvedValue([]) } as any,
       { find: jest.fn().mockResolvedValue([]) } as any,
       { count: jest.fn().mockResolvedValue(0) } as any,
@@ -40,7 +44,7 @@ describe('PersonalDigestBuilderService', () => {
         })),
       } as any,
       digestRepo as any,
-      { create: jest.fn(), save: jest.fn() } as any,
+      { create: jest.fn(), save: jest.fn(), find: jest.fn().mockResolvedValue([]) } as any,
       { create: jest.fn(), save: jest.fn() } as any,
       { buildProfile: jest.fn() } as any,
       { computeScore: jest.fn() } as any,
@@ -50,6 +54,7 @@ describe('PersonalDigestBuilderService', () => {
       { renderHtml: jest.fn(), renderText: jest.fn() } as any,
       metrics as any,
       { findSelectedByUser: jest.fn().mockResolvedValue([]) } as any,
+      { find: jest.fn().mockResolvedValue([]) } as any,
     );
   });
 
@@ -203,5 +208,44 @@ describe('PersonalDigestBuilderService', () => {
     expect(selected.filter((item: any) => item.direction === DigestDirection.PROTECT)).toHaveLength(
       6,
     );
+  });
+
+  it('uses the earliest successful Daily direction when facts contain a duplicate article', async () => {
+    const deliveryFactRepo = (service as any).deliveryFactRepo;
+    deliveryFactRepo.find.mockResolvedValue([
+      {
+        digestId: 'later-digest',
+        firstSucceededAt: new Date('2026-07-30T10:00:00Z'),
+        id: 'fact-later',
+      },
+      {
+        digestId: 'earlier-digest',
+        firstSucceededAt: new Date('2026-07-29T10:00:00Z'),
+        id: 'fact-earlier',
+      },
+    ]);
+    (service as any).digestItemRepo.find.mockResolvedValue([
+      { digestId: 'later-digest', articleId: 'article-1', direction: DigestDirection.PROTECT },
+      { digestId: 'earlier-digest', articleId: 'article-1', direction: DigestDirection.DISCOVER },
+    ]);
+    (service as any).analysisRepo.find.mockResolvedValue([
+      { articleId: 'article-1', article: { sourceId: 'source-1' } },
+    ]);
+
+    const history = await (service as any).fetchWeeklyHistory(
+      'user',
+      new Date('2026-07-28T00:00:00Z'),
+      new Date('2026-08-01T00:00:00Z'),
+    );
+
+    expect(deliveryFactRepo.find).toHaveBeenCalledWith(
+      expect.objectContaining({ order: { firstSucceededAt: 'ASC', id: 'ASC' } }),
+    );
+    expect(history).toEqual([
+      expect.objectContaining({
+        analysis: expect.objectContaining({ articleId: 'article-1' }),
+        direction: DigestDirection.DISCOVER,
+      }),
+    ]);
   });
 });

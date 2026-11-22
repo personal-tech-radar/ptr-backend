@@ -1,10 +1,10 @@
-import { Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { PaginatedResponseDto } from '../../common/dto/paginated-response.dto';
 import { AdminQueryDigestDto } from '../dto/admin-query-digest.dto';
 import { DigestResponseDto, toDigestResponseDto } from '../dto/digest-response.dto';
-import { Digest, DigestStatus } from '../entities/digest.entity';
+import { Digest, DigestDeliveryMode, DigestStatus } from '../entities/digest.entity';
 import { DigestDeliveryFact } from '../entities/digest-delivery-fact.entity';
 
 @Injectable()
@@ -12,9 +12,8 @@ export class DigestQueryService {
   constructor(
     @InjectRepository(Digest)
     private readonly digestRepo: Repository<Digest>,
-    @Optional()
     @InjectRepository(DigestDeliveryFact)
-    private readonly deliveryFactRepo?: Repository<DigestDeliveryFact>,
+    private readonly deliveryFactRepo: Repository<DigestDeliveryFact>,
   ) {}
 
   async findById(id: string): Promise<Digest> {
@@ -72,26 +71,35 @@ export class DigestQueryService {
   }
 
   async markSent(digestId: string, recipientEmail?: string): Promise<void> {
-    await this.digestRepo.update(digestId, {
-      status: DigestStatus.SENT,
-      sentAt: new Date(),
-    });
-    if (!recipientEmail) return;
-    const digest = await this.digestRepo.findOne({ where: { id: digestId } });
-    if (!digest || digest.deliveryMode !== 'scheduled' || !digest.userId) return;
-    if (!this.deliveryFactRepo) return;
-    await this.deliveryFactRepo
-      .insert({
-        digestId: digest.id,
-        userId: digest.userId,
-        type: digest.type,
-        periodKey: digest.periodKey,
-        targetRecipientEmail: recipientEmail,
-        firstSucceededAt: new Date(),
-      })
-      .catch((error: { code?: string }) => {
-        if (error.code !== '23505') throw error;
+    const sentAt = new Date();
+    if (!recipientEmail) {
+      await this.digestRepo.update(digestId, {
+        status: DigestStatus.SENT,
+        sentAt,
       });
+      return;
+    }
+
+    await this.digestRepo.manager.transaction(async (manager) => {
+      await manager.update(Digest, digestId, {
+        status: DigestStatus.SENT,
+        sentAt,
+      });
+      const digest = await manager.findOne(Digest, { where: { id: digestId } });
+      if (!digest || digest.deliveryMode !== DigestDeliveryMode.SCHEDULED || !digest.userId) return;
+
+      await manager.getRepository(DigestDeliveryFact).upsert(
+        {
+          digestId: digest.id,
+          userId: digest.userId,
+          type: digest.type,
+          periodKey: digest.periodKey,
+          targetRecipientEmail: recipientEmail,
+          firstSucceededAt: sentAt,
+        },
+        ['digestId'],
+      );
+    });
   }
 
   async markFailed(digestId: string): Promise<void> {

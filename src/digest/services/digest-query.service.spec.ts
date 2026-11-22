@@ -21,10 +21,21 @@ describe('DigestQueryService', () => {
     update: jest.fn(),
     createQueryBuilder: jest.fn(() => mockQueryBuilder),
   };
+  const mockDeliveryFactRepo = { upsert: jest.fn() };
+  const mockManager = {
+    update: jest.fn(),
+    findOne: jest.fn(),
+    getRepository: jest.fn(() => mockDeliveryFactRepo),
+  };
 
   beforeEach(() => {
     jest.clearAllMocks();
-    service = new DigestQueryService(mockDigestRepo as any);
+    mockDigestRepo.manager = {
+      transaction: jest.fn(async (callback: (manager: typeof mockManager) => Promise<void>) =>
+        callback(mockManager),
+      ),
+    };
+    service = new DigestQueryService(mockDigestRepo as any, mockDeliveryFactRepo as any);
   });
 
   describe('findById', () => {
@@ -43,7 +54,6 @@ describe('DigestQueryService', () => {
   });
 
   it('records only the first successful scheduled delivery fact', async () => {
-    const deliveryFactRepo = { insert: jest.fn().mockResolvedValue(undefined) };
     const digest = {
       id: validId,
       userId: 'user-1',
@@ -51,17 +61,22 @@ describe('DigestQueryService', () => {
       periodKey: 'daily:2026-07-31',
       deliveryMode: 'scheduled',
     };
-    mockDigestRepo.findOne.mockResolvedValue(digest);
-    const serviceWithFacts = new DigestQueryService(mockDigestRepo as any, deliveryFactRepo as any);
+    mockManager.findOne.mockResolvedValue(digest);
 
-    await serviceWithFacts.markSent(validId, 'user@example.com');
+    await service.markSent(validId, 'user@example.com');
 
-    expect(deliveryFactRepo.insert).toHaveBeenCalledWith(
+    expect(mockManager.update).toHaveBeenCalledWith(
+      Digest,
+      validId,
+      expect.objectContaining({ status: DigestStatus.SENT }),
+    );
+    expect(mockDeliveryFactRepo.upsert).toHaveBeenCalledWith(
       expect.objectContaining({
         digestId: validId,
         targetRecipientEmail: 'user@example.com',
         type: DigestType.DAILY,
       }),
+      ['digestId'],
     );
   });
 

@@ -1,4 +1,4 @@
-import { Injectable, Optional } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { And, Between, In, LessThan, MoreThanOrEqual, Repository } from 'typeorm';
 import { ArticleAnalysis } from '../../ai-analysis/entities/article-analysis.entity';
@@ -75,9 +75,8 @@ export class PersonalDigestBuilderService {
     private readonly emailTemplateService: EmailTemplateService,
     private readonly metricsService: MetricsService,
     private readonly technologyInterestQueryService: TechnologyInterestQueryService,
-    @Optional()
     @InjectRepository(DigestDeliveryFact)
-    private readonly deliveryFactRepo?: Repository<DigestDeliveryFact>,
+    private readonly deliveryFactRepo: Repository<DigestDeliveryFact>,
   ) {}
 
   async buildForUser(
@@ -483,30 +482,45 @@ export class PersonalDigestBuilderService {
     periodStart: Date,
     periodEnd: Date,
   ): Promise<Array<{ analysis: ArticleAnalysis; direction: DigestDirection }>> {
-    if (!this.deliveryFactRepo) return [];
-    const facts = await this.deliveryFactRepo.find({
-      where: {
-        userId,
-        type: DigestType.DAILY,
-        firstSucceededAt: And(MoreThanOrEqual(periodStart), LessThan(periodEnd)),
-      },
+    const facts = (
+      await this.deliveryFactRepo.find({
+        where: {
+          userId,
+          type: DigestType.DAILY,
+          firstSucceededAt: And(MoreThanOrEqual(periodStart), LessThan(periodEnd)),
+        },
+        order: { firstSucceededAt: 'ASC', id: 'ASC' },
+      })
+    ).sort((a, b) => {
+      const byTime = a.firstSucceededAt.getTime() - b.firstSucceededAt.getTime();
+      return byTime || a.id.localeCompare(b.id);
     });
     if (facts.length === 0) return [];
     const items = await this.digestItemRepo.find({
       where: { digestId: In(facts.map((fact) => fact.digestId)) },
+      order: { position: 'ASC', id: 'ASC' },
     });
-    const articleIds = [...new Set(items.map((item) => item.articleId))];
+    const itemsByDigestId = new Map<string, DigestItem[]>();
+    for (const item of items) {
+      const digestItems = itemsByDigestId.get(item.digestId) ?? [];
+      digestItems.push(item);
+      itemsByDigestId.set(item.digestId, digestItems);
+    }
+    const articleIds: string[] = [];
+    const directionByArticle = new Map<string, DigestDirection>();
+    for (const fact of facts) {
+      for (const item of itemsByDigestId.get(fact.digestId) ?? []) {
+        if (directionByArticle.has(item.articleId) || !item.direction) continue;
+        articleIds.push(item.articleId);
+        directionByArticle.set(item.articleId, item.direction);
+      }
+    }
     if (articleIds.length === 0) return [];
     const analyses = await this.analysisRepo.find({
       where: { articleId: In(articleIds) },
       relations: { article: { source: true }, mainStream: true },
     });
     const analysisByArticle = new Map(analyses.map((analysis) => [analysis.articleId, analysis]));
-    const directionByArticle = new Map<string, DigestDirection>();
-    for (const item of items) {
-      if (item.direction && !directionByArticle.has(item.articleId))
-        directionByArticle.set(item.articleId, item.direction);
-    }
     return articleIds
       .map((articleId) => ({
         analysis: analysisByArticle.get(articleId),
