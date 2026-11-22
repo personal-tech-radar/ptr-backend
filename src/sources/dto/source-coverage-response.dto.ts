@@ -12,11 +12,11 @@ export class SourceCoverageResponseDto {
   @ApiProperty({ enum: TechnologyInterestKind, description: 'Taxonomy discriminator' })
   kind: TechnologyInterestKind;
 
-  @ApiProperty({ description: 'Content stream ID' })
-  streamId: string;
+  @ApiProperty({ description: 'Content stream ID', nullable: true })
+  streamId: string | null;
 
-  @ApiProperty({ description: 'Stable content stream key' })
-  streamKey: string;
+  @ApiProperty({ description: 'Stable content stream key', nullable: true })
+  streamKey: string | null;
 
   @ApiProperty({ description: 'Number of associated active sources' })
   activeSources: number;

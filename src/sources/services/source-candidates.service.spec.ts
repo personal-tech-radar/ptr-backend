@@ -127,6 +127,17 @@ describe('SourceCandidatesService', () => {
     expect(candidateRepo.create).not.toHaveBeenCalled();
   });
 
+  it('rejects a verified candidate when the detected type differs from the expected type', async () => {
+    await expect(
+      service.verifyAndPersist({
+        url: 'https://example.com/engineering',
+        expectedSourceType: SourceType.RSS,
+      }),
+    ).rejects.toThrow('expected source type: expected rss, detected web');
+    expect(candidateRepo.create).not.toHaveBeenCalled();
+    expect(sourceIdentityService.resolveOrCreate).not.toHaveBeenCalled();
+  });
+
   it('rejects an individual article even when site-wide discovery finds other articles', async () => {
     extractionService.extract
       .mockReturnValueOnce({ success: true, isArticle: true, title: 'Submitted article' })

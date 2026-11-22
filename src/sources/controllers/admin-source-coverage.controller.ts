@@ -17,7 +17,7 @@ export class AdminSourceCoverageController {
   @ApiOperation({
     summary: 'Inspect taxonomy source coverage',
     description:
-      'Returns paginated coverage rows for technology/interest and stream relationships, including active, degraded, and disabled source counts. Filters support taxonomy entry, kind, stream, source status, minimum active count, and entries with zero active coverage. Interest coverage excludes releases and security.',
+      'Returns paginated coverage rows for technology/interest and stream relationships, including taxonomy-only candidate coverage with a null stream and active, degraded, and disabled source counts. Filters support taxonomy entry, kind, stream, source status, minimum active count, and entries with zero active coverage. Interest coverage excludes releases and security.',
   })
   @ApiResponse({
     status: 200,

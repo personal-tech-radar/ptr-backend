@@ -61,12 +61,19 @@ export class VerifyTaxonomySourceCandidates1795327956233 implements MigrationInt
   }
 
   public async down(queryRunner: QueryRunner): Promise<void> {
+    const taxonomyOnlyCoverage = (await queryRunner.query(
+      `SELECT COUNT(*)::int AS count FROM "source_coverages" WHERE "contentStreamId" IS NULL`,
+    )) as unknown as Array<{ count: number | string }>;
+    if (Number(taxonomyOnlyCoverage[0]?.count ?? 0) > 0) {
+      throw new Error(
+        'Cannot safely revert VerifyTaxonomySourceCandidates while taxonomy-only source coverage exists; archive or migrate those rows before retrying.',
+      );
+    }
     await queryRunner.query(
       `ALTER TABLE "source_coverages" DROP CONSTRAINT "FK_3a1aa7fe2627dbb6ea9022ec610"`,
     );
     await queryRunner.query(`DROP INDEX "public"."UQ_source_coverages_taxonomy_without_stream"`);
     await queryRunner.query(`DROP INDEX "public"."UQ_source_coverages_taxonomy_with_stream"`);
-    await queryRunner.query(`DELETE FROM "source_coverages" WHERE "contentStreamId" IS NULL`);
     await queryRunner.query(
       `ALTER TABLE "source_coverages" ALTER COLUMN "contentStreamId" SET NOT NULL`,
     );

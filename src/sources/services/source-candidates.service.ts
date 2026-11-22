@@ -103,7 +103,11 @@ export class SourceCandidatesService {
 
   async verifyAndPersist(input: CreateSourceCandidateInput): Promise<SourceCandidate> {
     const normalizedUrl = normalizeUrl(input.url);
-    const verified = await this.verifyLocation(normalizedUrl, input.proposedConfig ?? null);
+    const verified = await this.verifyLocation(
+      normalizedUrl,
+      input.proposedConfig ?? null,
+      input.expectedSourceType ?? null,
+    );
     const candidate = await this.prepareCandidate(input);
     return this.persistVerified(candidate, verified);
   }
@@ -111,7 +115,11 @@ export class SourceCandidatesService {
   async verify(id: string): Promise<SourceCandidate> {
     const candidate = await this.getCandidateOrFail(id);
     try {
-      const verified = await this.verifyLocation(candidate.normalizedUrl, candidate.proposedConfig);
+      const verified = await this.verifyLocation(
+        candidate.normalizedUrl,
+        candidate.proposedConfig,
+        candidate.expectedSourceType ?? null,
+      );
       return await this.persistVerified(candidate, verified);
     } catch (error) {
       if (!(error instanceof BadRequestException)) throw error;
@@ -135,6 +143,7 @@ export class SourceCandidatesService {
   private async verifyLocation(
     normalizedUrl: string,
     proposedConfig: Record<string, unknown> | null,
+    expectedSourceType: SourceType | null,
   ): Promise<VerifiedCandidateLocation> {
     const discoveryConfig: Partial<WebSourceConfig> = {
       entryUrls: [normalizedUrl],
@@ -153,6 +162,11 @@ export class SourceCandidatesService {
     await this.rejectIndividualArticleEntryPoint(normalizedUrl, discovery.feedUrl ?? null);
 
     const detectedType = this.mapDetectedType(discovery.method);
+    if (expectedSourceType !== null && String(expectedSourceType) !== String(detectedType)) {
+      throw new BadRequestException(
+        `Candidate source type does not match expected source type: expected ${expectedSourceType}, detected ${detectedType}`,
+      );
+    }
     if (detectedType === SourceCandidateDetectedType.WEB) {
       const path = new URL(normalizedUrl).pathname.replace(/\/+$/, '') || '/';
       if (path === '/') {

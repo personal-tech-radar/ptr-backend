@@ -57,3 +57,7 @@ sources are never scheduled automatically and can be recovered through admin val
 Admin coverage is paginated and filterable by taxonomy kind/entity, optional legacy stream, source
 status, active count, and zero-active coverage. Candidate/source responses expose candidate state,
 taxonomy provenance, fetch health, and the linked source.
+
+The `VerifyTaxonomySourceCandidates` migration rollback is deliberately fail-fast when taxonomy-only
+coverage rows exist. It does not delete those rows; archive or migrate them before retrying a
+rollback in a controlled maintenance window.

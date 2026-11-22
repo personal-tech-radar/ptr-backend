@@ -9,11 +9,20 @@ export interface SourceCoverageRow {
   technologyInterestId: string;
   name: string;
   kind: string;
-  streamId: string;
-  streamKey: string;
+  streamId: string | null;
+  streamKey: string | null;
   activeSources: number;
   degradedSources: number;
   disabledSources: number;
+}
+
+interface RawSourceCoverageRow extends Omit<
+  SourceCoverageRow,
+  'activeSources' | 'degradedSources' | 'disabledSources'
+> {
+  activeSources: string | number;
+  degradedSources: string | number;
+  disabledSources: string | number;
 }
 
 @Injectable()
@@ -73,13 +82,75 @@ export class SourceCoverageQueryService {
       });
     }
 
-    const all = await qb
+    const streamRows = await qb
       .orderBy('taxonomy.name', 'ASC')
       .addOrderBy('stream.sortOrder', 'ASC')
-      .getRawMany();
+      .getRawMany<RawSourceCoverageRow>();
+
+    // Candidate coverage may intentionally have no legacy content stream.
+    const taxonomyOnlyRows = query.streamId
+      ? []
+      : await (async () => {
+          const taxonomyOnlyQb = this.taxonomyRepo
+            .createQueryBuilder('taxonomy')
+            .innerJoin(
+              'source_coverages',
+              'coverage',
+              'coverage."technologyInterestId" = taxonomy.id AND coverage."contentStreamId" IS NULL',
+            )
+            .leftJoin(
+              'sources',
+              'source',
+              'source.id = coverage."sourceId" AND source."deletedAt" IS NULL',
+            )
+            .where('taxonomy."deletedAt" IS NULL')
+            .select('taxonomy.id', 'technologyInterestId')
+            .addSelect('taxonomy.name', 'name')
+            .addSelect('taxonomy.kind', 'kind')
+            .addSelect('NULL', 'streamId')
+            .addSelect('NULL', 'streamKey')
+            .addSelect(`COUNT(source.id) FILTER (WHERE source.status = 'active')`, 'activeSources')
+            .addSelect(
+              `COUNT(source.id) FILTER (WHERE source.status = 'degraded')`,
+              'degradedSources',
+            )
+            .addSelect(
+              `COUNT(source.id) FILTER (WHERE source.status = 'disabled')`,
+              'disabledSources',
+            )
+            .groupBy('taxonomy.id');
+
+          if (query.technologyInterestId)
+            taxonomyOnlyQb.andWhere('taxonomy.id = :taxonomyId', {
+              taxonomyId: query.technologyInterestId,
+            });
+          if (query.kind) taxonomyOnlyQb.andWhere('taxonomy.kind = :kind', { kind: query.kind });
+          if (query.sourceStatus) {
+            taxonomyOnlyQb.andWhere('(source.status = :sourceStatus OR source.id IS NULL)', {
+              sourceStatus: query.sourceStatus,
+            });
+          }
+          if (query.zeroActiveCoverage)
+            taxonomyOnlyQb.having(`COUNT(source.id) FILTER (WHERE source.status = 'active') = 0`);
+          if (query.minActiveSources !== undefined) {
+            taxonomyOnlyQb.andHaving(
+              `COUNT(source.id) FILTER (WHERE source.status = 'active') >= :minimum`,
+              { minimum: query.minActiveSources },
+            );
+          }
+          return taxonomyOnlyQb.getRawMany<RawSourceCoverageRow>();
+        })();
+
+    const all = [...streamRows, ...taxonomyOnlyRows].sort((left, right) => {
+      const nameOrder = String(left.name).localeCompare(String(right.name));
+      if (nameOrder !== 0) return nameOrder;
+      return String(left.streamKey ?? '').localeCompare(String(right.streamKey ?? ''));
+    });
     const total = all.length;
     const data = all.slice((page - 1) * limit, page * limit).map((row) => ({
       ...row,
+      streamId: row.streamId ?? null,
+      streamKey: row.streamKey ?? null,
       activeSources: Number(row.activeSources),
       degradedSources: Number(row.degradedSources),
       disabledSources: Number(row.disabledSources),
