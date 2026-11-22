@@ -193,6 +193,40 @@ describe('EmailTemplateService', () => {
     });
   });
 
+  describe('daily direction sections', () => {
+    it('renders Discover and Protect sections with the radar link', () => {
+      const html = service.renderHtml(
+        'Daily Brief',
+        'Intro text',
+        [
+          { ...item, position: 1, direction: 'discover' as const },
+          { ...item, position: 2, title: 'Protect article', direction: 'protect' as const },
+        ],
+        undefined,
+        [],
+        'https://app.example.com/radar',
+      );
+
+      expect(html).toContain('Discover');
+      expect(html).toContain('Protect');
+      expect(html).toContain('https://app.example.com/radar');
+
+      const text = service.renderText(
+        'Daily Brief',
+        'Intro text',
+        [
+          { ...item, position: 1, direction: 'discover' as const },
+          { ...item, position: 2, title: 'Protect article', direction: 'protect' as const },
+        ],
+        undefined,
+        [],
+        'https://app.example.com/radar',
+      );
+      expect(text).toContain('Discover');
+      expect(text).toContain('Protect');
+    });
+  });
+
   describe('feedback buttons (dropped for personal digests)', () => {
     it('never renders feedback buttons — the markup was removed entirely (decision #4)', () => {
       const html = service.renderHtml('Subject', 'Intro text', [item]);

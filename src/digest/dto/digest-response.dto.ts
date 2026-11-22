@@ -3,8 +3,7 @@ import { IsEnum, IsUUID } from 'class-validator';
 import { ArticleResponseDto } from '../../articles/dto/article-response.dto';
 import { ScoringResultBreakdown } from '../../scoring/scoring.types';
 import { Digest, DigestDeliveryMode, DigestStatus, DigestType } from '../entities/digest.entity';
-import { DigestItem } from '../entities/digest-item.entity';
-import { DigestDirection } from '../entities/digest-item.entity';
+import { DigestDirection, DigestItem } from '../entities/digest-item.entity';
 
 export class DigestResponseDto {
   @ApiProperty()

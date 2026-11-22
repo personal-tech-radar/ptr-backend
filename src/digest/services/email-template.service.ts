@@ -103,17 +103,33 @@ export class EmailTemplateService {
       lines.push('');
     }
     if (viewAllUrl) lines.push(`View all: ${viewAllUrl}`, '');
-    for (const item of items) {
-      lines.push(`${item.position}. ${item.title}`, item.sourceName, item.shortSummary);
-      if (item.whyItMatters) lines.push(item.whyItMatters);
-      if (item.matchedInterests?.length) lines.push(`Topics: ${item.matchedInterests.join(', ')}`);
-      lines.push(
-        `Publication: ${item.trackingUrl}`,
-        `Useful: ${item.usefulUrl}`,
-        `Not useful: ${item.notUsefulUrl}`,
-      );
-      if (item.saveUrl) lines.push(`Save: ${item.saveUrl}`);
-      lines.push('');
+    const groups = items.some((item) => item.direction)
+      ? (
+          [
+            [DigestDirection.DISCOVER, 'Discover'],
+            [DigestDirection.PROTECT, 'Protect'],
+          ] as const
+        ).map(([direction, heading]) => ({
+          heading,
+          items: items.filter((item) => item.direction === direction),
+        }))
+      : [{ heading: undefined, items }];
+    for (const group of groups) {
+      if (group.items.length === 0) continue;
+      if (group.heading) lines.push(group.heading);
+      for (const item of group.items) {
+        lines.push(`${item.position}. ${item.title}`, item.sourceName, item.shortSummary);
+        if (item.whyItMatters) lines.push(item.whyItMatters);
+        if (item.matchedInterests?.length)
+          lines.push(`Topics: ${item.matchedInterests.join(', ')}`);
+        lines.push(
+          `Publication: ${item.trackingUrl}`,
+          `Useful: ${item.usefulUrl}`,
+          `Not useful: ${item.notUsefulUrl}`,
+        );
+        if (item.saveUrl) lines.push(`Save: ${item.saveUrl}`);
+        lines.push('');
+      }
     }
     if (stats) {
       const label = stats.windowHours >= 168 ? 'Last 7 days' : `Last ${stats.windowHours}h`;

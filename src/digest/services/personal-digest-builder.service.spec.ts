@@ -1,3 +1,5 @@
+/* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-return */
+import { DigestDirection } from '../entities/digest-item.entity';
 import { DigestStatus, DigestType } from '../entities/digest.entity';
 import { PersonalDigestBuilderService } from './personal-digest-builder.service';
 
@@ -76,5 +78,43 @@ describe('PersonalDigestBuilderService', () => {
       ),
     ).resolves.toBe(existing);
     expect(digestRepo.save).not.toHaveBeenCalled();
+  });
+
+  it('caps daily selections at three per direction and reserves candidate slots without boosting score', async () => {
+    const ai = (service as any).aiDigestService;
+    ai.classifyDirection = jest.fn();
+    ai.classifyDirection
+      .mockResolvedValueOnce(DigestDirection.DISCOVER)
+      .mockResolvedValueOnce(DigestDirection.DISCOVER)
+      .mockResolvedValueOnce(DigestDirection.DISCOVER)
+      .mockResolvedValueOnce(DigestDirection.DISCOVER)
+      .mockResolvedValueOnce(DigestDirection.PROTECT)
+      .mockResolvedValueOnce(DigestDirection.PROTECT)
+      .mockResolvedValueOnce(DigestDirection.PROTECT);
+    (service as any).technologyInterestQueryService.findSelectedByUser.mockResolvedValue([]);
+    (service as any).candidateRepo.find.mockResolvedValue([
+      { activatedSourceId: 'candidate-source', status: 'active' },
+    ]);
+
+    const scored = Array.from({ length: 7 }, (_, index) => ({
+      candidate: {
+        analysis: {
+          articleId: `article-${index}`,
+          article: { sourceId: index === 0 ? 'candidate-source' : 'source' },
+        },
+      },
+      result: { eligible: true, score: 100 - index, breakdown: {} },
+    }));
+
+    const selected = await (service as any).selectDaily(scored, 3, 'user');
+
+    expect(selected).toHaveLength(6);
+    expect(
+      selected.filter((item: any) => item.direction === DigestDirection.DISCOVER),
+    ).toHaveLength(3);
+    expect(selected.filter((item: any) => item.direction === DigestDirection.PROTECT)).toHaveLength(
+      3,
+    );
+    expect(selected[0].candidate.analysis.article.sourceId).toBe('candidate-source');
   });
 });

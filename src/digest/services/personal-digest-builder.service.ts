@@ -383,7 +383,11 @@ export class PersonalDigestBuilderService {
       if (add(item)) reserved++;
     }
     for (const item of classified) add(item);
-    return selected.map(({ isCandidate: _isCandidate, ...item }) => item);
+    return selected.map((item) => {
+      const { isCandidate, ...withoutCandidateFlag } = item;
+      void isCandidate;
+      return withoutCandidateFlag;
+    });
   }
 
   private selectByPrimaryStream(
