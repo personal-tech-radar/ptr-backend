@@ -89,6 +89,14 @@ export class DigestItemResponseDto {
 
   @ApiPropertyOptional({ enum: DigestDirection, nullable: true })
   direction: DigestDirection | null;
+
+  @ApiPropertyOptional({
+    type: Boolean,
+    nullable: true,
+    description:
+      'Whether the source was a Candidate when this digest item was selected; null for historical items',
+  })
+  isCandidate: boolean | null;
 }
 
 export class DigestDetailResponseDto extends DigestResponseDto {
@@ -144,6 +152,7 @@ function toDigestItemResponseDto(item: DigestItem): DigestItemResponseDto {
     position: item.position,
     scoreBreakdown: item.scoreBreakdown,
     direction: item.direction,
+    isCandidate: item.isCandidate ?? null,
   };
 }
 

@@ -116,5 +116,61 @@ describe('PersonalDigestBuilderService', () => {
       3,
     );
     expect(selected[0].candidate.analysis.article.sourceId).toBe('candidate-source');
+    expect(selected[0].isCandidate).toBe(true);
+    expect(selected[1].isCandidate).toBe(false);
+  });
+
+  it('persists the daily Candidate snapshot on each digest item', async () => {
+    const analysis = {
+      articleId: 'article-1',
+      article: {
+        id: 'article-1',
+        sourceId: 'candidate-source',
+        title: 'Article',
+        url: 'https://example.com',
+      },
+      mainStream: null,
+      shortSummary: 'Summary',
+    };
+    qb.getMany.mockResolvedValue([analysis]);
+    (service as any).userScoringProfileService.buildProfile.mockResolvedValue({});
+    (service as any).relevanceScoringService.computeScore.mockReturnValue({
+      eligible: true,
+      score: 100,
+      breakdown: {},
+    });
+    (service as any).candidateRepo.find.mockResolvedValue([
+      { activatedSourceId: 'candidate-source', status: 'active' },
+    ]);
+    (service as any).aiDigestService.classifyDirection = jest.fn();
+    (service as any).aiDigestService.classifyDirection.mockResolvedValue(DigestDirection.DISCOVER);
+    (service as any).aiDigestService.generateIntro.mockResolvedValue('Intro');
+    (service as any).personalArticleLinkService.findOrCreateLinksBatch = jest.fn();
+    (service as any).personalArticleLinkService.findOrCreateLinksBatch.mockResolvedValue(
+      new Map([['article-1', 'link-1']]),
+    );
+    (service as any).permanentActionService.findOrCreateBatch = jest.fn();
+    (service as any).permanentActionService.buildUrl = jest.fn();
+    (service as any).permanentActionService.findOrCreateBatch.mockResolvedValue(
+      new Map([['article-1', {}]]),
+    );
+    (service as any).permanentActionService.buildUrl.mockReturnValue('https://example.com/action');
+    (service as any).emailTemplateService.renderHtml.mockReturnValue('<p>html</p>');
+    (service as any).emailTemplateService.renderText.mockReturnValue('text');
+    (service as any).streamPageRepo.create.mockImplementation((value: unknown) => value);
+    (service as any).streamPageRepo.save.mockResolvedValue([]);
+    const digestItemRepo = (service as any).digestItemRepo;
+    digestItemRepo.create.mockImplementation((value: unknown) => value);
+    digestItemRepo.save.mockResolvedValue([]);
+
+    await service.buildForUser(
+      { id: 'user', timezone: 'UTC' } as any,
+      DigestType.DAILY,
+      'daily:2026-07-31',
+    );
+
+    expect(digestItemRepo.create).toHaveBeenCalledWith(
+      expect.objectContaining({ isCandidate: true }),
+    );
   });
 });

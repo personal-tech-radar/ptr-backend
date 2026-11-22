@@ -215,6 +215,8 @@ export class PersonalDigestBuilderService {
           position: index + 1,
           scoreBreakdown: item.result.breakdown,
           direction,
+          // Only daily selection computes provenance; weekly items remain historically unknown.
+          isCandidate: (item as { isCandidate?: boolean }).isCandidate ?? null,
         });
       }),
     );
@@ -328,7 +330,9 @@ export class PersonalDigestBuilderService {
     scored: PersonalDigestScoredCandidate[],
     perDirection: number,
     userId: string,
-  ): Promise<Array<PersonalDigestScoredCandidate & { direction: DigestDirection }>> {
+  ): Promise<
+    Array<PersonalDigestScoredCandidate & { direction: DigestDirection; isCandidate: boolean }>
+  > {
     const selections = await this.technologyInterestQueryService.findSelectedByUser(userId);
     const interests = selections
       .filter((item) => item.kind === TechnologyInterestKind.INTEREST)
@@ -384,9 +388,7 @@ export class PersonalDigestBuilderService {
     }
     for (const item of classified) add(item);
     return selected.map((item) => {
-      const { isCandidate, ...withoutCandidateFlag } = item;
-      void isCandidate;
-      return withoutCandidateFlag;
+      return item;
     });
   }
 

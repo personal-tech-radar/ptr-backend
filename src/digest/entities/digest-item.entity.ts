@@ -44,6 +44,10 @@ export class DigestItem {
   @Column({ type: 'enum', enum: DigestDirection, nullable: true, default: null })
   direction: DigestDirection | null;
 
+  // Nullable for digest items created before candidate provenance was persisted.
+  @Column({ type: 'boolean', nullable: true, default: null })
+  isCandidate: boolean | null;
+
   @DeleteDateColumn({ type: 'timestamp', nullable: true })
   deletedAt: Date | null;
 
