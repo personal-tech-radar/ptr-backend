@@ -295,6 +295,11 @@ TECHNICAL_HISTORY_RETENTION_DAYS=30
 The admin bootstrap and legacy-user migration are idempotent. Runtime user configuration comes
 only from the database; the legacy manifest is a one-time migration input.
 
+The explicit legacy-user sync is data-preserving for an existing account: it keeps verification,
+onboarding completion, timezone, and existing taxonomy selections. The checked-in manifest adds
+the deterministic `Backend engineering` interest only when the account has no interest selection;
+the public onboarding contract still requires at least one technology and one interest.
+
 ## Development
 
 ```bash

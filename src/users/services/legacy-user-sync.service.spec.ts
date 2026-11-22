@@ -21,6 +21,7 @@ const entry: LegacyUserManifestEntry = {
   technologyInterests: [
     { kind: 'technology', name: 'Node.js' },
     { kind: 'technology', name: 'NestJS' },
+    { kind: 'interest', name: 'Backend engineering' },
   ],
 };
 
@@ -64,6 +65,10 @@ describe('LegacyUserSyncService', () => {
     linkUserSelections: jest.fn(),
   };
 
+  const mockTechnologyInterestQueryService = {
+    findSelectedByUser: jest.fn(),
+  };
+
   const mockArticleFeedbackService = {
     retagLegacyUser: jest.fn(),
   };
@@ -77,6 +82,7 @@ describe('LegacyUserSyncService', () => {
     mockContentStreamQueryService.findByKey.mockImplementation((key: string) =>
       Promise.resolve(streamsByKey[key] ?? null),
     );
+    mockTechnologyInterestQueryService.findSelectedByUser.mockResolvedValue([]);
     mockArticleFeedbackService.retagLegacyUser.mockResolvedValue(0);
     mockUserSourcePreferenceService.retagLegacyUser.mockResolvedValue(0);
     mockUserCommandService.updateProfile.mockResolvedValue(undefined);
@@ -90,6 +96,7 @@ describe('LegacyUserSyncService', () => {
       mockOnboardingService as never,
       mockContentStreamQueryService as never,
       mockContentStreamCommandService as never,
+      mockTechnologyInterestQueryService as never,
       mockArticleFeedbackService as never,
       mockUserSourcePreferenceService as never,
     );
@@ -199,12 +206,30 @@ describe('LegacyUserSyncService', () => {
         technologyInterests: [
           { kind: TechnologyInterestKind.TECHNOLOGY, name: 'Node.js' },
           { kind: TechnologyInterestKind.TECHNOLOGY, name: 'NestJS' },
+          { kind: TechnologyInterestKind.INTEREST, name: 'Backend engineering' },
         ],
       });
       expect(mockContentStreamCommandService.linkUserSelections).toHaveBeenCalledWith(
         'existing-id',
         ['cs-0', 'cs-1', 'cs-2', 'cs-3', 'cs-4'],
       );
+    });
+
+    it('preserves existing taxonomy selections and backfills only a missing kind', async () => {
+      mockTechnologyInterestQueryService.findSelectedByUser.mockResolvedValue([
+        { id: 'tech-1', kind: TechnologyInterestKind.TECHNOLOGY, name: 'TypeScript' },
+        { id: 'interest-1', kind: TechnologyInterestKind.INTEREST, name: 'Reliability' },
+      ]);
+
+      await service.sync(entry);
+
+      expect(mockOnboardingService.completeOnboarding).toHaveBeenCalledWith('existing-id', {
+        timezone: 'Asia/Tbilisi',
+        technologyInterests: [
+          { kind: TechnologyInterestKind.TECHNOLOGY, name: 'TypeScript' },
+          { kind: TechnologyInterestKind.INTEREST, name: 'Reliability' },
+        ],
+      });
     });
 
     it('throws when a manifest content stream key does not resolve to a real stream', async () => {

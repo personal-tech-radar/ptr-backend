@@ -10,6 +10,7 @@ import { UserSourcePreferenceService } from '../../sources/services/user-source-
 import { ContentStreamQueryService } from '../../taxonomy/services/content-stream-query.service';
 import { ContentStreamCommandService } from '../../taxonomy/services/content-stream-command.service';
 import { TechnologyInterestKind } from '../../taxonomy/entities/technology-interest.entity';
+import { TechnologyInterestQueryService } from '../../taxonomy/services/technology-interest-query.service';
 import { OnboardingDto } from '../dto/onboarding.dto';
 import { User, UserLevel } from '../entities/user.entity';
 import { OnboardingService } from './onboarding.service';
@@ -102,6 +103,12 @@ function validateLegacyUserManifestEntry(entry: LegacyUserManifestEntry): void {
   if (!Array.isArray(entry.technologyInterests) || entry.technologyInterests.length === 0) {
     fail('technologyInterests must be a non-empty array');
   }
+  if (!entry.technologyInterests.some((selection) => selection.kind === 'technology')) {
+    fail('technologyInterests must include at least one technology');
+  }
+  if (!entry.technologyInterests.some((selection) => selection.kind === 'interest')) {
+    fail('technologyInterests must include at least one interest');
+  }
   for (const selection of entry.technologyInterests) {
     if (!Object.values(TechnologyInterestKind).includes(selection.kind as TechnologyInterestKind)) {
       fail(
@@ -135,6 +142,7 @@ export class LegacyUserSyncService {
     private readonly onboardingService: OnboardingService,
     private readonly contentStreamQueryService: ContentStreamQueryService,
     private readonly contentStreamCommandService: ContentStreamCommandService,
+    private readonly technologyInterestQueryService: TechnologyInterestQueryService,
     private readonly articleFeedbackService: ArticleFeedbackService,
     private readonly userSourcePreferenceService: UserSourcePreferenceService,
   ) {}
@@ -147,23 +155,24 @@ export class LegacyUserSyncService {
   ): Promise<LegacyUserSyncSummary> {
     const email = entry.email.trim().toLowerCase();
 
-    const { user, created } = await this.findOrCreateUser(email);
+    const { user, created } = await this.findOrCreateUser(email, entry.timezone);
 
+    const effectiveTimezone = user.timezone ?? entry.timezone;
     await this.userCommandService.updateProfile(user.id, {
-      timezone: entry.timezone,
-      githubUrl: entry.githubUrl,
-      level: entry.level as UserLevel,
+      timezone: effectiveTimezone,
+      githubUrl: user.githubUrl ?? entry.githubUrl,
+      level: user.level ?? (entry.level as UserLevel),
     });
 
-    await this.applyDirectFields(user, entry);
+    await this.applyDirectFields(user, entry, created);
 
     const contentStreamIds = await this.resolveContentStreamIds(entry.contentStreamKeys);
     const onboardingDto: OnboardingDto = {
-      timezone: user.timezone ?? entry.timezone,
-      technologyInterests: entry.technologyInterests.map((selection) => ({
-        kind: selection.kind as TechnologyInterestKind,
-        name: selection.name,
-      })),
+      timezone: effectiveTimezone,
+      technologyInterests: await this.resolvePreservedTechnologyInterests(
+        user.id,
+        entry.technologyInterests,
+      ),
     };
     await this.onboardingService.completeOnboarding(user.id, onboardingDto);
     // The legacy manifest still carries stream choices for feed compatibility. They are applied
@@ -194,7 +203,10 @@ export class LegacyUserSyncService {
     };
   }
 
-  private async findOrCreateUser(email: string): Promise<{ user: User; created: boolean }> {
+  private async findOrCreateUser(
+    email: string,
+    timezone: string,
+  ): Promise<{ user: User; created: boolean }> {
     const existing = await this.userQueryService.findByEmailIncludingDeleted(email);
 
     if (existing && !existing.deletedAt) {
@@ -224,7 +236,7 @@ export class LegacyUserSyncService {
       // Not part of the manifest (User.displayName is required/non-null); inferred once from the
       // account holder's known identity rather than left for a human to fill in post-creation.
       displayName: 'Miter Sidorov',
-      timezone: 'UTC', // overwritten by updateProfile immediately after creation
+      timezone,
       // Hardcoded rather than read from entry.role (validated in validateLegacyUserManifestEntry
       // but deliberately not consumed here): editing the manifest file alone must never be able to
       // grant admin. Only AdminBootstrapService's own ADMIN_EMAIL/ADMIN_PASSWORD path can do that.
@@ -236,15 +248,47 @@ export class LegacyUserSyncService {
 
   // Fields not covered by UserCommandService.updateProfile/OnboardingService.completeOnboarding —
   // written directly via the repository per this codebase's "no repository layer" convention.
-  // emailVerifiedAt is only set if not already present (never clobbers/un-verifies an existing
-  // account on a re-run); the digest toggles are unconditionally reasserted to true every run,
-  // since there is no self-service toggle endpoint yet that could legitimately have changed them.
-  private async applyDirectFields(user: User, entry: LegacyUserManifestEntry): Promise<void> {
-    await this.userRepo.update(user.id, {
+  // Existing verification and compatibility preferences are preserved on re-runs.
+  private async applyDirectFields(
+    user: User,
+    entry: LegacyUserManifestEntry,
+    created: boolean,
+  ): Promise<void> {
+    const fields: Partial<User> = {
       emailVerifiedAt: user.emailVerifiedAt ?? new Date(),
-      dailyDigestEnabled: entry.dailyDigestEnabled,
-      weeklyDigestEnabled: entry.weeklyDigestEnabled,
-    });
+    };
+    if (created || user.dailyDigestEnabled === undefined || user.dailyDigestEnabled === null) {
+      fields.dailyDigestEnabled = entry.dailyDigestEnabled;
+    }
+    if (created || user.weeklyDigestEnabled === undefined || user.weeklyDigestEnabled === null) {
+      fields.weeklyDigestEnabled = entry.weeklyDigestEnabled;
+    }
+    await this.userRepo.update(user.id, fields);
+  }
+
+  private async resolvePreservedTechnologyInterests(
+    userId: string,
+    manifestSelections: LegacyUserManifestEntry['technologyInterests'],
+  ): Promise<OnboardingDto['technologyInterests']> {
+    const current = await this.technologyInterestQueryService.findSelectedByUser(userId);
+    const selections = current.map((selection) => ({
+      kind: selection.kind,
+      name: selection.name,
+    }));
+    const missingKinds = new Set(
+      Object.values(TechnologyInterestKind).filter(
+        (kind) => !current.some((selection) => selection.kind === kind),
+      ),
+    );
+    for (const selection of manifestSelections) {
+      if (missingKinds.has(selection.kind as TechnologyInterestKind)) {
+        selections.push({
+          kind: selection.kind as TechnologyInterestKind,
+          name: selection.name,
+        });
+      }
+    }
+    return selections;
   }
 
   private async resolveContentStreamIds(keys: string[]): Promise<string[]> {
