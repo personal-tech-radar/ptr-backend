@@ -41,10 +41,9 @@ export class TaxonomySourceDiscoverySchedulerService {
         if (
           recoverOnly &&
           (!request ||
-            (request.status !== TaxonomySourceDiscoveryStatus.QUEUED &&
-              !(
-                request.status === TaxonomySourceDiscoveryStatus.FAILED && !request.lastScheduledAt
-              )))
+            ![TaxonomySourceDiscoveryStatus.QUEUED, TaxonomySourceDiscoveryStatus.FAILED].includes(
+              request.status,
+            ))
         )
           return;
         const now = new Date();

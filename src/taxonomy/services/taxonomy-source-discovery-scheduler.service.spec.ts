@@ -104,13 +104,16 @@ describe('TaxonomySourceDiscoverySchedulerService', () => {
     expect(queue.activatePreparedTaxonomySourceDiscoveryRetry).toHaveBeenCalledTimes(1);
   });
 
-  it('recovers a cancelled queued job only after cooldown, with one replacement', async () => {
+  it('recovers an admin-cancelled request only after cooldown, with one replacement', async () => {
     request = {
-      status: TaxonomySourceDiscoveryStatus.QUEUED,
+      status: TaxonomySourceDiscoveryStatus.FAILED,
       lastScheduledAt: new Date(Date.now() - TAXONOMY_DISCOVERY_COOLDOWN_MS + 60_000),
+      failedAt: new Date(),
+      lastError: 'Cancelled by administrator',
     };
     await expect(service.schedule('taxonomy-1', 'user-1', true)).resolves.toBe(false);
     expect(queue.prepareTaxonomySourceDiscoveryRetry).not.toHaveBeenCalled();
+    expect(request.status).toBe(TaxonomySourceDiscoveryStatus.FAILED);
 
     request.lastScheduledAt = new Date(Date.now() - TAXONOMY_DISCOVERY_COOLDOWN_MS - 60_000);
     queue.hasTaxonomySourceDiscoveryRetryJob.mockResolvedValue(false);
