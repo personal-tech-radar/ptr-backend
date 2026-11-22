@@ -177,4 +177,15 @@ describe('FeedFetcherService', () => {
       expect(mockArticlesService.create).not.toHaveBeenCalled();
     });
   });
+
+  it('does not ingest a legacy unsupported source type', async () => {
+    const source = { ...buildRssSource(), type: 'github_release' as SourceType };
+    mockSourcesService.findOne.mockResolvedValue(source);
+
+    await expect(service.fetchSource(source.id)).rejects.toThrow(
+      'Unsupported source type cannot be ingested',
+    );
+    expect(mockSourcesService.beginIngestionAttempt).not.toHaveBeenCalled();
+    expect(mockParseURL).not.toHaveBeenCalled();
+  });
 });

@@ -262,6 +262,9 @@ export class PersonalDigestBuilderService {
         periodStart,
         periodEnd,
       })
+      .andWhere('source.type IN (:...sourceTypes)', {
+        sourceTypes: [SourceType.RSS, SourceType.ATOM, SourceType.WEB],
+      })
       .andWhere('article.deletedAt IS NULL AND source.deletedAt IS NULL')
       .getMany();
   }
@@ -349,7 +352,7 @@ export class PersonalDigestBuilderService {
       this.sourceRepo.count({
         where: {
           status: SourceStatus.ACTIVE,
-          type: In([SourceType.RSS, SourceType.ATOM, SourceType.GITHUB_RELEASE]),
+          type: In([SourceType.RSS, SourceType.ATOM]),
         },
       }),
       this.sourceRepo.count({ where: { status: SourceStatus.ACTIVE, type: SourceType.WEB } }),

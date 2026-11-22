@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import { SourceCoverage } from '../../sources/entities/source-coverage.entity';
-import { Source, SourceStatus } from '../../sources/entities/source.entity';
+import { Source, SourceStatus, SourceType } from '../../sources/entities/source.entity';
 import { ContentStream } from '../../taxonomy/entities/content-stream.entity';
 
 const STREAM_INTERVAL_HOURS: Record<string, number> = {
@@ -43,6 +43,7 @@ export class IngestionScheduleService {
       relations: { source: true, contentStream: true },
       where: {
         source: {
+          type: In([SourceType.RSS, SourceType.ATOM, SourceType.WEB]),
           status: In([SourceStatus.CANDIDATE, SourceStatus.ACTIVE, SourceStatus.DEGRADED]),
           enabled: true,
         },
@@ -82,6 +83,9 @@ export class IngestionScheduleService {
       .where('source.enabled = true')
       .andWhere('source.status IN (:...statuses)', {
         statuses: [SourceStatus.CANDIDATE, SourceStatus.ACTIVE, SourceStatus.DEGRADED],
+      })
+      .andWhere('source.type IN (:...types)', {
+        types: [SourceType.RSS, SourceType.ATOM, SourceType.WEB],
       })
       .andWhere('source.id NOT IN (SELECT coverage."sourceId" FROM source_coverages coverage)')
       .getMany();

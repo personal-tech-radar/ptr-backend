@@ -51,6 +51,13 @@ export class FeedFetcherService {
 
   async fetchSource(sourceId: string, streamIds: string[] = []): Promise<void> {
     const source = await this.sourcesService.findOne(sourceId);
+    if (
+      source.type !== SourceType.RSS &&
+      source.type !== SourceType.ATOM &&
+      source.type !== SourceType.WEB
+    ) {
+      throw new Error('Unsupported source type cannot be ingested');
+    }
     this.logger.info(`Fetching source: ${source.name}`, { url: source.url });
     const attempt = await this.sourcesService.beginIngestionAttempt(sourceId, streamIds);
     try {
