@@ -34,6 +34,9 @@ export class TaxonomySourceDiscoveryRequest {
   @CreateDateColumn()
   requestedAt: Date;
 
+  @Column({ type: 'timestamp', nullable: true })
+  lastScheduledAt: Date | null;
+
   @Column({
     type: 'enum',
     enum: TaxonomySourceDiscoveryStatus,

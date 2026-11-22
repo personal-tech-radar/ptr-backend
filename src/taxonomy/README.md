@@ -10,9 +10,10 @@ selection tables. Technologies and interests share one table and are distinguish
 1. `TechnologyInterestCommandService.createOrReuse` passes the name to the resolver.
 2. Resolution checks normalized same-kind names, aliases, and similarity matches before creating a
    row.
-3. A new user-created row reserves quota and enqueues one deterministic `taxonomy-{id}` BullMQ job.
-   `POST /admin/technology-interests` uses the same resolver and queue without a user quota;
-   existing matches return the catalog entry without enqueuing duplicate discovery.
+3. A new catalog row or a user's newly added selection can schedule one deterministic
+   `taxonomy-{id}` BullMQ job. A durable per-taxonomy timestamp limits automatic discovery to
+   once per seven days, and a locked taxonomy row prevents concurrent scheduling. Existing
+   selections do not retrigger discovery. Administrator retry remains a separate manual action.
 4. `TaxonomySourceDiscoveryProcessor` asks the configured LLM for structured source proposals.
 5. Technologies use all five streams; interests use industry pulse, engineering experience, and
    expert opinions and practices only.
@@ -33,7 +34,8 @@ Discovery requests are business records, not one row per retry. Their lifecycle 
 - Interests never discover releases or security.
 - No manual candidate approval is required.
 - Failed candidates retain a terminal reason.
-- Existing selection consumes no quota and enqueues no discovery.
+- Repeated selection consumes no quota and enqueues no discovery; a newly added existing
+  selection can schedule discovery only after cooldown and without an in-flight job.
 
 ## Extension points
 

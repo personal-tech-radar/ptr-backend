@@ -1,0 +1,111 @@
+import { TaxonomySourceDiscoveryStatus } from '../entities/taxonomy-source-discovery-request.entity';
+import { TechnologyInterest } from '../entities/technology-interest.entity';
+import { TaxonomySourceDiscoveryRequest } from '../entities/taxonomy-source-discovery-request.entity';
+import {
+  TAXONOMY_DISCOVERY_COOLDOWN_MS,
+  TaxonomySourceDiscoverySchedulerService,
+} from './taxonomy-source-discovery-scheduler.service';
+
+describe('TaxonomySourceDiscoverySchedulerService', () => {
+  const taxonomy = { id: 'taxonomy-1' };
+  let request: Partial<TaxonomySourceDiscoveryRequest> | null;
+  const manager = {
+    findOne: jest.fn<Promise<unknown>, [unknown]>(),
+    create: jest.fn<
+      Partial<TaxonomySourceDiscoveryRequest>,
+      [unknown, Partial<TaxonomySourceDiscoveryRequest>]
+    >((_entity, value) => ({ ...value })),
+    save: jest.fn<
+      Promise<Partial<TaxonomySourceDiscoveryRequest>>,
+      [unknown, Partial<TaxonomySourceDiscoveryRequest>]
+    >(),
+  };
+  const dataSource = {
+    transaction: jest.fn<Promise<unknown>, [(manager: typeof manager) => Promise<unknown>]>(),
+  };
+  const queue = {
+    prepareTaxonomySourceDiscoveryRetry: jest.fn(),
+    activatePreparedTaxonomySourceDiscoveryRetry: jest.fn(),
+    compensatePreparedTaxonomySourceDiscoveryRetry: jest.fn(),
+    hasTaxonomySourceDiscoveryRetryJob: jest.fn(),
+  };
+  let service: TaxonomySourceDiscoverySchedulerService;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    request = null;
+    manager.findOne.mockImplementation((entity) =>
+      entity === TechnologyInterest ? Promise.resolve(taxonomy) : Promise.resolve(request),
+    );
+    manager.save.mockImplementation((_entity, value) => {
+      request = value;
+      return Promise.resolve(value);
+    });
+    dataSource.transaction.mockImplementation((work) => work(manager));
+    queue.prepareTaxonomySourceDiscoveryRetry.mockResolvedValue({
+      jobId: 'taxonomy-taxonomy-1',
+      created: true,
+      state: 'delayed',
+    });
+    service = new TaxonomySourceDiscoverySchedulerService(dataSource as never, queue as never);
+  });
+
+  it('schedules once and skips repeated selection while queued', async () => {
+    await expect(service.schedule('taxonomy-1', 'user-1')).resolves.toBe(true);
+    await expect(service.schedule('taxonomy-1', 'user-2')).resolves.toBe(false);
+    expect(queue.prepareTaxonomySourceDiscoveryRetry).toHaveBeenCalledTimes(1);
+    expect(request?.status).toBe(TaxonomySourceDiscoveryStatus.QUEUED);
+  });
+
+  it('does not schedule a terminal request until seven days have elapsed', async () => {
+    request = {
+      status: TaxonomySourceDiscoveryStatus.COMPLETED,
+      lastScheduledAt: new Date(Date.now() - TAXONOMY_DISCOVERY_COOLDOWN_MS + 60_000),
+    };
+    await expect(service.schedule('taxonomy-1')).resolves.toBe(false);
+    expect(queue.prepareTaxonomySourceDiscoveryRetry).not.toHaveBeenCalled();
+
+    request.lastScheduledAt = new Date(Date.now() - TAXONOMY_DISCOVERY_COOLDOWN_MS - 60_000);
+    await expect(service.schedule('taxonomy-1')).resolves.toBe(true);
+    expect(request.status).toBe(TaxonomySourceDiscoveryStatus.QUEUED);
+  });
+
+  it('does not create a second job when BullMQ already has in-flight work', async () => {
+    request = {
+      status: TaxonomySourceDiscoveryStatus.COMPLETED,
+      lastScheduledAt: new Date(Date.now() - TAXONOMY_DISCOVERY_COOLDOWN_MS - 60_000),
+    };
+    queue.prepareTaxonomySourceDiscoveryRetry.mockResolvedValue({
+      jobId: 'taxonomy-taxonomy-1',
+      created: false,
+      state: 'active',
+    });
+    await expect(service.schedule('taxonomy-1')).resolves.toBe(false);
+    expect(manager.save).not.toHaveBeenCalled();
+  });
+
+  it('serializes concurrent selection requests on the taxonomy lock', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let first = true;
+    let tail = Promise.resolve();
+    dataSource.transaction.mockImplementation((work) => {
+      const run = tail.then(async () => {
+        if (first) {
+          first = false;
+          await gate;
+        }
+        return work(manager);
+      });
+      tail = run.then(() => undefined);
+      return run;
+    });
+    const a = service.schedule('taxonomy-1', 'user-1');
+    const b = service.schedule('taxonomy-1', 'user-2');
+    release();
+    await expect(Promise.all([a, b])).resolves.toEqual([true, false]);
+    expect(queue.prepareTaxonomySourceDiscoveryRetry).toHaveBeenCalledTimes(1);
+  });
+});

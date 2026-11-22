@@ -10,12 +10,12 @@ import { validate as uuidValidate } from 'uuid';
 import { LoggingService } from '../../common/logging/logging.service';
 import { DiscoveryOperationType } from '../../sources/entities/discovery-quota-record.entity';
 import { DiscoveryQuotaService } from '../../sources/services/discovery-quota.service';
-import { QueueService } from '../../queue/services/queue.service';
 import { UpdateTechnologyInterestDto } from '../dto/update-technology-interest.dto';
 import { TechnologyInterest, TechnologyInterestKind } from '../entities/technology-interest.entity';
 import { UserTechnologyInterest } from '../entities/user-technology-interest.entity';
 import { normalizeTechnologyInterestName } from '../util/normalize-technology-interest-name.util';
 import { TechnologyInterestResolverService } from './technology-interest-resolver.service';
+import { TaxonomySourceDiscoverySchedulerService } from './taxonomy-source-discovery-scheduler.service';
 
 @Injectable()
 export class TechnologyInterestCommandService {
@@ -28,12 +28,12 @@ export class TechnologyInterestCommandService {
     private readonly userTechnologyInterestRepo: Repository<UserTechnologyInterest>,
     private readonly resolverService: TechnologyInterestResolverService,
     private readonly discoveryQuotaService: DiscoveryQuotaService,
-    private readonly queueService: QueueService,
+    private readonly discoveryScheduler: TaxonomySourceDiscoverySchedulerService,
     @InjectDataSource()
     private readonly dataSource: DataSource,
   ) {}
 
-  // Resolve the catalog row, link it to the user, and discover sources only for new rows.
+  // A new catalog row or user selection may trigger discovery, subject to the shared cooldown.
   async createOrReuse(
     userId: string,
     kind: TechnologyInterestKind,
@@ -53,17 +53,16 @@ export class TechnologyInterestCommandService {
       },
     );
 
-    const existingLink = await this.userTechnologyInterestRepo.findOne({
-      where: { userId, technologyInterestId: entity.id },
-    });
-    if (!existingLink) {
-      await this.userTechnologyInterestRepo.save(
-        this.userTechnologyInterestRepo.create({ userId, technologyInterestId: entity.id }),
-      );
-    }
-
-    if (created) {
-      await this.queueService.addTaxonomySourceDiscoveryJob(entity.id, userId);
+    const inserted = await this.userTechnologyInterestRepo
+      .createQueryBuilder()
+      .insert()
+      .into(UserTechnologyInterest)
+      .values({ userId, technologyInterestId: entity.id })
+      .orIgnore()
+      .returning('id')
+      .execute();
+    if (created || (Array.isArray(inserted.raw) && inserted.raw.length > 0)) {
+      await this.discoveryScheduler.schedule(entity.id, userId);
     }
 
     this.logger.info('Technology/interest resolved and linked to user', {
@@ -82,7 +81,7 @@ export class TechnologyInterestCommandService {
   ): Promise<{ entity: TechnologyInterest; created: boolean }> {
     const result = await this.resolverService.resolve(kind, name);
     if (result.created) {
-      await this.queueService.addTaxonomySourceDiscoveryJob(result.entity.id);
+      await this.discoveryScheduler.schedule(result.entity.id);
     }
     this.logger.info('Administrator taxonomy creation resolved', {
       technologyInterestId: result.entity.id,

@@ -21,7 +21,9 @@ import { TechnologyInterestCommandService } from './services/technology-interest
 import { TechnologyInterestQueryService } from './services/technology-interest-query.service';
 import { TechnologyInterestResolverService } from './services/technology-interest-resolver.service';
 import { TaxonomySourceDiscoveryRetryService } from './services/taxonomy-source-discovery-retry.service';
+import { TaxonomySourceDiscoverySchedulerService } from './services/taxonomy-source-discovery-scheduler.service';
 
+// Owns taxonomy selection and serialized, cooldown-aware source discovery scheduling.
 @Module({
   imports: [
     TypeOrmModule.forFeature([
@@ -52,6 +54,7 @@ import { TaxonomySourceDiscoveryRetryService } from './services/taxonomy-source-
     ContentStreamCommandService,
     DiscoveryQuotaService,
     TaxonomySourceDiscoveryRetryService,
+    TaxonomySourceDiscoverySchedulerService,
   ],
   exports: [
     TechnologyInterestResolverService,
