@@ -5,6 +5,7 @@ import { validate as uuidValidate } from 'uuid';
 import { LoggingService } from '../../common/logging/logging.service';
 import { HttpService } from '../../common/http/http.service';
 import { normalizeUrl } from '../../common/util/url-normalize.util';
+import { isGithubReleaseFeedUrl } from './source-url-policy.util';
 import { MetricsService } from '../../common/metrics/metrics.service';
 import {
   SourceCandidate,
@@ -410,19 +411,5 @@ export class SourceCandidatesService {
     } catch {
       return normalizedUrl;
     }
-  }
-}
-
-export function isGithubReleaseFeedUrl(value: string): boolean {
-  try {
-    const parsed = new URL(value);
-    const segments = parsed.pathname.split('/').filter(Boolean);
-    return (
-      parsed.hostname.toLowerCase().replace(/^www\./, '') === 'github.com' &&
-      segments.length >= 3 &&
-      (segments[2].toLowerCase() === 'releases.atom' || segments[2].toLowerCase() === 'releases')
-    );
-  } catch {
-    return false;
   }
 }

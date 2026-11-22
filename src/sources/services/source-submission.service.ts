@@ -10,9 +10,10 @@ import {
   SourceDiscoveryOrigin,
 } from '../entities/source-candidate.entity';
 import { SourceStatus } from '../entities/source.entity';
+import { isGithubReleaseFeedUrl } from './source-url-policy.util';
 import { SourceSubmissionOutcome, SourceSubmissionResponseDto } from '../dto/submit-source.dto';
 import { DiscoveryQuotaService } from './discovery-quota.service';
-import { isGithubReleaseFeedUrl, SourceCandidatesService } from './source-candidates.service';
+import { SourceCandidatesService } from './source-candidates.service';
 import { SourceIdentityService } from './source-identity.service';
 
 @Injectable()

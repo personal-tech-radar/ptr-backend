@@ -1,8 +1,17 @@
 import { BadRequestException } from '@nestjs/common';
+import { fetchAndValidateFeed } from '../../common/util/feed-validator.util';
 import { SourcesService } from './sources.service';
 import { CreateSourceDto } from '../dto/create-source.dto';
 import { SourceCategory, SourceType } from '../entities/source.entity';
 import { WebDiscoveryMethod } from '../entities/web-source-config.entity';
+
+jest.mock('../../common/util/feed-validator.util', () => ({
+  fetchAndValidateFeed: jest.fn(),
+}));
+
+const mockFetchAndValidateFeed = fetchAndValidateFeed as jest.MockedFunction<
+  typeof fetchAndValidateFeed
+>;
 
 describe('SourcesService', () => {
   let service: SourcesService;
@@ -18,6 +27,8 @@ describe('SourcesService', () => {
 
   const mockSourceRepo = {
     findOne: jest.fn(),
+    create: jest.fn((value: unknown) => value),
+    save: jest.fn((value) => Promise.resolve({ id: 'generated-id', ...(value as object) })),
     createQueryBuilder: jest.fn(() => mockQueryBuilder),
   };
   const mockWebSourceConfigRepo = {
@@ -30,6 +41,10 @@ describe('SourcesService', () => {
   };
   const mockSourceStructureAiService = {
     suggestAndValidate: jest.fn(),
+  };
+  const mockSourceIdentityService = {
+    findEquivalent: jest.fn(),
+    resolveOrCreate: jest.fn(),
   };
   const mockManager = {
     create: jest.fn((_entity: unknown, data: unknown) => data),
@@ -51,7 +66,12 @@ describe('SourcesService', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockSourceRepo.findOne.mockResolvedValue(null);
+    mockSourceRepo.save.mockImplementation((value) =>
+      Promise.resolve({ id: 'generated-id', ...(value as object) }),
+    );
     mockWebSourceConfigRepo.find.mockResolvedValue([]);
+    mockFetchAndValidateFeed.mockResolvedValue({ ok: true, rawText: '<rss></rss>' });
+    mockSourceIdentityService.findEquivalent.mockResolvedValue(null);
 
     mockSourceStructureAiService.suggestAndValidate.mockResolvedValue(null);
 
@@ -64,7 +84,7 @@ describe('SourcesService', () => {
       mockSourceCoverageRepo as any,
       mockSourceDiscoveryService as any,
       mockSourceStructureAiService as any,
-      {} as any,
+      mockSourceIdentityService as any,
       {} as any,
       {} as any,
       mockDataSource as any,
@@ -142,6 +162,54 @@ describe('SourcesService', () => {
         preferredDiscoveryMethod: WebDiscoveryMethod.CHEERIO,
         articleLinkSelector: '.post h2 a',
       });
+    });
+  });
+
+  describe('admin feed source policy', () => {
+    const githubReleaseDto = {
+      name: 'NestJS Releases',
+      url: 'https://github.com/nestjs/nest/releases.atom',
+      type: SourceType.ATOM,
+      category: SourceCategory.NODE_TYPESCRIPT_NESTJS,
+    } as CreateSourceDto;
+
+    it.each(['create', 'createOrReuse'] as const)(
+      '%s rejects GitHub Release URLs before lookup or fetch',
+      async (method) => {
+        await expect(service[method](githubReleaseDto)).rejects.toThrow(
+          'GitHub Releases are not supported as sources',
+        );
+        expect(mockFetchAndValidateFeed).not.toHaveBeenCalled();
+        expect(mockSourceRepo.findOne).not.toHaveBeenCalled();
+        expect(mockSourceIdentityService.findEquivalent).not.toHaveBeenCalled();
+      },
+    );
+
+    it('rejects GitHub Release URLs during retry validation before fetching', async () => {
+      mockSourceRepo.findOne.mockResolvedValue({
+        id: 'source-1',
+        url: githubReleaseDto.url,
+        type: SourceType.ATOM,
+      });
+
+      await expect(service.retryValidation('source-1')).rejects.toThrow(
+        'GitHub Releases are not supported as sources',
+      );
+      expect(mockFetchAndValidateFeed).not.toHaveBeenCalled();
+    });
+
+    it.each([SourceType.RSS, SourceType.ATOM])('accepts %s feeds', async (type) => {
+      const dto = {
+        ...githubReleaseDto,
+        name: `${type} feed`,
+        url: `https://example.com/${type}.xml`,
+        type,
+      };
+
+      const result = await service.create(dto);
+
+      expect(result).toMatchObject({ id: 'generated-id', url: dto.url, type });
+      expect(mockFetchAndValidateFeed).toHaveBeenCalledWith(dto.url);
     });
   });
 

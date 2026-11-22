@@ -6,14 +6,11 @@ import { Repository } from 'typeorm';
 import { LoggingService } from '../../common/logging/logging.service';
 import { fetchAndValidateFeed } from '../../common/util/feed-validator.util';
 import { normalizeUrl } from '../../common/util/url-normalize.util';
+import { isGithubReleaseFeedUrl } from './source-url-policy.util';
 import { UpdateSourceDto } from '../dto/update-source.dto';
 import { SourceCandidate, SourceCandidateStatus } from '../entities/source-candidate.entity';
 import { Source, SourceCategory, SourceType } from '../entities/source.entity';
-import {
-  CreateSourceCandidateInput,
-  isGithubReleaseFeedUrl,
-  SourceCandidatesService,
-} from './source-candidates.service';
+import { CreateSourceCandidateInput, SourceCandidatesService } from './source-candidates.service';
 import { SourcesService } from './sources.service';
 
 export type ManifestDiscoveryMode = 'auto' | 'rss' | 'web';

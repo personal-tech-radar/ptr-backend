@@ -8,6 +8,7 @@ import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { DataSource, In, LessThan, Not, Repository } from 'typeorm';
 import { LoggingService } from '../../common/logging/logging.service';
 import { fetchAndValidateFeed } from '../../common/util/feed-validator.util';
+import { isGithubReleaseFeedUrl } from './source-url-policy.util';
 import { PaginatedResponseDto } from '../../common/dto/paginated-response.dto';
 import { CreateSourceDto } from '../dto/create-source.dto';
 import { QuerySourceDto } from '../dto/query-source.dto';
@@ -60,6 +61,7 @@ export class SourcesService {
   ) {}
 
   async create(dto: CreateSourceDto): Promise<SourceWithWebConfig> {
+    this.rejectGithubReleaseUrl(dto.url);
     const existing = await this.sourceRepo.findOne({ where: { url: dto.url } });
     if (existing) {
       throw new ConflictException('Source with this URL already exists');
@@ -77,6 +79,7 @@ export class SourcesService {
   }
 
   async createOrReuse(dto: CreateSourceDto): Promise<SourceWithWebConfig> {
+    this.rejectGithubReleaseUrl(dto.url);
     const existing = await this.sourceIdentityService.findEquivalent(dto.url);
     if (existing) return existing;
     if (dto.type === SourceType.WEB) return this.createWebSource(dto, true);
@@ -218,6 +221,12 @@ export class SourcesService {
         break;
     }
     throw new BadRequestException(result.message);
+  }
+
+  private rejectGithubReleaseUrl(url: string): void {
+    if (isGithubReleaseFeedUrl(url)) {
+      throw new BadRequestException('GitHub Releases are not supported as sources');
+    }
   }
 
   async findAll(query: QuerySourceDto): Promise<PaginatedResponseDto<SourceWithWebConfig>> {
@@ -472,6 +481,7 @@ export class SourcesService {
 
   async retryValidation(id: string): Promise<SourceWithWebConfig> {
     const source = await this.findOne(id);
+    this.rejectGithubReleaseUrl(source.url);
     if (source.type === SourceType.WEB) {
       const result = await this.sourceDiscoveryService.discoverEntryPoints(
         source.url,

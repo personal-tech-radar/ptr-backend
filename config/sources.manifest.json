@@ -194,54 +194,6 @@
       }
     },
     {
-      "seedKey": "nestjs-releases",
-      "name": "NestJS Releases",
-      "seedUrl": "https://github.com/nestjs/nest/releases.atom",
-      "sourceType": "github_release",
-      "category": "node_typescript_nestjs",
-      "trustScore": 75,
-      "enabled": true,
-      "discovery": {
-        "mode": "rss",
-        "entryUrls": [
-          "https://github.com/nestjs/nest/releases.atom"
-        ],
-        "allowAiFallback": false
-      }
-    },
-    {
-      "seedKey": "typeorm-releases",
-      "name": "TypeORM Releases",
-      "seedUrl": "https://github.com/typeorm/typeorm/releases.atom",
-      "sourceType": "github_release",
-      "category": "node_typescript_nestjs",
-      "trustScore": 72,
-      "enabled": true,
-      "discovery": {
-        "mode": "rss",
-        "entryUrls": [
-          "https://github.com/typeorm/typeorm/releases.atom"
-        ],
-        "allowAiFallback": false
-      }
-    },
-    {
-      "seedKey": "prisma-releases",
-      "name": "Prisma Releases",
-      "seedUrl": "https://github.com/prisma/prisma/releases.atom",
-      "sourceType": "github_release",
-      "category": "node_typescript_nestjs",
-      "trustScore": 72,
-      "enabled": true,
-      "discovery": {
-        "mode": "rss",
-        "entryUrls": [
-          "https://github.com/prisma/prisma/releases.atom"
-        ],
-        "allowAiFallback": false
-      }
-    },
-    {
       "seedKey": "simon-willison",
       "name": "Simon Willison",
       "seedUrl": "https://simonwillison.net/atom/everything/",
