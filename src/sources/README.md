@@ -25,8 +25,7 @@ candidates store the reachable RSS/Atom feed URL; web candidates store the valid
 discovery recipe.
 
 GitHub Releases feeds and release pages are explicitly rejected during user submission, taxonomy
-candidate verification, and manifest synchronization. Existing legacy rows are not deleted;
-the removal migration fails until operators disable or migrate them.
+candidate verification, and manifest synchronization. Existing legacy rows are not deleted; the forward migration retags legacy source rows as disabled web sources and rejects legacy candidates before the enum cleanup migration runs.
 
 Candidate sources are enabled and enter the existing scheduler, RSS/web fetchers, deduplication,
 ingestion-attempt accounting, and article-analysis queue. Successful ingestion deliberately preserves
