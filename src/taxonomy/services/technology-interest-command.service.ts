@@ -8,8 +8,6 @@ import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
 import { validate as uuidValidate } from 'uuid';
 import { LoggingService } from '../../common/logging/logging.service';
-import { DiscoveryOperationType } from '../../sources/entities/discovery-quota-record.entity';
-import { DiscoveryQuotaService } from '../../sources/services/discovery-quota.service';
 import { UpdateTechnologyInterestDto } from '../dto/update-technology-interest.dto';
 import { TechnologyInterest, TechnologyInterestKind } from '../entities/technology-interest.entity';
 import {
@@ -31,31 +29,19 @@ export class TechnologyInterestCommandService {
     @InjectRepository(UserTechnologyInterest)
     private readonly userTechnologyInterestRepo: Repository<UserTechnologyInterest>,
     private readonly resolverService: TechnologyInterestResolverService,
-    private readonly discoveryQuotaService: DiscoveryQuotaService,
     private readonly discoveryScheduler: TaxonomySourceDiscoverySchedulerService,
     @InjectDataSource()
     private readonly dataSource: DataSource,
   ) {}
 
-  // A new catalog row or user selection may trigger discovery, subject to the shared cooldown.
+  // A new catalog row or user selection may trigger discovery. Saving the user's taxonomy is not
+  // blocked by the source-discovery quota; discovery is background work and may be deferred.
   async createOrReuse(
     userId: string,
     kind: TechnologyInterestKind,
     name: string,
   ): Promise<TechnologyInterest> {
-    const { entity, created } = await this.resolverService.resolve(
-      kind,
-      name,
-      async (normalized) => {
-        await this.discoveryQuotaService.reserve(
-          userId,
-          kind === TechnologyInterestKind.TECHNOLOGY
-            ? DiscoveryOperationType.TECHNOLOGY
-            : DiscoveryOperationType.INTEREST,
-          `${kind}:${normalized}`,
-        );
-      },
-    );
+    const { entity, created } = await this.resolverService.resolve(kind, name);
 
     // Commit the link and its recoverable scheduling intent together.
     const newSelection = await this.dataSource.transaction(async (manager) => {
@@ -83,7 +69,17 @@ export class TechnologyInterestCommandService {
       }
       return selected;
     });
-    await this.discoveryScheduler.schedule(entity.id, userId, !newSelection);
+    try {
+      await this.discoveryScheduler.schedule(entity.id, userId, !newSelection);
+    } catch (error) {
+      // The durable request row remains recoverable by the discovery retry scheduler. A quota,
+      // queue, or Redis failure must not reject a successful taxonomy selection.
+      this.logger.warn('Taxonomy source discovery deferred after selection save', {
+        userId,
+        technologyInterestId: entity.id,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
 
     this.logger.info('Technology/interest resolved and linked to user', {
       userId,

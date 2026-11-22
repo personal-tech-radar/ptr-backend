@@ -60,6 +60,10 @@ describe('LegacyUserSyncService', () => {
     ),
   };
 
+  const mockContentStreamCommandService = {
+    linkUserSelections: jest.fn(),
+  };
+
   const mockArticleFeedbackService = {
     retagLegacyUser: jest.fn(),
   };
@@ -85,6 +89,7 @@ describe('LegacyUserSyncService', () => {
       mockUserQueryService as never,
       mockOnboardingService as never,
       mockContentStreamQueryService as never,
+      mockContentStreamCommandService as never,
       mockArticleFeedbackService as never,
       mockUserSourcePreferenceService as never,
     );
@@ -185,19 +190,21 @@ describe('LegacyUserSyncService', () => {
       });
     });
 
-    it('resolves every content stream key and delegates taxonomy + level to OnboardingService', async () => {
+    it('resolves legacy stream keys separately from the public onboarding contract', async () => {
       await service.sync(entry);
 
       expect(mockContentStreamQueryService.findByKey).toHaveBeenCalledTimes(5);
       expect(mockOnboardingService.completeOnboarding).toHaveBeenCalledWith('existing-id', {
         timezone: 'Asia/Tbilisi',
-        level: UserLevel.SENIOR,
         technologyInterests: [
           { kind: TechnologyInterestKind.TECHNOLOGY, name: 'Node.js' },
           { kind: TechnologyInterestKind.TECHNOLOGY, name: 'NestJS' },
         ],
-        contentStreamIds: ['cs-0', 'cs-1', 'cs-2', 'cs-3', 'cs-4'],
       });
+      expect(mockContentStreamCommandService.linkUserSelections).toHaveBeenCalledWith(
+        'existing-id',
+        ['cs-0', 'cs-1', 'cs-2', 'cs-3', 'cs-4'],
+      );
     });
 
     it('throws when a manifest content stream key does not resolve to a real stream', async () => {

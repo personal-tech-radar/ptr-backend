@@ -9,11 +9,14 @@ onboarding replacement to `OnboardingService`.
 ## Data and flow
 
 `User` is the account/profile aggregate; taxonomy and stream links live in the taxonomy module.
-Onboarding resolves catalog inputs, synchronizes both link sets transactionally, updates the profile,
-and invalidates the user's feed version only when effective feed configuration changes.
+Onboarding requires a browser timezone plus at least one technology and one interest. It resolves
+catalog inputs, replaces the user's taxonomy links, updates the profile, and invalidates the user's
+feed version only when effective feed configuration changes. Stream and level fields remain readable
+for feed/admin compatibility but are not onboarding inputs.
 
 ## Invariants and extension
 
-Verified email plus completed onboarding is required for feeds and scheduled digests. Ordinary users
-have five-item limits per taxonomy kind. Add settings through validated DTOs and classify whether a
-field affects feed cache identity before invalidating it.
+Verified email plus completed onboarding is required for feeds and scheduled digests. Taxonomy
+selection has no five-item cap. New taxonomy saves are independent from background source-discovery
+quota or queue availability; discovery intent is deferred and recoverable when needed. Add settings
+through validated DTOs and classify whether a field affects feed cache identity before invalidating it.

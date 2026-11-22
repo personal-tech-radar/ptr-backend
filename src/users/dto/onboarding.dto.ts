@@ -10,11 +10,9 @@ import {
   IsOptional,
   IsUrl,
   Matches,
-  IsUUID,
   ValidateNested,
 } from 'class-validator';
 import { TechnologyInterestKind } from '../../taxonomy/entities/technology-interest.entity';
-import { UserLevel } from '../entities/user.entity';
 import { GITHUB_PROFILE_URL_PATTERN } from './update-profile.dto';
 
 export class TechnologyInterestSelectionDto {
@@ -51,10 +49,6 @@ export class OnboardingDto {
   )
   githubUrl?: string | null;
 
-  @ApiProperty({ enum: UserLevel, example: UserLevel.MIDDLE })
-  @IsEnum(UserLevel)
-  level: UserLevel;
-
   @ApiProperty({
     description:
       'Technologies/interests selected during onboarding. Each is resolved against the ' +
@@ -62,18 +56,8 @@ export class OnboardingDto {
     type: [TechnologyInterestSelectionDto],
   })
   @IsArray()
-  @ArrayMinSize(1)
+  @ArrayMinSize(2)
   @ValidateNested({ each: true })
   @Type(() => TechnologyInterestSelectionDto)
   technologyInterests: TechnologyInterestSelectionDto[];
-
-  @ApiProperty({
-    description: 'IDs of existing, enabled content streams selected during onboarding',
-    type: [String],
-    example: ['123e4567-e89b-12d3-a456-426614174000'],
-  })
-  @IsArray()
-  @ArrayMinSize(1)
-  @IsUUID('4', { each: true })
-  contentStreamIds: string[];
 }

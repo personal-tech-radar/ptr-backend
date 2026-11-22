@@ -8,6 +8,7 @@ import { hashPassword } from '../../auth/utils/password-hash.util';
 import { LoggingService } from '../../common/logging/logging.service';
 import { UserSourcePreferenceService } from '../../sources/services/user-source-preference.service';
 import { ContentStreamQueryService } from '../../taxonomy/services/content-stream-query.service';
+import { ContentStreamCommandService } from '../../taxonomy/services/content-stream-command.service';
 import { TechnologyInterestKind } from '../../taxonomy/entities/technology-interest.entity';
 import { OnboardingDto } from '../dto/onboarding.dto';
 import { User, UserLevel } from '../entities/user.entity';
@@ -133,6 +134,7 @@ export class LegacyUserSyncService {
     private readonly userQueryService: UserQueryService,
     private readonly onboardingService: OnboardingService,
     private readonly contentStreamQueryService: ContentStreamQueryService,
+    private readonly contentStreamCommandService: ContentStreamCommandService,
     private readonly articleFeedbackService: ArticleFeedbackService,
     private readonly userSourcePreferenceService: UserSourcePreferenceService,
   ) {}
@@ -158,14 +160,15 @@ export class LegacyUserSyncService {
     const contentStreamIds = await this.resolveContentStreamIds(entry.contentStreamKeys);
     const onboardingDto: OnboardingDto = {
       timezone: user.timezone ?? entry.timezone,
-      level: entry.level as UserLevel,
       technologyInterests: entry.technologyInterests.map((selection) => ({
         kind: selection.kind as TechnologyInterestKind,
         name: selection.name,
       })),
-      contentStreamIds,
     };
     await this.onboardingService.completeOnboarding(user.id, onboardingDto);
+    // The legacy manifest still carries stream choices for feed compatibility. They are applied
+    // here, outside the public onboarding contract, until the M7 stream migration is complete.
+    await this.contentStreamCommandService.linkUserSelections(user.id, contentStreamIds);
 
     const retaggedArticleFeedbackCount = await this.articleFeedbackService.retagLegacyUser(
       LEGACY_DEFAULT_USER_ID,

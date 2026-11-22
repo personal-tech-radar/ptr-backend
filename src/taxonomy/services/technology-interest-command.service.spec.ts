@@ -67,7 +67,6 @@ describe('TechnologyInterestCommandService', () => {
       mockTechnologyInterestRepo as any,
       mockUserTechnologyInterestRepo as any,
       mockResolverService as any,
-      { reserve: jest.fn() } as any,
       mockDiscoveryScheduler as any,
       mockDataSource as any,
     );
@@ -109,7 +108,7 @@ describe('TechnologyInterestCommandService', () => {
 
       await expect(
         service.createOrReuse('user-1', TechnologyInterestKind.TECHNOLOGY, 'Node.js'),
-      ).rejects.toThrow('Request read failed');
+      ).resolves.toBe(entity);
       expect(mockLinkInsert.into).toHaveBeenCalledWith(TaxonomySourceDiscoveryRequest);
       mockLinkInsert.execute.mockResolvedValueOnce({ raw: [] });
       await expect(

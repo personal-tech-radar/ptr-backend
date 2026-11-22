@@ -85,11 +85,14 @@ timezone, experience level (`junior`, `middle`, or
 Ordinary users are limited to five technologies and five interests. Administrator assignment may exceed
 those limits. Users may log in and complete onboarding before verifying their email. Personal
 feeds and scheduled digests require both verified email and completed onboarding. Before
-onboarding, timezone is null; onboarding persists the browser-provided IANA timezone.
+onboarding, timezone is null; onboarding persists the browser-provided IANA timezone. Onboarding
+requires at least one technology and one interest and no longer accepts stream IDs or experience
+level; those compatibility fields remain available where feed/admin consumers still use them.
 
 Users update display name, timezone, experience level, an optional HTTPS `github.com` profile URL,
 and daily/weekly digest opt-ins through `PATCH /users/me`. Digest delivery times remain fixed and
-are not editable. Re-submitting onboarding synchronizes (replaces) the user's taxonomy and stream
+are not editable. Scheduled digests are sent to every verified, onboarded user; the legacy opt-in fields
+remain readable for compatibility but do not gate eligibility. Re-submitting onboarding replaces the user's taxonomy
 selections rather than accumulating deselected streams.
 An identical onboarding payload is a no-op for persistence and feed-cache versioning; effective
 taxonomy and stream selections are compared as sets. Personal feed `beforeDate`, `dateFrom`, and

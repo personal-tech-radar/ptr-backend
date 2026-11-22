@@ -93,7 +93,7 @@ export class UsersController {
   @ApiOperation({
     summary: 'Complete onboarding or update taxonomy selections',
     description:
-      'Sets timezone, optional GitHub URL, experience level, selected streams, and up to five technologies plus five interests. Each taxonomy selection is submitted by kind and name: existing normalized or alias matches are reused; a genuinely new entry is created, consumes discovery quota, and enqueues source discovery. The operation is safely repeatable and also updates selections after onboarding.',
+      'Sets the required browser timezone and optional GitHub URL, and replaces the selected technologies and interests. Submit at least one technology and one interest by kind and name. Existing normalized or alias matches are reused; new entries are saved immediately and source discovery is queued or deferred in the background. The operation is safely repeatable and also updates selections after onboarding.',
   })
   @ApiResponse({ status: 200, type: UserResponseDto })
   @ApiResponse({ status: 400, type: ErrorResponseDto })

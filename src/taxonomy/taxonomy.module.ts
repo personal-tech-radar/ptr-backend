@@ -1,8 +1,6 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { QueueModule } from '../queue/queue.module';
-import { DiscoveryQuotaRecord } from '../sources/entities/discovery-quota-record.entity';
-import { DiscoveryQuotaService } from '../sources/services/discovery-quota.service';
 import { AdminContentStreamsController } from './controllers/admin-content-streams.controller';
 import { AdminTechnologyInterestsController } from './controllers/admin-technology-interests.controller';
 import { AdminUserContentStreamsController } from './controllers/admin-user-content-streams.controller';
@@ -33,7 +31,6 @@ import { TaxonomySourceDiscoverySchedulerService } from './services/taxonomy-sou
       UserContentStream,
       // Required by the discovery processor.
       TaxonomySourceDiscoveryRequest,
-      DiscoveryQuotaRecord,
     ]),
     QueueModule,
   ],
@@ -52,7 +49,6 @@ import { TaxonomySourceDiscoverySchedulerService } from './services/taxonomy-sou
     TechnologyInterestQueryService,
     ContentStreamQueryService,
     ContentStreamCommandService,
-    DiscoveryQuotaService,
     TaxonomySourceDiscoveryRetryService,
     TaxonomySourceDiscoverySchedulerService,
   ],
