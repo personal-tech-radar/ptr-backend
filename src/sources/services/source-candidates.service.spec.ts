@@ -138,6 +138,40 @@ describe('SourceCandidatesService', () => {
     expect(sourceIdentityService.resolveOrCreate).not.toHaveBeenCalled();
   });
 
+  it('accepts a GitHub release Atom feed as github_release and creates that source type', async () => {
+    extractionService.extract.mockReturnValue({
+      success: true,
+      isArticle: true,
+      title: 'Nest release',
+    });
+    discoveryService.discoverEntryPoints.mockResolvedValue({
+      success: true,
+      method: WebDiscoveryMethod.ATOM,
+      entryUrls: ['https://github.com/nestjs/nest/releases/tag/v11.0.0'],
+      feedUrl: 'https://github.com/nestjs/nest/releases.atom',
+    });
+
+    const result = await service.verifyAndPersist({
+      url: 'https://github.com/nestjs/nest/releases.atom',
+      expectedSourceType: SourceType.GITHUB_RELEASE,
+    });
+
+    expect(result).toMatchObject({
+      status: SourceCandidateStatus.VERIFIED,
+      detectedType: SourceCandidateDetectedType.GITHUB_RELEASE,
+    });
+    const createCallback = sourceIdentityService.resolveOrCreate.mock.calls[0][1];
+    const manager = {
+      create: jest.fn((_entity, value) => value),
+      save: jest.fn((_entity, value) => Promise.resolve({ id: 'source-1', ...value })),
+    };
+    await createCallback(manager, 'https://github.com/nestjs/nest/releases.atom');
+    expect(manager.create).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ type: SourceType.GITHUB_RELEASE }),
+    );
+  });
+
   it('rejects an individual article even when site-wide discovery finds other articles', async () => {
     extractionService.extract
       .mockReturnValueOnce({ success: true, isArticle: true, title: 'Submitted article' })
