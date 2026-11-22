@@ -88,7 +88,7 @@ describe('TechnologyInterestCommandService', () => {
         userId: 'user-1',
         technologyInterestId: 'ti-1',
       });
-      expect(mockDiscoveryScheduler.schedule).toHaveBeenCalledWith('ti-1', 'user-1');
+      expect(mockDiscoveryScheduler.schedule).toHaveBeenCalledWith('ti-1', 'user-1', false);
     });
 
     it('does not create a duplicate link when the user is already linked (upsert-ignore)', async () => {
@@ -97,7 +97,23 @@ describe('TechnologyInterestCommandService', () => {
 
       await service.createOrReuse('user-1', TechnologyInterestKind.TECHNOLOGY, 'Node.js');
 
-      expect(mockDiscoveryScheduler.schedule).not.toHaveBeenCalled();
+      expect(mockDiscoveryScheduler.schedule).toHaveBeenCalledWith('ti-1', 'user-1', true);
+    });
+
+    it('revisits durable scheduling intent when enqueue failed after the link was committed', async () => {
+      mockResolverService.resolve.mockResolvedValue({ entity, created: false });
+      mockDiscoveryScheduler.schedule.mockRejectedValueOnce(new Error('Redis unavailable'));
+
+      await expect(
+        service.createOrReuse('user-1', TechnologyInterestKind.TECHNOLOGY, 'Node.js'),
+      ).rejects.toThrow('Redis unavailable');
+      mockLinkInsert.execute.mockResolvedValueOnce({ raw: [] });
+      await expect(
+        service.createOrReuse('user-1', TechnologyInterestKind.TECHNOLOGY, 'Node.js'),
+      ).resolves.toBe(entity);
+
+      expect(mockDiscoveryScheduler.schedule).toHaveBeenNthCalledWith(1, 'ti-1', 'user-1', false);
+      expect(mockDiscoveryScheduler.schedule).toHaveBeenNthCalledWith(2, 'ti-1', 'user-1', true);
     });
 
     it('enqueues a discovery job only when a genuinely new entity was created', async () => {
@@ -105,7 +121,7 @@ describe('TechnologyInterestCommandService', () => {
 
       await service.createOrReuse('user-1', TechnologyInterestKind.TECHNOLOGY, 'Zig');
 
-      expect(mockDiscoveryScheduler.schedule).toHaveBeenCalledWith('ti-1', 'user-1');
+      expect(mockDiscoveryScheduler.schedule).toHaveBeenCalledWith('ti-1', 'user-1', false);
     });
   });
 

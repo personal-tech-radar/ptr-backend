@@ -61,9 +61,8 @@ export class TechnologyInterestCommandService {
       .orIgnore()
       .returning('id')
       .execute();
-    if (created || (Array.isArray(inserted.raw) && inserted.raw.length > 0)) {
-      await this.discoveryScheduler.schedule(entity.id, userId);
-    }
+    const newSelection = created || (Array.isArray(inserted.raw) && inserted.raw.length > 0);
+    await this.discoveryScheduler.schedule(entity.id, userId, !newSelection);
 
     this.logger.info('Technology/interest resolved and linked to user', {
       userId,

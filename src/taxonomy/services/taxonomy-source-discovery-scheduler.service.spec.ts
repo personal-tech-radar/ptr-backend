@@ -57,6 +57,47 @@ describe('TaxonomySourceDiscoverySchedulerService', () => {
     expect(request?.status).toBe(TaxonomySourceDiscoveryStatus.QUEUED);
   });
 
+  it('persists failed intent after enqueue failure and recovers it on repeat selection', async () => {
+    queue.prepareTaxonomySourceDiscoveryRetry.mockRejectedValueOnce(new Error('Redis unavailable'));
+    await expect(service.schedule('taxonomy-1', 'user-1')).rejects.toThrow('Redis unavailable');
+    expect(request).toMatchObject({
+      status: TaxonomySourceDiscoveryStatus.FAILED,
+      lastScheduledAt: null,
+    });
+
+    await expect(service.schedule('taxonomy-1', 'user-1', true)).resolves.toBe(true);
+    expect(request?.status).toBe(TaxonomySourceDiscoveryStatus.QUEUED);
+    expect(request?.lastScheduledAt).toBeInstanceOf(Date);
+    await expect(service.schedule('taxonomy-1', 'user-1', true)).resolves.toBe(false);
+    expect(queue.prepareTaxonomySourceDiscoveryRetry).toHaveBeenCalledTimes(2);
+  });
+
+  it('recovers a cancelled queued job only after cooldown, with one replacement', async () => {
+    request = {
+      status: TaxonomySourceDiscoveryStatus.QUEUED,
+      lastScheduledAt: new Date(Date.now() - TAXONOMY_DISCOVERY_COOLDOWN_MS + 60_000),
+    };
+    await expect(service.schedule('taxonomy-1', 'user-1', true)).resolves.toBe(false);
+    expect(queue.prepareTaxonomySourceDiscoveryRetry).not.toHaveBeenCalled();
+
+    request.lastScheduledAt = new Date(Date.now() - TAXONOMY_DISCOVERY_COOLDOWN_MS - 60_000);
+    queue.hasTaxonomySourceDiscoveryRetryJob.mockResolvedValue(false);
+    await expect(service.schedule('taxonomy-1', 'user-1', true)).resolves.toBe(true);
+    await expect(service.schedule('taxonomy-1', 'user-1', true)).resolves.toBe(false);
+    expect(queue.prepareTaxonomySourceDiscoveryRetry).toHaveBeenCalledTimes(1);
+    expect(queue.activatePreparedTaxonomySourceDiscoveryRetry).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not replace a live queued job after cooldown', async () => {
+    request = {
+      status: TaxonomySourceDiscoveryStatus.QUEUED,
+      lastScheduledAt: new Date(Date.now() - TAXONOMY_DISCOVERY_COOLDOWN_MS - 60_000),
+    };
+    queue.hasTaxonomySourceDiscoveryRetryJob.mockResolvedValue(true);
+    await expect(service.schedule('taxonomy-1', 'user-1', true)).resolves.toBe(false);
+    expect(queue.prepareTaxonomySourceDiscoveryRetry).not.toHaveBeenCalled();
+  });
+
   it('does not schedule a terminal request until seven days have elapsed', async () => {
     request = {
       status: TaxonomySourceDiscoveryStatus.COMPLETED,
