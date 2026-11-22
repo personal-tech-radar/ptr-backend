@@ -17,6 +17,7 @@ import { DigestStreamPageController } from './controllers/digest-stream-page.con
 import { DigestItem } from './entities/digest-item.entity';
 import { Digest } from './entities/digest.entity';
 import { DigestStreamPage } from './entities/digest-stream-page.entity';
+import { DigestDeliveryFact } from './entities/digest-delivery-fact.entity';
 import { Article } from '../articles/entities/article.entity';
 import { Source } from '../sources/entities/source.entity';
 import { SourceCandidate } from '../sources/entities/source-candidate.entity';
@@ -43,6 +44,7 @@ import { DigestStreamPageService } from './services/digest-stream-page.service';
       SourceCandidate,
       SourceIngestionAttempt,
       DigestStreamPage,
+      DigestDeliveryFact,
     ]),
     MailModule,
     QueueModule,

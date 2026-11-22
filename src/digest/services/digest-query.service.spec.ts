@@ -42,6 +42,29 @@ describe('DigestQueryService', () => {
     });
   });
 
+  it('records only the first successful scheduled delivery fact', async () => {
+    const deliveryFactRepo = { insert: jest.fn().mockResolvedValue(undefined) };
+    const digest = {
+      id: validId,
+      userId: 'user-1',
+      type: DigestType.DAILY,
+      periodKey: 'daily:2026-07-31',
+      deliveryMode: 'scheduled',
+    };
+    mockDigestRepo.findOne.mockResolvedValue(digest);
+    const serviceWithFacts = new DigestQueryService(mockDigestRepo as any, deliveryFactRepo as any);
+
+    await serviceWithFacts.markSent(validId, 'user@example.com');
+
+    expect(deliveryFactRepo.insert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        digestId: validId,
+        targetRecipientEmail: 'user@example.com',
+        type: DigestType.DAILY,
+      }),
+    );
+  });
+
   describe('findAll', () => {
     it('joins the recipient user and applies no filters, paginating using default params', async () => {
       mockQueryBuilder.getManyAndCount.mockResolvedValue([[], 0]);

@@ -54,7 +54,7 @@ describe('DigestProcessor', () => {
 
     expect(mockDigestBootstrapService.buildDailyDigest).toHaveBeenCalledWith('user-1', undefined);
     expect(mockMailService.sendDigest).toHaveBeenCalledWith(digest, user.email);
-    expect(mockDigestQueryService.markSent).toHaveBeenCalledWith('digest-1');
+    expect(mockDigestQueryService.markSent).toHaveBeenCalledWith('digest-1', user.email);
   });
 
   it('builds the weekly digest for a send-personal-digest weekly job', async () => {

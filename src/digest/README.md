@@ -8,12 +8,15 @@ Digests reuse feed eligibility and deterministic scoring. `DigestSweepService` f
 
 ## Schedule and queue flow
 
-Daily delivery is every calendar day at 09:00 local with two articles per stream; weekly is Friday
-at 14:00 with three. The five-minute scheduler enqueues deterministic BullMQ work. Delivery retries
-reuse the same digest and permanent action identifiers.
+Daily delivery is every calendar day at 09:00 local; weekly is Friday at 14:00 and contains up to
+six Discover and six Protect publications from successfully delivered Daily issues in the fixed
+Friday-to-Friday half-open window. The five-minute scheduler enqueues both types for every verified,
+onboarded user. Delivery retries reuse the same digest and permanent action identifiers.
 
 ## Invariants and extension
 
-Email verification, completed onboarding, and the matching opt-in are mandatory. Empty results are
-stored as `skipped_empty` and not sent; one article appears once under its primary stream. `APP_URL`
-must be reachable by recipients. Extend rendering without changing stored selection identity.
+Email verification and completed onboarding are mandatory; legacy opt-in fields remain for the UI
+migration but do not gate scheduled delivery. A successful scheduled send writes one immutable
+delivery fact with its recipient and first-success timestamp, so previews, failures, and resends do
+not create additional Weekly eligibility events. Empty Weekly results are sent as a clear empty issue.
+`APP_URL` must be reachable by recipients. Extend rendering without changing stored selection identity.

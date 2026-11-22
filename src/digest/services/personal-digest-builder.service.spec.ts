@@ -173,4 +173,35 @@ describe('PersonalDigestBuilderService', () => {
       expect.objectContaining({ isCandidate: true }),
     );
   });
+
+  it('uses the fixed Friday 14:00 local half-open weekly window', () => {
+    const window = (service as any).weeklyWindow('Europe/Berlin', 'weekly:2026-07-31');
+
+    expect(window.periodStart.toISOString()).toBe('2026-07-24T12:00:00.000Z');
+    expect(window.periodEnd.toISOString()).toBe('2026-07-31T12:00:00.000Z');
+  });
+
+  it('deduplicates stored daily articles and caps each retained direction at six', () => {
+    const scored = Array.from({ length: 14 }, (_, index) => ({
+      candidate: { analysis: { articleId: index < 2 ? 'duplicate' : `article-${index}` } },
+      result: { eligible: true, score: 100 - index, breakdown: {} },
+    }));
+    const directions = new Map(
+      scored.map((item, index) => [
+        item.candidate.analysis.articleId,
+        index % 2 === 0 ? DigestDirection.DISCOVER : DigestDirection.PROTECT,
+      ]),
+    );
+
+    const selected = (service as any).selectWeekly(scored, directions, 6);
+
+    expect(selected).toHaveLength(12);
+    expect(new Set(selected.map((item: any) => item.candidate.analysis.articleId)).size).toBe(12);
+    expect(
+      selected.filter((item: any) => item.direction === DigestDirection.DISCOVER),
+    ).toHaveLength(6);
+    expect(selected.filter((item: any) => item.direction === DigestDirection.PROTECT)).toHaveLength(
+      6,
+    );
+  });
 });

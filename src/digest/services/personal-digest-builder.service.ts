@@ -1,13 +1,17 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Between, In, Repository } from 'typeorm';
+import { And, Between, In, LessThan, MoreThanOrEqual, Repository } from 'typeorm';
 import { ArticleAnalysis } from '../../ai-analysis/entities/article-analysis.entity';
 import { ArticleStream } from '../../ai-analysis/entities/article-stream.entity';
 import { ArticleTechnologyInterest } from '../../ai-analysis/entities/article-technology-interest.entity';
 import { Article, ArticleStatus } from '../../articles/entities/article.entity';
 import { LoggingService } from '../../common/logging/logging.service';
 import { MetricsService } from '../../common/metrics/metrics.service';
-import { getLocalDateString } from '../../common/util/timezone.util';
+import {
+  addDaysToDateString,
+  getLocalDateString,
+  zonedStartOfDayUTC,
+} from '../../common/util/timezone.util';
 import { RelevanceScoringService } from '../../scoring/services/relevance-scoring.service';
 import { UserScoringProfileService } from '../../scoring/services/user-scoring-profile.service';
 import {
@@ -32,6 +36,7 @@ import {
 import { DigestDirection, DigestItem } from '../entities/digest-item.entity';
 import { DigestStreamPage } from '../entities/digest-stream-page.entity';
 import { Digest, DigestDeliveryMode, DigestStatus, DigestType } from '../entities/digest.entity';
+import { DigestDeliveryFact } from '../entities/digest-delivery-fact.entity';
 import { AiDigestService } from './ai-digest.service';
 import {
   DigestEmailItem,
@@ -41,7 +46,7 @@ import {
 
 const CONFIG: Record<DigestType, PersonalDigestConfig> = {
   [DigestType.DAILY]: { periodHours: 24, articlesPerStream: 3, subjectSuffix: 'Daily Brief' },
-  [DigestType.WEEKLY]: { periodHours: 168, articlesPerStream: 3, subjectSuffix: 'Weekly Brief' },
+  [DigestType.WEEKLY]: { periodHours: 168, articlesPerStream: 6, subjectSuffix: 'Weekly Brief' },
 };
 
 @Injectable()
@@ -70,6 +75,9 @@ export class PersonalDigestBuilderService {
     private readonly emailTemplateService: EmailTemplateService,
     private readonly metricsService: MetricsService,
     private readonly technologyInterestQueryService: TechnologyInterestQueryService,
+    @Optional()
+    @InjectRepository(DigestDeliveryFact)
+    private readonly deliveryFactRepo?: Repository<DigestDeliveryFact>,
   ) {}
 
   async buildForUser(
@@ -89,29 +97,48 @@ export class PersonalDigestBuilderService {
     if (existing) return existing;
 
     const config = CONFIG[type];
-    const periodEnd = new Date();
-    const capStart = new Date(periodEnd.getTime() - config.periodHours * 3_600_000);
-    const previous = await this.digestRepo.findOne({
-      where: {
-        userId: user.id,
-        type,
-        status: DigestStatus.SENT,
-        deliveryMode: DigestDeliveryMode.SCHEDULED,
-      },
-      order: { sentAt: 'DESC' },
-    });
-    const periodStart = previous?.sentAt && previous.sentAt > capStart ? previous.sentAt : capStart;
-    const candidates = await this.fetchCandidates(periodStart, periodEnd);
+    const { periodStart, periodEnd } =
+      type === DigestType.WEEKLY
+        ? this.weeklyWindow(user.timezone!, periodKey)
+        : (() => {
+            const end = new Date();
+            const capStart = new Date(end.getTime() - config.periodHours * 3_600_000);
+            return { periodStart: capStart, periodEnd: end };
+          })();
+    const previous =
+      type === DigestType.DAILY
+        ? await this.digestRepo.findOne({
+            where: {
+              userId: user.id,
+              type,
+              status: DigestStatus.SENT,
+              deliveryMode: DigestDeliveryMode.SCHEDULED,
+            },
+            order: { sentAt: 'DESC' },
+          })
+        : null;
+    const dailyStart =
+      previous?.sentAt && previous.sentAt > periodStart ? previous.sentAt : periodStart;
+    const history =
+      type === DigestType.WEEKLY
+        ? await this.fetchWeeklyHistory(user.id, periodStart, periodEnd)
+        : null;
+    const candidates = history
+      ? history.map((item) => item.analysis)
+      : await this.fetchCandidates(dailyStart, periodEnd);
     const scored = (await this.scoreForUser(user.id, candidates, type === DigestType.DAILY))
       .filter((item) => item.result.eligible)
       .sort((a, b) => b.result.score - a.result.score);
+    const weeklyDirections = new Map(
+      (history ?? []).map((item) => [item.analysis.articleId, item.direction]),
+    );
     const selected =
       type === DigestType.DAILY
         ? await this.selectDaily(scored, config.articlesPerStream, user.id)
-        : this.selectByPrimaryStream(scored, config.articlesPerStream);
+        : this.selectWeekly(scored, weeklyDirections, config.articlesPerStream);
     const statistics = await this.buildStatistics(periodStart, periodEnd, selected.length);
 
-    if (selected.length === 0) {
+    if (selected.length === 0 && type === DigestType.DAILY) {
       const skipped = await this.digestRepo.save(
         this.digestRepo.create({
           userId: user.id,
@@ -134,6 +161,33 @@ export class PersonalDigestBuilderService {
       );
       await this.metricsService.increment('digests_total', { outcome: 'skipped_empty', type });
       return skipped;
+    }
+
+    if (selected.length === 0) {
+      const subject = `Personal Tech Radar — ${config.subjectSuffix} — ${getLocalDateString(periodEnd, user.timezone!)}`;
+      const intro = 'No new publications were eligible for this week.';
+      const digest = await this.digestRepo.save(
+        this.digestRepo.create({
+          userId: user.id,
+          type,
+          periodKey,
+          periodStart,
+          periodEnd,
+          subject,
+          intro,
+          htmlBody: `<h1>${subject}</h1><p>${intro}</p>`,
+          textBody: `${subject}\n\n${intro}`,
+          status: DigestStatus.DRAFT,
+          deliveryMode,
+          triggeringAdministratorId: delivery.triggeringAdministratorId ?? null,
+          actualRecipientEmail: delivery.actualRecipientEmail ?? null,
+          sentAt: null,
+          buildDebug: null,
+          statisticsSnapshot: statistics,
+        }),
+      );
+      await this.metricsService.increment('digests_total', { outcome: 'generated', type });
+      return digest;
     }
 
     const articleIds = selected.map((item) => item.candidate.analysis.articleId);
@@ -392,22 +446,75 @@ export class PersonalDigestBuilderService {
     });
   }
 
-  private selectByPrimaryStream(
+  private selectWeekly(
     scored: PersonalDigestScoredCandidate[],
+    directions: Map<string, DigestDirection>,
     limit: number,
-  ): PersonalDigestScoredCandidate[] {
-    const counts = new Map<string, number>();
-    const selected: PersonalDigestScoredCandidate[] = [];
-    const articleIds = new Set<string>();
+  ): Array<PersonalDigestScoredCandidate & { direction: DigestDirection }> {
+    const counts = new Map<DigestDirection, number>();
+    const used = new Set<string>();
+    const selected: Array<PersonalDigestScoredCandidate & { direction: DigestDirection }> = [];
     for (const item of scored) {
-      const streamId = item.candidate.analysis.mainStreamId;
       const articleId = item.candidate.analysis.articleId;
-      if (!streamId || articleIds.has(articleId) || (counts.get(streamId) ?? 0) >= limit) continue;
-      selected.push(item);
-      articleIds.add(articleId);
-      counts.set(streamId, (counts.get(streamId) ?? 0) + 1);
+      const direction = directions.get(articleId);
+      if (!direction || used.has(articleId) || (counts.get(direction) ?? 0) >= limit) continue;
+      used.add(articleId);
+      counts.set(direction, (counts.get(direction) ?? 0) + 1);
+      selected.push({ ...item, direction });
     }
     return selected;
+  }
+
+  private weeklyWindow(
+    timezone: string,
+    periodKey?: string,
+  ): { periodStart: Date; periodEnd: Date } {
+    const date = periodKey?.startsWith('weekly:')
+      ? periodKey.slice('weekly:'.length)
+      : getLocalDateString(new Date(), timezone);
+    const end = new Date(zonedStartOfDayUTC(date, timezone).getTime() + 14 * 3_600_000);
+    const startDate = addDaysToDateString(date, -7);
+    const start = new Date(zonedStartOfDayUTC(startDate, timezone).getTime() + 14 * 3_600_000);
+    return { periodStart: start, periodEnd: end };
+  }
+
+  private async fetchWeeklyHistory(
+    userId: string,
+    periodStart: Date,
+    periodEnd: Date,
+  ): Promise<Array<{ analysis: ArticleAnalysis; direction: DigestDirection }>> {
+    if (!this.deliveryFactRepo) return [];
+    const facts = await this.deliveryFactRepo.find({
+      where: {
+        userId,
+        type: DigestType.DAILY,
+        firstSucceededAt: And(MoreThanOrEqual(periodStart), LessThan(periodEnd)),
+      },
+    });
+    if (facts.length === 0) return [];
+    const items = await this.digestItemRepo.find({
+      where: { digestId: In(facts.map((fact) => fact.digestId)) },
+    });
+    const articleIds = [...new Set(items.map((item) => item.articleId))];
+    if (articleIds.length === 0) return [];
+    const analyses = await this.analysisRepo.find({
+      where: { articleId: In(articleIds) },
+      relations: { article: { source: true }, mainStream: true },
+    });
+    const analysisByArticle = new Map(analyses.map((analysis) => [analysis.articleId, analysis]));
+    const directionByArticle = new Map<string, DigestDirection>();
+    for (const item of items) {
+      if (item.direction && !directionByArticle.has(item.articleId))
+        directionByArticle.set(item.articleId, item.direction);
+    }
+    return articleIds
+      .map((articleId) => ({
+        analysis: analysisByArticle.get(articleId),
+        direction: directionByArticle.get(articleId),
+      }))
+      .filter((item): item is { analysis: ArticleAnalysis; direction: DigestDirection } =>
+        Boolean(item.analysis && item.direction),
+      );
   }
 
   private async buildStatistics(
