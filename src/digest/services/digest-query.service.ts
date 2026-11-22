@@ -88,17 +88,21 @@ export class DigestQueryService {
       const digest = await manager.findOne(Digest, { where: { id: digestId } });
       if (!digest || digest.deliveryMode !== DigestDeliveryMode.SCHEDULED || !digest.userId) return;
 
-      await manager.getRepository(DigestDeliveryFact).upsert(
-        {
+      await manager
+        .getRepository(DigestDeliveryFact)
+        .createQueryBuilder()
+        .insert()
+        .into(DigestDeliveryFact)
+        .values({
           digestId: digest.id,
           userId: digest.userId,
           type: digest.type,
           periodKey: digest.periodKey,
           targetRecipientEmail: recipientEmail,
           firstSucceededAt: sentAt,
-        },
-        ['digestId'],
-      );
+        })
+        .orIgnore()
+        .execute();
     });
   }
 

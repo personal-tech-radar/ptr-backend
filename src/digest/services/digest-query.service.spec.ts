@@ -1,6 +1,7 @@
 import { NotFoundException } from '@nestjs/common';
 import { DigestQueryService } from './digest-query.service';
 import { Digest, DigestStatus, DigestType } from '../entities/digest.entity';
+import { DigestDeliveryFact } from '../entities/digest-delivery-fact.entity';
 
 describe('DigestQueryService', () => {
   let service: DigestQueryService;
@@ -21,7 +22,16 @@ describe('DigestQueryService', () => {
     update: jest.fn(),
     createQueryBuilder: jest.fn(() => mockQueryBuilder),
   };
-  const mockDeliveryFactRepo = { upsert: jest.fn() };
+  const mockDeliveryFactQueryBuilder = {
+    insert: jest.fn().mockReturnThis(),
+    into: jest.fn().mockReturnThis(),
+    values: jest.fn().mockReturnThis(),
+    orIgnore: jest.fn().mockReturnThis(),
+    execute: jest.fn(),
+  };
+  const mockDeliveryFactRepo = {
+    createQueryBuilder: jest.fn(() => mockDeliveryFactQueryBuilder),
+  };
   const mockManager = {
     update: jest.fn(),
     findOne: jest.fn(),
@@ -70,14 +80,61 @@ describe('DigestQueryService', () => {
       validId,
       expect.objectContaining({ status: DigestStatus.SENT }),
     );
-    expect(mockDeliveryFactRepo.upsert).toHaveBeenCalledWith(
+    expect(mockDeliveryFactRepo.createQueryBuilder).toHaveBeenCalledTimes(1);
+    expect(mockDeliveryFactQueryBuilder.insert).toHaveBeenCalledTimes(1);
+    expect(mockDeliveryFactQueryBuilder.into).toHaveBeenCalledWith(DigestDeliveryFact);
+    expect(mockDeliveryFactQueryBuilder.values).toHaveBeenCalledWith(
       expect.objectContaining({
         digestId: validId,
         targetRecipientEmail: 'user@example.com',
         type: DigestType.DAILY,
       }),
-      ['digestId'],
     );
+    expect(mockDeliveryFactQueryBuilder.orIgnore).toHaveBeenCalledTimes(1);
+    expect(mockDeliveryFactQueryBuilder.execute).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves the first timestamp and recipient when the same digest is sent again', async () => {
+    jest.useFakeTimers().setSystemTime(new Date('2026-07-31T09:00:00.000Z'));
+    const digest = {
+      id: validId,
+      userId: 'user-1',
+      type: DigestType.DAILY,
+      periodKey: 'daily:2026-07-31',
+      deliveryMode: 'scheduled',
+    };
+    const facts = new Map<string, { firstSucceededAt: Date; targetRecipientEmail: string }>();
+    mockManager.findOne.mockResolvedValue(digest);
+    type DeliveryFactInsert = {
+      digestId: string;
+      firstSucceededAt: Date;
+      targetRecipientEmail: string;
+    };
+    mockDeliveryFactQueryBuilder.execute.mockImplementation(() => {
+      const lastValuesCall = mockDeliveryFactQueryBuilder.values.mock.calls.at(-1) as
+        | [DeliveryFactInsert]
+        | undefined;
+      const values = lastValuesCall?.[0];
+      if (!values) return;
+      if (!facts.has(values.digestId)) {
+        facts.set(values.digestId, {
+          firstSucceededAt: values.firstSucceededAt,
+          targetRecipientEmail: values.targetRecipientEmail,
+        });
+      }
+    });
+
+    await service.markSent(validId, 'first@example.com');
+    const firstFact = facts.get(validId);
+    jest.advanceTimersByTime(60_000);
+    await service.markSent(validId, 'retry@example.com');
+
+    expect(facts.get(validId)).toEqual(firstFact);
+    expect(facts.get(validId)).toEqual({
+      firstSucceededAt: new Date('2026-07-31T09:00:00.000Z'),
+      targetRecipientEmail: 'first@example.com',
+    });
+    jest.useRealTimers();
   });
 
   describe('findAll', () => {
