@@ -100,6 +100,29 @@ describe('TechnologyInterestResolverService', () => {
     expect(mockRepository.save).not.toHaveBeenCalled();
   });
 
+  it('excludes already selected rows from similarity reuse within one onboarding request', async () => {
+    mockRepository.findOne.mockResolvedValue(null);
+    mockQueryBuilder.getOne.mockResolvedValueOnce(null).mockResolvedValueOnce(null);
+    const created = {
+      id: 'ti-4',
+      kind: TechnologyInterestKind.TECHNOLOGY,
+      name: 'Distinct technology',
+      normalizedName: 'distinct technology',
+      aliases: [],
+    } as unknown as TechnologyInterest;
+    mockRepository.create.mockReturnValue(created);
+    mockRepository.save.mockResolvedValue(created);
+
+    await service.resolve(TechnologyInterestKind.TECHNOLOGY, 'Another technology', undefined, [
+      'ti-3',
+    ]);
+
+    expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith('ti.id NOT IN (:...excludedIds)', {
+      excludedIds: ['ti-3'],
+    });
+    expect(mockRepository.create).toHaveBeenCalled();
+  });
+
   it('creates a new TechnologyInterest when no exact/alias/similarity match is found', async () => {
     mockRepository.findOne.mockResolvedValue(null);
     mockQueryBuilder.getOne.mockResolvedValue(null);
@@ -177,9 +200,7 @@ describe('TechnologyInterestResolverService', () => {
         normalizedName: 'expressjs',
         aliases: [],
       } as unknown as TechnologyInterest;
-      mockQueryBuilder.getOne
-        .mockResolvedValueOnce(null)
-        .mockResolvedValueOnce(similarityMatch);
+      mockQueryBuilder.getOne.mockResolvedValueOnce(null).mockResolvedValueOnce(similarityMatch);
 
       await expect(
         service.resolveExisting(TechnologyInterestKind.TECHNOLOGY, 'ExpressJS'),

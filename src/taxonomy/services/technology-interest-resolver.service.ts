@@ -29,6 +29,7 @@ export class TechnologyInterestResolverService {
     kind: TechnologyInterestKind,
     rawName: string,
     beforeCreate?: (normalizedName: string) => Promise<void>,
+    excludedIds: string[] = [],
   ): Promise<ResolveResult> {
     const normalized = normalizeTechnologyInterestName(rawName);
 
@@ -49,14 +50,18 @@ export class TechnologyInterestResolverService {
       return { entity: aliasMatch, created: false };
     }
 
-    const similarityMatch = await this.technologyInterestRepo
+    const similarityQuery = this.technologyInterestRepo
       .createQueryBuilder('ti')
       .where('ti.kind = :kind', { kind })
       .andWhere('ti.deletedAt IS NULL')
       .andWhere('similarity(ti.normalizedName, :normalized) > :threshold', {
         normalized,
         threshold: TAXONOMY_SIMILARITY_THRESHOLD,
-      })
+      });
+    if (excludedIds.length > 0) {
+      similarityQuery.andWhere('ti.id NOT IN (:...excludedIds)', { excludedIds });
+    }
+    const similarityMatch = await similarityQuery
       .orderBy('similarity(ti.normalizedName, :normalized)', 'DESC')
       .getOne();
 

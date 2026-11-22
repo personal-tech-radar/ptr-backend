@@ -40,8 +40,14 @@ export class TechnologyInterestCommandService {
     userId: string,
     kind: TechnologyInterestKind,
     name: string,
+    excludedIds: string[] = [],
   ): Promise<TechnologyInterest> {
-    const { entity, created } = await this.resolverService.resolve(kind, name);
+    const { entity, created } = await this.resolverService.resolve(
+      kind,
+      name,
+      undefined,
+      excludedIds,
+    );
 
     // Commit the link and its recoverable scheduling intent together.
     const newSelection = await this.dataSource.transaction(async (manager) => {

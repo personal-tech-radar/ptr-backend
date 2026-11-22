@@ -52,6 +52,7 @@ export class OnboardingService {
         userId,
         selection.kind,
         selection.name,
+        selectedTechnologyInterestIds,
       );
       selectedTechnologyInterestIds.push(selected.id);
     }
