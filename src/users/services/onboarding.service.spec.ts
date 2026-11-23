@@ -11,7 +11,6 @@ describe('OnboardingService', () => {
   const userRepo = { findOne: jest.fn(), save: jest.fn((value) => Promise.resolve(value)) };
   const technologyCommand = { createOrReuse: jest.fn(), removeUnselected: jest.fn() };
   const technologyQuery = { findSelectedByUser: jest.fn() };
-  const streamQuery = { findSelectedByUser: jest.fn() };
   const cache = { invalidateForUser: jest.fn() };
 
   let service: OnboardingService;
@@ -22,12 +21,10 @@ describe('OnboardingService', () => {
       .mockResolvedValueOnce({ id: 'technology-id' })
       .mockResolvedValueOnce({ id: 'interest-id' });
     technologyQuery.findSelectedByUser.mockResolvedValue([]);
-    streamQuery.findSelectedByUser.mockResolvedValue([]);
     service = new OnboardingService(
       userRepo as any,
       technologyCommand as any,
       technologyQuery as any,
-      streamQuery as any,
       cache as any,
     );
   });
@@ -65,7 +62,6 @@ describe('OnboardingService', () => {
       'interest-id',
     ]);
     expect(cache.invalidateForUser).toHaveBeenCalledWith(userId);
-    expect(streamQuery.findSelectedByUser).not.toHaveBeenCalled();
   });
 
   it('allows onboarding before verification without changing verification state', async () => {

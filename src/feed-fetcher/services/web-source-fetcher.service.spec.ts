@@ -190,11 +190,7 @@ describe('WebSourceFetcherService', () => {
 
       await service.fetchSource(source);
 
-      expect(mockQueueService.addBrowserFetchSourceJob).toHaveBeenCalledWith(
-        source.id,
-        [],
-        undefined,
-      );
+      expect(mockQueueService.addBrowserFetchSourceJob).toHaveBeenCalledWith(source.id, undefined);
       expect(mockSourcesService.updateLastChecked).not.toHaveBeenCalled();
     });
 

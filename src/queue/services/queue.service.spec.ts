@@ -138,7 +138,7 @@ describe('QueueService', () => {
 
     expect(mockWebSourceBrowserFetchQueue.add).toHaveBeenCalledWith(
       'browser-fetch-source',
-      { sourceId: 'source-1', streamIds: [], attemptId: undefined },
+      { sourceId: 'source-1', attemptId: undefined },
       expect.objectContaining({ jobId: expect.stringContaining('browser-source-source-1-') }),
     );
     expect(mockFeedFetchQueue.add).not.toHaveBeenCalled();

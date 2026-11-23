@@ -28,6 +28,6 @@ retained jobs are removed before a new job for the same period is added.
 
 ## Operations
 
-`AdminJobsController` exposes failed-job inspection and safe cancellation of pending work. Arbitrary
-queue-history deletion is unavailable. Processors must keep business transitions idempotent because a
-worker may retry after partial external delivery.
+`AdminJobsController` exposes typed queue-state summaries, failed-job inspection, and safe
+cancellation of pending work. Arbitrary queue-history deletion is unavailable. Processors must keep
+business transitions idempotent because a worker may retry after partial external delivery.

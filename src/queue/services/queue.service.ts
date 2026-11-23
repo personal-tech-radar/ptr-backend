@@ -4,6 +4,7 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { Queue } from 'bullmq';
 import { DataSource } from 'typeorm';
 import { DigestType } from '../../digest/entities/digest.entity';
+import { AdminJobsSummaryDto } from '../dto/admin-jobs.dto';
 import {
   TaxonomySourceDiscoveryRequest,
   TaxonomySourceDiscoveryStatus,
@@ -237,7 +238,7 @@ export class QueueService {
     return { data, meta: { page, limit, total: data.length, totalPages: data.length ? page : 0 } };
   }
 
-  async summarizeQueues(): Promise<Record<string, Record<string, number>>> {
+  async summarizeQueues(): Promise<AdminJobsSummaryDto> {
     const entries = this.queueEntries();
     const results = await Promise.all(
       entries.map(
@@ -256,7 +257,7 @@ export class QueueService {
           ] as const,
       ),
     );
-    return Object.fromEntries(results);
+    return Object.fromEntries(results) as unknown as AdminJobsSummaryDto;
   }
 
   async cancelPendingJob(queueName: string, jobId: string): Promise<boolean> {

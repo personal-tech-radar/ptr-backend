@@ -1,6 +1,5 @@
 import * as bcrypt from 'bcrypt';
 import { TechnologyInterestKind } from '../../taxonomy/entities/technology-interest.entity';
-import { UserLevel } from '../entities/user.entity';
 import { LegacyUserManifestEntry, LegacyUserSyncService } from './legacy-user-sync.service';
 
 const entry: LegacyUserManifestEntry = {
@@ -25,10 +24,6 @@ const entry: LegacyUserManifestEntry = {
   ],
 };
 
-const streamsByKey: Record<string, { id: string; key: string }> = Object.fromEntries(
-  entry.contentStreamKeys.map((key, index) => [key, { id: `cs-${index}`, key }]),
-);
-
 describe('LegacyUserSyncService', () => {
   let service: LegacyUserSyncService;
 
@@ -51,20 +46,6 @@ describe('LegacyUserSyncService', () => {
     completeOnboarding: jest.fn(),
   };
 
-  const mockContentStreamQueryService = {
-    // Explicit return-type annotation: without it, TS infers the resolved type from
-    // `streamsByKey[key]` alone (a non-nullable index signature) and treats `?? null` as
-    // unreachable, which then rejects `mockResolvedValueOnce(null)` in the "unknown key" test below.
-    findByKey: jest.fn(
-      (key: string): Promise<{ id: string; key: string } | null> =>
-        Promise.resolve(streamsByKey[key] ?? null),
-    ),
-  };
-
-  const mockContentStreamCommandService = {
-    linkUserSelections: jest.fn(),
-  };
-
   const mockTechnologyInterestQueryService = {
     findSelectedByUser: jest.fn(),
   };
@@ -79,9 +60,6 @@ describe('LegacyUserSyncService', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    mockContentStreamQueryService.findByKey.mockImplementation((key: string) =>
-      Promise.resolve(streamsByKey[key] ?? null),
-    );
     mockTechnologyInterestQueryService.findSelectedByUser.mockResolvedValue([]);
     mockArticleFeedbackService.retagLegacyUser.mockResolvedValue(0);
     mockUserSourcePreferenceService.retagLegacyUser.mockResolvedValue(0);
@@ -94,8 +72,6 @@ describe('LegacyUserSyncService', () => {
       mockUserCommandService as never,
       mockUserQueryService as never,
       mockOnboardingService as never,
-      mockContentStreamQueryService as never,
-      mockContentStreamCommandService as never,
       mockTechnologyInterestQueryService as never,
       mockArticleFeedbackService as never,
       mockUserSourcePreferenceService as never,
@@ -187,20 +163,18 @@ describe('LegacyUserSyncService', () => {
       });
     });
 
-    it('applies timezone/level/githubUrl via UserCommandService.updateProfile', async () => {
+    it('applies timezone and githubUrl via UserCommandService.updateProfile', async () => {
       await service.sync(entry);
 
       expect(mockUserCommandService.updateProfile).toHaveBeenCalledWith('existing-id', {
         timezone: 'Asia/Tbilisi',
         githubUrl: 'https://github.com/mitersidorov',
-        level: UserLevel.SENIOR,
       });
     });
 
-    it('resolves legacy stream keys separately from the public onboarding contract', async () => {
+    it('resolves legacy taxonomy selections through the public onboarding contract', async () => {
       await service.sync(entry);
 
-      expect(mockContentStreamQueryService.findByKey).toHaveBeenCalledTimes(5);
       expect(mockOnboardingService.completeOnboarding).toHaveBeenCalledWith('existing-id', {
         timezone: 'Asia/Tbilisi',
         technologyInterests: [
@@ -209,10 +183,6 @@ describe('LegacyUserSyncService', () => {
           { kind: TechnologyInterestKind.INTEREST, name: 'Backend engineering' },
         ],
       });
-      expect(mockContentStreamCommandService.linkUserSelections).toHaveBeenCalledWith(
-        'existing-id',
-        ['cs-0', 'cs-1', 'cs-2', 'cs-3', 'cs-4'],
-      );
     });
 
     it('preserves existing taxonomy selections and backfills only a missing kind', async () => {
@@ -231,17 +201,10 @@ describe('LegacyUserSyncService', () => {
         ],
       });
     });
-
-    it('throws when a manifest content stream key does not resolve to a real stream', async () => {
-      mockContentStreamQueryService.findByKey.mockResolvedValueOnce(null);
-
-      await expect(service.sync(entry)).rejects.toThrow(/unknown content stream key/);
-      expect(mockOnboardingService.completeOnboarding).not.toHaveBeenCalled();
-    });
   });
 
-  describe('digest toggle direct write', () => {
-    it('writes both digest toggles to true via the repository', async () => {
+  describe('retired preference fields', () => {
+    it('does not write retired digest toggles during sync', async () => {
       mockUserQueryService.findByEmailIncludingDeleted.mockResolvedValue({
         id: 'existing-id',
         email: entry.email,
@@ -251,10 +214,9 @@ describe('LegacyUserSyncService', () => {
 
       await service.sync(entry);
 
-      expect(mockUserRepo.update).toHaveBeenCalledWith(
-        'existing-id',
-        expect.objectContaining({ dailyDigestEnabled: true, weeklyDigestEnabled: true }),
-      );
+      expect(mockUserRepo.update).toHaveBeenCalledWith('existing-id', {
+        emailVerifiedAt: expect.any(Date),
+      });
     });
 
     it('never overwrites an already-verified emailVerifiedAt', async () => {

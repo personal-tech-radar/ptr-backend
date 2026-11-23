@@ -9,6 +9,7 @@ import {
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { AdministratorAuthGuard } from '../../administrators/guards/administrator-auth.guard';
+import { AdminJobsSummaryDto } from '../dto/admin-jobs.dto';
 import { QueueService } from '../services/queue.service';
 
 @ApiTags('Admin - Jobs')
@@ -32,8 +33,8 @@ export class AdminJobsController {
 
   @Get('summary')
   @ApiOperation({ summary: 'Summarize supported queue states' })
-  @ApiResponse({ status: 200, description: 'Typed queue state counts by queue' })
-  summary() {
+  @ApiResponse({ status: 200, type: AdminJobsSummaryDto })
+  summary(): Promise<AdminJobsSummaryDto> {
     return this.queueService.summarizeQueues();
   }
 
