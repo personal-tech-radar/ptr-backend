@@ -31,6 +31,7 @@ import { EmailTemplateService } from './services/email-template.service';
 import { PersonalDigestBuilderService } from './services/personal-digest-builder.service';
 import { DigestArchive } from './entities/digest-archive.entity';
 import { DigestArchiveController } from './controllers/digest-archive.controller';
+import { AdminDigestArchiveController } from './controllers/admin-digest-archive.controller';
 import { DigestArchiveService } from './services/digest-archive.service';
 
 @Module({
@@ -59,7 +60,7 @@ import { DigestArchiveService } from './services/digest-archive.service';
     UserActionsModule,
     UsersModule,
   ],
-  controllers: [AdminDigestController, DigestArchiveController],
+  controllers: [AdminDigestController, AdminDigestArchiveController, DigestArchiveController],
   providers: [
     AiDigestService,
     EmailTemplateService,

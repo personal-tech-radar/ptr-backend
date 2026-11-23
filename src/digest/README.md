@@ -28,3 +28,7 @@ the live digest graph or legacy article memberships are retired. It stores the e
 intro, HTML/text bodies, ordered items, directions, source/article/analysis snapshots, legacy page labels and legacy taxonomy memberships without foreign keys to mutable tables. Authenticated users
 can read their own history through `GET /digest-archive` and `GET /digest-archive/:id`; there are no write routes for the archive. The live digest API exposes only Discover/Protect items;
 legacy stream-page data is available only in the archive payload.
+
+Administrators can read the same immutable snapshots across all users through the protected
+`GET /admin/digest-archive` and `GET /admin/digest-archive/:id` endpoints. The detail endpoint
+returns the stored HTML/text bodies and archived item payload without rebuilding or mutating it.

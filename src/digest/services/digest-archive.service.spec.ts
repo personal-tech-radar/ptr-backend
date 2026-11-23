@@ -57,4 +57,47 @@ describe('DigestArchiveService', () => {
       items: [{ article: { rawContent: '<bytes>' } }],
     });
   });
+
+  it('lists all archives for an authenticated administrator', async () => {
+    repo.findAndCount.mockResolvedValue([[{ id: 'archive-1', items: [] }], 1]);
+
+    await expect(service.findAllAdmin(2, 10)).resolves.toMatchObject({
+      meta: { total: 1, page: 2, limit: 10, totalPages: 1 },
+      data: [{ id: 'archive-1', itemCount: 0 }],
+    });
+    expect(repo.findAndCount).toHaveBeenCalledWith(
+      expect.objectContaining({
+        skip: 10,
+        take: 10,
+        order: { sentAt: 'DESC', archivedAt: 'DESC' },
+      }),
+    );
+  });
+
+  it('returns the complete original body to an authenticated administrator', async () => {
+    const archive = {
+      id: 'archive-1',
+      digestId: 'digest-1',
+      archiveVersion: 1,
+      type: 'daily',
+      periodKey: 'daily:1',
+      subject: 'Subject',
+      sentAt: new Date(),
+      intro: 'Original intro',
+      htmlBody: '<html>original</html>',
+      textBody: 'Original text',
+      items: [{ article: { rawContent: '<bytes>' } }],
+      streamPages: [{ legacy: true }],
+    };
+    repo.findOne.mockResolvedValue(archive);
+
+    await expect(service.findOneAdmin('archive-1')).resolves.toMatchObject({
+      intro: 'Original intro',
+      htmlBody: '<html>original</html>',
+      textBody: 'Original text',
+      items: archive.items,
+      streamPages: archive.streamPages,
+    });
+    expect(repo.findOne).toHaveBeenCalledWith({ where: { id: 'archive-1' } });
+  });
 });

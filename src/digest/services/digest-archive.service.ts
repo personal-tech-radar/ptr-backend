@@ -39,4 +39,22 @@ export class DigestArchiveService {
     if (!archive) throw new NotFoundException(`Digest archive ${id} not found`);
     return toDigestArchiveResponseDto(archive);
   }
+
+  async findAllAdmin(page = 1, limit = 20): Promise<PaginatedResponseDto<DigestArchiveSummaryDto>> {
+    const [archives, total] = await this.archiveRepo.findAndCount({
+      order: { sentAt: 'DESC', archivedAt: 'DESC' },
+      skip: (page - 1) * limit,
+      take: limit,
+    });
+    return {
+      data: archives.map(toDigestArchiveSummaryDto),
+      meta: { total, page, limit, totalPages: Math.ceil(total / limit) },
+    };
+  }
+
+  async findOneAdmin(id: string): Promise<DigestArchiveResponseDto> {
+    const archive = await this.archiveRepo.findOne({ where: { id } });
+    if (!archive) throw new NotFoundException(`Digest archive ${id} not found`);
+    return toDigestArchiveResponseDto(archive);
+  }
 }
