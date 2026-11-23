@@ -46,7 +46,7 @@ export class UsersController {
   @ApiOperation({
     summary: 'Get the current authenticated user profile',
     description:
-      'Returns the normal-user profile, verification and onboarding state, timezone, experience level, optional GitHub URL, and digest settings for the bearer-token subject.',
+      'Returns the normal-user profile, verification and onboarding state, timezone, and optional GitHub URL for the bearer-token subject.',
   })
   @ApiResponse({ status: 200, type: UserResponseDto })
   @ApiResponse({ status: 401, type: ErrorResponseDto })
@@ -59,7 +59,7 @@ export class UsersController {
   @ApiOperation({
     summary: 'Update the current user profile',
     description:
-      'Updates editable profile and digest settings. Feed-affecting changes use the existing user cache-version invalidation behavior.',
+      'Updates editable profile fields. Feed-affecting changes use the existing user cache-version invalidation behavior.',
   })
   @ApiResponse({ status: 200, type: UserResponseDto })
   @ApiResponse({ status: 401, type: ErrorResponseDto })
@@ -109,9 +109,9 @@ export class UsersController {
   @Get('me/taxonomy')
   @Header('Cache-Control', 'private, no-store')
   @ApiOperation({
-    summary: "Get the current user's level, technology interests, and content streams",
+    summary: "Get the current user's technology interests",
     description:
-      'Returns the current experience level, selected technology/interest catalog entries, selected content streams, and onboarding completion timestamp.',
+      'Returns the selected technology/interest catalog entries and onboarding completion timestamp.',
   })
   @ApiResponse({ status: 200, type: UserTaxonomyResponseDto })
   @ApiResponse({ status: 401, type: ErrorResponseDto })

@@ -30,6 +30,13 @@ export class AdminJobsController {
     return this.queueService.listFailedJobs(queue, Number(page), Number(limit));
   }
 
+  @Get('summary')
+  @ApiOperation({ summary: 'Summarize supported queue states' })
+  @ApiResponse({ status: 200, description: 'Typed queue state counts by queue' })
+  summary() {
+    return this.queueService.summarizeQueues();
+  }
+
   @Delete(':queue/:jobId')
   @ApiOperation({
     summary: 'Cancel a safely removable queue job',

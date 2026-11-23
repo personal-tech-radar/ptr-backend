@@ -347,19 +347,7 @@ export class SourcesService {
           ? [{ id: coverage.contentStreamId, key: coverage.contentStream.key }]
           : [],
       );
-      const intervalHours = Math.min(
-        ...sourceCoverages.map((coverage) =>
-          coverage.contentStream
-            ? ({
-                security: 1,
-                releases_and_changes: 3,
-                industry_pulse: 2,
-                engineering_experience: 12,
-                expert_opinions_and_practices: 12,
-              }[coverage.contentStream.key] ?? 12)
-            : 12,
-        ),
-      );
+      const intervalHours = 12;
       const last = source.lastSuccessfulFetchAt ?? source.lastAttemptAt;
       return {
         ...source,

@@ -47,11 +47,7 @@ export class SourceCoverageQueryService {
     const limit = query.limit ?? 20;
     const qb = this.taxonomyRepo
       .createQueryBuilder('taxonomy')
-      .innerJoin(
-        'content_streams',
-        'stream',
-        `(taxonomy.kind = 'technology' OR stream.key NOT IN ('releases_and_changes', 'security'))`,
-      )
+      .innerJoin('content_streams', 'stream', '1 = 1')
       .leftJoin(
         'source_coverages',
         'coverage',

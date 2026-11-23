@@ -8,8 +8,10 @@ export interface ScoringProfile {
   technologyInterestIds: string[];
   technologyIds?: string[];
   interestIds?: string[];
-  contentStreamIds: string[];
-  level: UserLevel | null;
+  /** @deprecated Compatibility shape; ignored by the Discover/Protect scorer. */
+  contentStreamIds?: string[];
+  /** @deprecated Compatibility shape; complexity is no longer level-gated. */
+  level?: UserLevel | null;
   // sourceId -> adjustment (existing ±8-range value from UserSourcePreference)
   sourcePreferenceAdjustments?: Map<string, number>;
 }
@@ -68,20 +70,8 @@ export const DEFAULT_SCORING_CONFIG: ScoringConfig = {
   recencyRecentHours: 24,
 };
 
-export const COMPLEXITY_MATCH_TABLE: Record<UserLevel, Record<ArticleComplexityLevel, number>> = {
-  [UserLevel.JUNIOR]: {
-    [ArticleComplexityLevel.BEGINNER]: 100,
-    [ArticleComplexityLevel.INTERMEDIATE]: 70,
-    [ArticleComplexityLevel.ADVANCED]: 30,
-  },
-  [UserLevel.MIDDLE]: {
-    [ArticleComplexityLevel.BEGINNER]: 60,
-    [ArticleComplexityLevel.INTERMEDIATE]: 100,
-    [ArticleComplexityLevel.ADVANCED]: 70,
-  },
-  [UserLevel.SENIOR]: {
-    [ArticleComplexityLevel.BEGINNER]: 20,
-    [ArticleComplexityLevel.INTERMEDIATE]: 50,
-    [ArticleComplexityLevel.ADVANCED]: 100,
-  },
+export const COMPLEXITY_MATCH_TABLE: Record<ArticleComplexityLevel, number> = {
+  [ArticleComplexityLevel.BEGINNER]: 50,
+  [ArticleComplexityLevel.INTERMEDIATE]: 50,
+  [ArticleComplexityLevel.ADVANCED]: 50,
 };

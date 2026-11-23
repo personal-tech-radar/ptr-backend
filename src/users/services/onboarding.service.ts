@@ -4,11 +4,9 @@ import { Repository } from 'typeorm';
 import { validate as uuidValidate } from 'uuid';
 import { LoggingService } from '../../common/logging/logging.service';
 import { FeedCacheInvalidationService } from '../../feed/services/feed-cache-invalidation.service';
-import { toContentStreamResponseDto } from '../../taxonomy/dto/content-stream-response.dto';
 import { toTechnologyInterestResponseDto } from '../../taxonomy/dto/technology-interest-response.dto';
 import { TechnologyInterestCommandService } from '../../taxonomy/services/technology-interest-command.service';
 import { TechnologyInterestQueryService } from '../../taxonomy/services/technology-interest-query.service';
-import { ContentStreamQueryService } from '../../taxonomy/services/content-stream-query.service';
 import { TechnologyInterestKind } from '../../taxonomy/entities/technology-interest.entity';
 import { OnboardingDto } from '../dto/onboarding.dto';
 import { UserTaxonomyResponseDto } from '../dto/user-taxonomy-response.dto';
@@ -23,7 +21,6 @@ export class OnboardingService {
     private readonly userRepo: Repository<User>,
     private readonly technologyInterestCommandService: TechnologyInterestCommandService,
     private readonly technologyInterestQueryService: TechnologyInterestQueryService,
-    private readonly contentStreamQueryService: ContentStreamQueryService,
     private readonly feedCacheInvalidationService: FeedCacheInvalidationService,
   ) {}
 
@@ -44,8 +41,7 @@ export class OnboardingService {
       throw new BadRequestException('Onboarding requires at least one technology and one interest');
     }
 
-    // Resolve/create + link each technology/interest selection. Stream and level compatibility
-    // data remain available to feed/admin consumers, but are no longer onboarding inputs.
+    // Resolve/create + link each technology/interest selection.
     const selectedTechnologyInterestIds: string[] = [];
     for (const selection of dto.technologyInterests) {
       const selected = await this.technologyInterestCommandService.createOrReuse(
@@ -97,15 +93,11 @@ export class OnboardingService {
   async getUserTaxonomy(userId: string): Promise<UserTaxonomyResponseDto> {
     const user = await this.getUserOrFail(userId);
 
-    const [technologyInterests, contentStreams] = await Promise.all([
-      this.technologyInterestQueryService.findSelectedByUser(userId),
-      this.contentStreamQueryService.findSelectedByUser(userId),
-    ]);
+    const technologyInterests =
+      await this.technologyInterestQueryService.findSelectedByUser(userId);
 
     return {
-      level: user.level,
       technologyInterests: technologyInterests.map(toTechnologyInterestResponseDto),
-      contentStreams: contentStreams.map(toContentStreamResponseDto),
       onboardingCompletedAt: user.onboardingCompletedAt,
     };
   }

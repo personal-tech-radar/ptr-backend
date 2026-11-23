@@ -1,0 +1,20 @@
+import { Controller, Get, UseGuards } from '@nestjs/common';
+import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { AdministratorAuthGuard } from '../guards/administrator-auth.guard';
+import { AdminDashboardOverviewDto } from '../dto/admin-dashboard.dto';
+import { AdminDashboardService } from '../services/admin-dashboard.service';
+
+@ApiTags('Admin - Dashboard')
+@ApiBearerAuth('administrator-bearer')
+@UseGuards(AdministratorAuthGuard)
+@Controller('admin/dashboard')
+export class AdminDashboardController {
+  constructor(private readonly dashboard: AdminDashboardService) {}
+
+  @Get('overview')
+  @ApiOperation({ summary: 'Get the administrator dashboard overview' })
+  @ApiResponse({ status: 200, type: AdminDashboardOverviewDto })
+  overview(): Promise<AdminDashboardOverviewDto> {
+    return this.dashboard.overview();
+  }
+}

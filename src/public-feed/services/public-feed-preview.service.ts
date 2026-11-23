@@ -63,11 +63,7 @@ export class PublicFeedPreviewService {
     }
 
     const candidates = await this.fetchCandidates(dto);
-    const data = await this.scoreCandidates(
-      candidates,
-      technologyInterestIds,
-      dto.contentStreamIds,
-    );
+    const data = await this.scoreCandidates(candidates, technologyInterestIds);
     const result: PreviewFeedResponseDto = {
       data,
       meta: await this.publicFeedStatisticsService.get(data.length),
@@ -148,7 +144,6 @@ export class PublicFeedPreviewService {
   private async scoreCandidates(
     analyses: ArticleAnalysis[],
     technologyInterestIds: string[],
-    contentStreamIds: string[],
   ): Promise<PreviewFeedArticleItemDto[]> {
     if (analyses.length === 0) return [];
 
@@ -169,8 +164,6 @@ export class PublicFeedPreviewService {
       interestIds: selected
         .filter((item) => item.kind === TechnologyInterestKind.INTEREST)
         .map((item) => item.id),
-      contentStreamIds,
-      level: null,
     };
 
     return analyses

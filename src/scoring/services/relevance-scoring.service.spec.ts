@@ -31,19 +31,10 @@ const profile = (overrides: Partial<ScoringProfile> = {}): ScoringProfile => ({
 describe('RelevanceScoringService', () => {
   const service = new RelevanceScoringService();
 
-  it('makes selected streams a hard eligibility rule', () => {
-    expect(service.computeScore(article(), profile({ contentStreamIds: ['other'] }))).toEqual({
-      eligible: false,
-      score: 0,
-      breakdown: {
-        technologyMatch: 0,
-        interestMatch: 0,
-        complexityMatch: 0,
-        qualityScore: 0,
-        recencyScore: 0,
-        sourcePreferenceAdjustment: 0,
-      },
-    });
+  it('does not gate eligibility on retired content streams', () => {
+    expect(service.computeScore(article(), profile({ contentStreamIds: ['other'] })).eligible).toBe(
+      true,
+    );
   });
 
   it('scores technologies and interests separately and adds only bounded source influence', () => {
@@ -54,10 +45,10 @@ describe('RelevanceScoringService', () => {
     expect(result.breakdown.technologyMatch).toBe(60);
     expect(result.breakdown.interestMatch).toBe(0);
     expect(result.breakdown.sourcePreferenceAdjustment).toBe(3);
-    expect(result.score).toBeCloseTo(15 + 0 + 20 + 20 + 10 + 3);
+    expect(result.score).toBeCloseTo(15 + 0 + 10 + 20 + 10 + 3);
   });
 
-  it('maps senior advanced to the strongest difficulty match', () => {
-    expect(service.computeScore(article(), profile()).breakdown.complexityMatch).toBe(100);
+  it('uses neutral complexity scoring without an experience level', () => {
+    expect(service.computeScore(article(), profile()).breakdown.complexityMatch).toBe(50);
   });
 });

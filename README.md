@@ -11,7 +11,7 @@ versioned feed caches, and exporter-neutral internal counters.
 - `administrators`: separate administrator persistence, short-lived administrator JWTs, bootstrap,
   password rotation, logout revocation, and administrator management.
 - `taxonomy`: one `TechnologyInterest` catalog with a `technology`/`interest` discriminator and
-  exactly five system streams.
+  technology/interest catalog and the Discover/Protect digest directions.
 - `sources`: stream-independent taxonomy proposals, deterministic feed/section verification,
   fetchable candidate sources, identity resolution, coverage, health, and administration.
 - `feed-fetcher` and `ai-analysis`: global ingestion, pre-analysis, and one-time full analysis.
@@ -80,22 +80,19 @@ onboarding are required for normal scheduled delivery.
 ## Accounts and onboarding
 
 Registration requires email, password, and display name. Onboarding requires an IANA browser
-timezone, experience level (`junior`, `middle`, or
-`senior`), selected streams, and at least one technology or interest; GitHub URL is optional.
+timezone and at least one technology and one interest; GitHub URL is optional.
 Ordinary users are limited to five technologies and five interests. Administrator assignment may exceed
 those limits. Users may log in and complete onboarding before verifying their email. Personal
 feeds and scheduled digests require both verified email and completed onboarding. Before
 onboarding, timezone is null; onboarding persists the browser-provided IANA timezone. Onboarding
-requires at least one technology and one interest and no longer accepts stream IDs or experience
-level; those compatibility fields remain available where feed/admin consumers still use them.
+requires at least one technology and one interest; stream IDs and experience level are no longer
+accepted onboarding inputs.
 
-Users update display name, timezone, experience level, an optional HTTPS `github.com` profile URL,
-and daily/weekly digest opt-ins through `PATCH /users/me`. Digest delivery times remain fixed and
-are not editable. Scheduled digests are sent to every verified, onboarded user; the legacy opt-in fields
-remain readable for compatibility but do not gate eligibility. Re-submitting onboarding replaces the user's taxonomy
-selections rather than accumulating deselected streams.
+Users update display name, timezone, and an optional HTTPS `github.com` profile URL through
+`PATCH /users/me`. Digest delivery times remain fixed and are not user opt-ins: both scheduled
+digests are sent to every verified, onboarded user. Re-submitting onboarding replaces taxonomy selections.
 An identical onboarding payload is a no-op for persistence and feed-cache versioning; effective
-taxonomy and stream selections are compared as sets. Personal feed `beforeDate`, `dateFrom`, and
+taxonomy selections are compared as sets. Personal feed `beforeDate`, `dateFrom`, and
 `dateTo` accept only real calendar dates in exact `YYYY-MM-DD` form; explicit ranges are inclusive,
 interpreted in the user's timezone, and limited by `FEED_MAX_DAYS`. Oversized JSON responses use HTTP 413 with
 `PAYLOAD_TOO_LARGE`, while an exhausted discovery quota uses HTTP 429 with
@@ -106,8 +103,8 @@ The local Docker verification stack exposes its in-memory mail-capture API at
 the Resend-compatible text and HTML payloads for live verification and password-reset tests;
 production mail delivery is unchanged, and message bodies are never written to application logs.
 
-The fixed streams are `releases_and_changes`, `security`, `industry_pulse`,
-`engineering_experience`, and `expert_opinions_and_practices`.
+Legacy content-stream rows remain available only as historical storage for sent and analyzed records;
+new scheduling and personalization do not gate work on the former five-stream catalog.
 
 ## Global analysis and personalization
 
@@ -120,9 +117,8 @@ digests; `longSummary` is a grounded three-paragraph article-page explanation. E
 were backfilled from their short summaries by migration. Historical `architect` difficulty values
 migrate to `advanced`.
 
-The five legacy stream classifications remain a compatibility projection in full-analysis records
-and existing feed/API responses; they do not determine pre-screen eligibility. Article summaries
-remain global rather than being labeled Discover or Protect at analysis time.
+Article summaries remain global. Digest formation assigns each stored item one `discover` or `protect`
+direction; the assignment is persisted with the sent digest item.
 
 For enrichment, the model receives the current taxonomy catalog and article content where available.
 Signals resolve to existing canonical technology/interest entries or aliases, with bounded similarity
@@ -278,6 +274,8 @@ Success resets failures and restores active status. Disabled sources require adm
 
 Administrators are not users. They authenticate through `/admin/auth/*` with a separate audience,
 subject type, token version, strategy, and guard. All dashboard routes live under `/admin/**` and
+the typed operational overview is available at `GET /admin/dashboard/overview`; queue state counts
+are available at `GET /admin/jobs/summary` alongside the paginated failed-job endpoint.
 provide paginated operations for users, articles, taxonomy, sources, candidates, coverage,
 digests, interactions, and safe queue actions. API keys and user JWTs cannot authorize them.
 Administrator digest triggers create stored preview deliveries using a target user's profile but

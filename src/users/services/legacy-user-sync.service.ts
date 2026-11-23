@@ -7,12 +7,10 @@ import { ArticleFeedbackService } from '../../articles/services/article-feedback
 import { hashPassword } from '../../auth/utils/password-hash.util';
 import { LoggingService } from '../../common/logging/logging.service';
 import { UserSourcePreferenceService } from '../../sources/services/user-source-preference.service';
-import { ContentStreamQueryService } from '../../taxonomy/services/content-stream-query.service';
-import { ContentStreamCommandService } from '../../taxonomy/services/content-stream-command.service';
 import { TechnologyInterestKind } from '../../taxonomy/entities/technology-interest.entity';
 import { TechnologyInterestQueryService } from '../../taxonomy/services/technology-interest-query.service';
 import { OnboardingDto } from '../dto/onboarding.dto';
-import { User, UserLevel } from '../entities/user.entity';
+import { User } from '../entities/user.entity';
 import { OnboardingService } from './onboarding.service';
 import { UserCommandService } from './user-command.service';
 import { UserQueryService } from './user-query.service';
@@ -34,10 +32,10 @@ export interface LegacyUserManifestEntry {
   email: string;
   role: string;
   timezone: string;
-  level: string;
+  level?: string;
   githubUrl: string;
-  dailyDigestEnabled: boolean;
-  weeklyDigestEnabled: boolean;
+  dailyDigestEnabled?: boolean;
+  weeklyDigestEnabled?: boolean;
   contentStreamKeys: string[];
   technologyInterests: { kind: string; name: string }[];
 }
@@ -91,12 +89,7 @@ function validateLegacyUserManifestEntry(entry: LegacyUserManifestEntry): void {
   if (!entry.email || typeof entry.email !== 'string') fail('email is required');
   if (entry.role !== 'user') fail('role must be "user"');
   if (!entry.timezone || typeof entry.timezone !== 'string') fail('timezone is required');
-  if (!Object.values(UserLevel).includes(entry.level as UserLevel)) {
-    fail(`level "${entry.level}" is not a valid UserLevel`);
-  }
   if (!entry.githubUrl || typeof entry.githubUrl !== 'string') fail('githubUrl is required');
-  if (typeof entry.dailyDigestEnabled !== 'boolean') fail('dailyDigestEnabled must be a boolean');
-  if (typeof entry.weeklyDigestEnabled !== 'boolean') fail('weeklyDigestEnabled must be a boolean');
   if (!Array.isArray(entry.contentStreamKeys) || entry.contentStreamKeys.length === 0) {
     fail('contentStreamKeys must be a non-empty array');
   }
@@ -140,8 +133,6 @@ export class LegacyUserSyncService {
     private readonly userCommandService: UserCommandService,
     private readonly userQueryService: UserQueryService,
     private readonly onboardingService: OnboardingService,
-    private readonly contentStreamQueryService: ContentStreamQueryService,
-    private readonly contentStreamCommandService: ContentStreamCommandService,
     private readonly technologyInterestQueryService: TechnologyInterestQueryService,
     private readonly articleFeedbackService: ArticleFeedbackService,
     private readonly userSourcePreferenceService: UserSourcePreferenceService,
@@ -161,12 +152,10 @@ export class LegacyUserSyncService {
     await this.userCommandService.updateProfile(user.id, {
       timezone: effectiveTimezone,
       githubUrl: user.githubUrl ?? entry.githubUrl,
-      level: user.level ?? (entry.level as UserLevel),
     });
 
-    await this.applyDirectFields(user, entry, created);
+    await this.applyDirectFields(user);
 
-    const contentStreamIds = await this.resolveContentStreamIds(entry.contentStreamKeys);
     const onboardingDto: OnboardingDto = {
       timezone: effectiveTimezone,
       technologyInterests: await this.resolvePreservedTechnologyInterests(
@@ -175,9 +164,6 @@ export class LegacyUserSyncService {
       ),
     };
     await this.onboardingService.completeOnboarding(user.id, onboardingDto);
-    // The legacy manifest still carries stream choices for feed compatibility. They are applied
-    // here, outside the public onboarding contract, until the M7 stream migration is complete.
-    await this.contentStreamCommandService.linkUserSelections(user.id, contentStreamIds);
 
     const retaggedArticleFeedbackCount = await this.articleFeedbackService.retagLegacyUser(
       LEGACY_DEFAULT_USER_ID,
@@ -249,20 +235,10 @@ export class LegacyUserSyncService {
   // Fields not covered by UserCommandService.updateProfile/OnboardingService.completeOnboarding —
   // written directly via the repository per this codebase's "no repository layer" convention.
   // Existing verification and compatibility preferences are preserved on re-runs.
-  private async applyDirectFields(
-    user: User,
-    entry: LegacyUserManifestEntry,
-    created: boolean,
-  ): Promise<void> {
+  private async applyDirectFields(user: User): Promise<void> {
     const fields: Partial<User> = {
       emailVerifiedAt: user.emailVerifiedAt,
     };
-    if (created || user.dailyDigestEnabled === undefined || user.dailyDigestEnabled === null) {
-      fields.dailyDigestEnabled = entry.dailyDigestEnabled;
-    }
-    if (created || user.weeklyDigestEnabled === undefined || user.weeklyDigestEnabled === null) {
-      fields.weeklyDigestEnabled = entry.weeklyDigestEnabled;
-    }
     await this.userRepo.update(user.id, fields);
   }
 
@@ -289,17 +265,5 @@ export class LegacyUserSyncService {
       }
     }
     return selections;
-  }
-
-  private async resolveContentStreamIds(keys: string[]): Promise<string[]> {
-    const ids: string[] = [];
-    for (const key of keys) {
-      const stream = await this.contentStreamQueryService.findByKey(key);
-      if (!stream) {
-        throw new Error(`Legacy user manifest: unknown content stream key "${key}"`);
-      }
-      ids.push(stream.id);
-    }
-    return ids;
   }
 }

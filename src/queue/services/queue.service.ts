@@ -242,6 +242,28 @@ export class QueueService {
     return { data, meta: { page, limit, total: data.length, totalPages: data.length ? page : 0 } };
   }
 
+  async summarizeQueues(): Promise<Record<string, Record<string, number>>> {
+    const entries = this.queueEntries();
+    const results = await Promise.all(
+      entries.map(
+        async ([name, queue]) =>
+          [
+            name,
+            await queue.getJobCounts(
+              'waiting',
+              'active',
+              'completed',
+              'failed',
+              'delayed',
+              'paused',
+              'prioritized',
+            ),
+          ] as const,
+      ),
+    );
+    return Object.fromEntries(results);
+  }
+
   async cancelPendingJob(queueName: string, jobId: string): Promise<boolean> {
     const queue = this.queueEntries().find(([name]) => name === queueName)?.[1];
     if (!queue) return false;
