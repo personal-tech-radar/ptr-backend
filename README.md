@@ -41,9 +41,9 @@ Detailed operational designs:
 `APP_URL` is the externally reachable origin embedded in email, tracking, action, and digest-page
 links. Local development commonly uses `http://localhost:3300`; staging and production must set
 their reachable HTTPS origin. Localhost works only when the recipient can reach that environment.
-`FRONT_APP_URL` is the frontend origin used for email verification and password-reset links. Set it
-to the frontend's externally reachable origin (for example, `https://app.example.com`); it falls
-back to `APP_URL` when omitted.
+`FRONT_APP_URL` is the frontend origin used for email verification, password-reset, and digest
+`View all` links. Set it to the portal's externally reachable origin (for example,
+`https://app.example.com`); it is intentionally not derived from the backend `APP_URL`.
 
 ## Unified local stack
 

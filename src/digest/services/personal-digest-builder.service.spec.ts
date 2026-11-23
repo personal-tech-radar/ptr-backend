@@ -174,6 +174,82 @@ describe('PersonalDigestBuilderService', () => {
     );
   });
 
+  it('uses the configured portal origin for the View all link in generated emails', async () => {
+    const previousAppUrl = process.env.APP_URL;
+    const previousFrontAppUrl = process.env.FRONT_APP_URL;
+    process.env.APP_URL = 'http://localhost:3300';
+    process.env.FRONT_APP_URL = 'http://localhost:4300/';
+
+    try {
+      const analysis = {
+        articleId: 'article-1',
+        article: {
+          id: 'article-1',
+          sourceId: 'source-1',
+          title: 'Article',
+          url: 'https://example.com/article',
+          source: { name: 'Example' },
+        },
+        shortSummary: 'Summary',
+      };
+      qb.getMany.mockResolvedValue([analysis]);
+      (service as any).userScoringProfileService.buildProfile.mockResolvedValue({});
+      (service as any).relevanceScoringService.computeScore.mockReturnValue({
+        eligible: true,
+        score: 100,
+        breakdown: {},
+      });
+      (service as any).aiDigestService.classifyDirection = jest
+        .fn()
+        .mockResolvedValue(DigestDirection.DISCOVER);
+      (service as any).aiDigestService.generateIntro.mockResolvedValue('Intro');
+      (service as any).personalArticleLinkService.findOrCreateLinksBatch.mockResolvedValue(
+        new Map([['article-1', 'link-1']]),
+      );
+      (service as any).permanentActionService.findOrCreateBatch = jest
+        .fn()
+        .mockResolvedValue(new Map([['article-1', {}]]));
+      (service as any).permanentActionService.buildUrl = jest
+        .fn()
+        .mockReturnValue('https://example.com/action');
+      (service as any).emailTemplateService.renderHtml.mockReturnValue('<p>html</p>');
+      (service as any).emailTemplateService.renderText.mockReturnValue('text');
+      (service as any).digestItemRepo.create.mockImplementation((value: unknown) => value);
+      (service as any).digestItemRepo.save.mockResolvedValue([]);
+
+      await service.buildForUser(
+        { id: 'user', timezone: 'UTC' } as any,
+        DigestType.DAILY,
+        'daily:2026-07-31',
+      );
+
+      expect((service as any).emailTemplateService.renderHtml).toHaveBeenNthCalledWith(
+        1,
+        expect.any(String),
+        'Intro',
+        expect.any(Array),
+        expect.any(Object),
+        'http://localhost:4300/radar',
+      );
+      expect((service as any).emailTemplateService.renderText).toHaveBeenNthCalledWith(
+        1,
+        expect.any(String),
+        'Intro',
+        expect.any(Array),
+        expect.any(Object),
+        'http://localhost:4300/radar',
+      );
+      expect((service as any).emailTemplateService.renderHtml.mock.calls.flat()).not.toContain(
+        'http://localhost:3300/radar',
+      );
+    } finally {
+      if (previousAppUrl === undefined) delete process.env.APP_URL;
+      else process.env.APP_URL = previousAppUrl;
+      if (previousFrontAppUrl === undefined) delete process.env.FRONT_APP_URL;
+      else process.env.FRONT_APP_URL = previousFrontAppUrl;
+    }
+  });
+
   it('uses the fixed Friday 14:00 local half-open weekly window', () => {
     const window = (service as any).weeklyWindow('Europe/Berlin', 'weekly:2026-07-31');
 

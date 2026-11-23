@@ -266,20 +266,21 @@ export class PersonalDigestBuilderService {
         });
       }),
     );
-    const appUrl = (process.env.APP_URL || 'http://localhost:3000').replace(/\/$/, '');
+    // View all opens the user-facing portal, while article/action links stay on the API origin.
+    const portalUrl = (process.env.FRONT_APP_URL ?? '').replace(/\/$/, '');
     digest.htmlBody = this.emailTemplateService.renderHtml(
       subject,
       intro,
       emailItems,
       statistics,
-      `${appUrl}/radar`,
+      `${portalUrl}/radar`,
     );
     digest.textBody = this.emailTemplateService.renderText(
       subject,
       intro,
       emailItems,
       statistics,
-      `${appUrl}/radar`,
+      `${portalUrl}/radar`,
     );
     await this.digestRepo.save(digest);
     await this.metricsService.increment('digests_total', { outcome: 'generated', type });

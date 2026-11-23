@@ -198,6 +198,36 @@ describe('EmailTemplateService', () => {
       expect(text).toContain('Discover');
       expect(text).toContain('Protect');
     });
+
+    it('keeps the same portal View all link for weekly direction sections', () => {
+      const portalRadarUrl = 'http://localhost:4300/radar';
+      const html = service.renderHtml(
+        'Weekly Brief',
+        'Intro text',
+        [
+          { ...item, position: 1, direction: DigestDirection.DISCOVER },
+          { ...item, position: 2, title: 'Protect article', direction: DigestDirection.PROTECT },
+        ],
+        undefined,
+        portalRadarUrl,
+      );
+      const text = service.renderText(
+        'Weekly Brief',
+        'Intro text',
+        [
+          { ...item, position: 1, direction: DigestDirection.DISCOVER },
+          { ...item, position: 2, title: 'Protect article', direction: DigestDirection.PROTECT },
+        ],
+        undefined,
+        portalRadarUrl,
+      );
+
+      expect(html).toContain(`href="${portalRadarUrl}"`);
+      expect(text).toContain(`View all: ${portalRadarUrl}`);
+      expect(html).not.toContain('http://localhost:3300/radar');
+      expect(text).not.toContain('http://localhost:3300/radar');
+      expect(`${html}\n${text}`).not.toMatch(/\b(?:Explore|Learn|Watch|Legacy)\b/);
+    });
   });
 
   describe('feedback buttons (dropped for personal digests)', () => {
