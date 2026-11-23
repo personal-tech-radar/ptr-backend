@@ -106,7 +106,7 @@ export class DigestQueryService {
         .orIgnore()
         .execute();
       if (deliveryFactInsert?.identifiers?.length && this.sourcePromotionService) {
-        await this.sourcePromotionService.recordDailyDelivery(manager, digest, recipientEmail);
+        await this.sourcePromotionService.recordDailyDelivery(manager, digest);
       }
     });
   }

@@ -1,5 +1,10 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { SourceCategory, SourceMaturity, SourceStatus, SourceType } from '../entities/source.entity';
+import {
+  SourceCategory,
+  SourceMaturity,
+  SourceStatus,
+  SourceType,
+} from '../entities/source.entity';
 import { WebConfigResponseDto } from './web-config.dto';
 
 export class SourceResponseDto {

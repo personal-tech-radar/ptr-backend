@@ -14,7 +14,13 @@ import {
   SourceCandidateStatus,
   SourceDiscoveryOrigin,
 } from '../entities/source-candidate.entity';
-import { Source, SourceCategory, SourceMaturity, SourceStatus, SourceType } from '../entities/source.entity';
+import {
+  Source,
+  SourceCategory,
+  SourceMaturity,
+  SourceStatus,
+  SourceType,
+} from '../entities/source.entity';
 import { SourceCoverage } from '../entities/source-coverage.entity';
 import { WebDiscoveryMethod, WebSourceConfig } from '../entities/web-source-config.entity';
 import { ContentExtractionService } from './content-extraction.service';

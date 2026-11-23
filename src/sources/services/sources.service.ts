@@ -318,10 +318,14 @@ export class SourcesService {
       .createQueryBuilder('evidence')
       .select('evidence.sourceId', 'sourceId')
       .addSelect('COUNT(evidence.id)', 'count')
-      .where('evidence.sourceId IN (:...sourceIds)', { sourceIds: sources.map((source) => source.id) })
+      .where('evidence.sourceId IN (:...sourceIds)', {
+        sourceIds: sources.map((source) => source.id),
+      })
       .groupBy('evidence.sourceId')
       .getRawMany<{ sourceId: string; count: string }>();
-    const evidenceCountBySourceId = new Map(evidence.map((row) => [row.sourceId, Number(row.count)]));
+    const evidenceCountBySourceId = new Map(
+      evidence.map((row) => [row.sourceId, Number(row.count)]),
+    );
     return sources.map((source) => {
       const sourceCoverages = coverages.filter((coverage) => coverage.sourceId === source.id);
       const technologies = sourceCoverages
