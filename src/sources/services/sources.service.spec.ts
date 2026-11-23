@@ -2,7 +2,12 @@ import { BadRequestException } from '@nestjs/common';
 import { fetchAndValidateFeed } from '../../common/util/feed-validator.util';
 import { SourcesService } from './sources.service';
 import { CreateSourceDto } from '../dto/create-source.dto';
-import { SourceCategory, SourceType } from '../entities/source.entity';
+import {
+  SourceCategory,
+  SourceMaturity,
+  SourceStatus,
+  SourceType,
+} from '../entities/source.entity';
 import { WebDiscoveryMethod } from '../entities/web-source-config.entity';
 
 jest.mock('../../common/util/feed-validator.util', () => ({
@@ -319,6 +324,40 @@ describe('SourcesService', () => {
       expect(mockQueryBuilder.skip).toHaveBeenCalledWith(20);
       expect(mockQueryBuilder.take).toHaveBeenCalledWith(10);
       expect(result.meta).toEqual({ total: 45, page: 3, limit: 10, totalPages: 5 });
+    });
+  });
+
+  describe('findOne', () => {
+    it('returns source detail with separate maturity, health, and capped promotion progress', async () => {
+      const source = {
+        id: 'source-1',
+        type: SourceType.RSS,
+        maturity: SourceMaturity.CANDIDATE,
+        status: SourceStatus.DEGRADED,
+        consecutiveFailures: 3,
+      };
+      mockSourceRepo.findOne.mockResolvedValue(source);
+      mockSourceCoverageRepo.find.mockResolvedValue([]);
+      const evidenceQueryBuilder = mockPromotionEvidenceRepo.createQueryBuilder();
+      evidenceQueryBuilder.getRawMany.mockResolvedValue([{ sourceId: 'source-1', count: '5' }]);
+      mockPromotionEvidenceRepo.createQueryBuilder.mockReturnValue(evidenceQueryBuilder);
+
+      const result = await service.findOne('source-1');
+
+      expect(result).toMatchObject({
+        id: 'source-1',
+        maturity: SourceMaturity.CANDIDATE,
+        status: SourceStatus.DEGRADED,
+        consecutiveFailures: 3,
+        promotionEvidenceCount: 5,
+        promotionProgress: 3,
+      });
+    });
+
+    it('throws 404 when the source does not exist', async () => {
+      await expect(service.findOne('missing-source')).rejects.toThrow(
+        'Source missing-source not found',
+      );
     });
   });
 });

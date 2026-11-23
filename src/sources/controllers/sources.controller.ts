@@ -18,6 +18,7 @@ import { ErrorResponseDto } from '../../common/error/error-response.dto';
 import { CreateSourceDto } from '../dto/create-source.dto';
 import { QuerySourceDto } from '../dto/query-source.dto';
 import { SourceResponseDto } from '../dto/source-response.dto';
+import { SourceDetailResponseDto } from '../dto/source-detail-response.dto';
 import { UpdateSourceDto } from '../dto/update-source.dto';
 import { SourcesService } from '../services/sources.service';
 
@@ -39,6 +40,20 @@ export class SourcesController {
   @ApiResponse({ status: 403, type: ErrorResponseDto })
   findAll(@Query() query: QuerySourceDto): Promise<PaginatedResponseDto<SourceResponseDto>> {
     return this.sourcesService.findAll(query);
+  }
+
+  @Get(':id')
+  @ApiOperation({
+    summary: 'Get source details',
+    description:
+      'Returns an administrative source detail record. Maturity is the evidence-based lifecycle, while status and consecutive failures describe operational health; promotion progress is capped at three distinct Daily publications.',
+  })
+  @ApiResponse({ status: 200, type: SourceDetailResponseDto })
+  @ApiResponse({ status: 401, type: ErrorResponseDto })
+  @ApiResponse({ status: 403, type: ErrorResponseDto })
+  @ApiResponse({ status: 404, type: ErrorResponseDto })
+  findOne(@Param('id') id: string): Promise<SourceDetailResponseDto> {
+    return this.sourcesService.findOne(id);
   }
 
   @Post()
