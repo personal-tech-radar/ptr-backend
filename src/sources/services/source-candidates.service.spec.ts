@@ -117,6 +117,16 @@ describe('SourceCandidatesService', () => {
     expect(candidateRepo.create).not.toHaveBeenCalled();
   });
 
+  it('rejects a GitHub Releases URL before discovery or article probes', async () => {
+    await expect(
+      service.verifyAndPersist({ url: 'https://github.com/nestjs/nest/releases.atom' }),
+    ).rejects.toThrow('GitHub Releases are not supported as source candidates');
+
+    expect(discoveryService.discoverEntryPoints).not.toHaveBeenCalled();
+    expect(httpService.request).not.toHaveBeenCalled();
+    expect(candidateRepo.create).not.toHaveBeenCalled();
+  });
+
   it('rejects a listing when none of its discovered links are real articles', async () => {
     extractionService.extract.mockReturnValue({ success: true, isArticle: false });
 

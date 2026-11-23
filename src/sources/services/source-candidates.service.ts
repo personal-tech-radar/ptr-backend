@@ -149,6 +149,10 @@ export class SourceCandidatesService {
     proposedConfig: Record<string, unknown> | null,
     expectedSourceType: SourceType | null,
   ): Promise<VerifiedCandidateLocation> {
+    if (isGithubReleaseFeedUrl(normalizedUrl)) {
+      throw new BadRequestException('GitHub Releases are not supported as source candidates');
+    }
+
     const discoveryConfig: Partial<WebSourceConfig> = {
       entryUrls: [normalizedUrl],
       articleLinkSelector: (proposedConfig?.['articleLinkSelector'] as string | undefined) ?? null,
@@ -165,7 +169,7 @@ export class SourceCandidatesService {
 
     await this.rejectIndividualArticleEntryPoint(normalizedUrl, discovery.feedUrl ?? null);
 
-    if (isGithubReleaseFeedUrl(normalizedUrl) || isGithubReleaseFeedUrl(discovery.feedUrl ?? '')) {
+    if (isGithubReleaseFeedUrl(discovery.feedUrl ?? '')) {
       throw new BadRequestException('GitHub Releases are not supported as source candidates');
     }
 
