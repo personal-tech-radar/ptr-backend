@@ -4,9 +4,14 @@ Return JSON with a "candidates" array containing at most three objects. Each obj
 of "rss", "atom", or "web". Never propose GitHub Releases feeds or release pages. URLs must be absolute HTTP(S) URLs. Proposals are
 only candidates; deterministic validation decides whether they are fetchable.
 
-Prefer official, stable engineering publications, documentation blogs, project release feeds, and
-public RSS/Atom feeds. Propose a direct RSS/Atom URL when one is known. For web sources, use the
-publication's stable blog or engineering section,
+Reject legal and policy destinations: do not propose legal notices, privacy or cookie policies,
+terms of service, product agreements, acceptable-use policies, or any other terms/policies page.
+Do not propose a direct article URL, a blog-list or archive URL, an RSS or Atom feed URL, or a
+GitHub Releases page or feed URL. A source candidate must be a durable publication entry point,
+not one specific article or a feed endpoint.
+
+Prefer official, stable engineering publications, documentation blogs, and project publication
+sections. For web sources, use the publication's stable blog or engineering section,
 not an individual article URL. Do not propose sales pages, product use-case pages, forms, event pages,
 pricing pages, login-gated pages, marketing landing pages, or unrelated vendor content. Do not propose
 URLs that are likely to reject automated public retrieval with authentication, bot challenges, or

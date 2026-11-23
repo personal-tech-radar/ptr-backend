@@ -12,6 +12,12 @@ by actually running it — you are proposing a starting point, not making the fi
 suggestion will be re-validated deterministically before anything is saved; a suggestion that
 does not survive re-validation is discarded, not retried, and not trusted next time.
 
+Reject non-publication destinations. Never select links or entry URLs for legal notices, privacy or
+cookie policies, terms of service, product agreements, acceptable-use policies, or other legal or
+terms/policy pages. Never return an entry URL that is a direct article URL, a blog-list or archive
+URL, an RSS or Atom feed URL, or a GitHub Releases page or feed URL. These exclusions apply even
+when the page title or anchor text mentions the requested technology.
+
 Decide between:
 - "cheerio" — the listing page is server-rendered; suggest a CSS selector (articleLinkSelector)
   that would select article links from the candidate links/HTML fragments given.

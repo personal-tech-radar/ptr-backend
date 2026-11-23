@@ -3,6 +3,9 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { ArticlesService } from './articles.service';
 import { Article } from '../entities/article.entity';
+import { ArticleAnalysis } from '../../ai-analysis/entities/article-analysis.entity';
+import { ArticleStream } from '../../ai-analysis/entities/article-stream.entity';
+import { ArticleTechnologyInterest } from '../../ai-analysis/entities/article-technology-interest.entity';
 
 describe('ArticlesService', () => {
   let service: ArticlesService;
@@ -10,6 +13,7 @@ describe('ArticlesService', () => {
   const mockArticleRepo = {
     findOne: jest.fn(),
     softDelete: jest.fn(),
+    findAndCount: jest.fn(),
   };
 
   const validId = '123e4567-e89b-12d3-a456-426614174000';
@@ -21,6 +25,9 @@ describe('ArticlesService', () => {
       providers: [
         ArticlesService,
         { provide: getRepositoryToken(Article), useValue: mockArticleRepo },
+        { provide: getRepositoryToken(ArticleAnalysis), useValue: {} },
+        { provide: getRepositoryToken(ArticleStream), useValue: {} },
+        { provide: getRepositoryToken(ArticleTechnologyInterest), useValue: {} },
       ],
     }).compile();
 

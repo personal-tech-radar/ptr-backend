@@ -5,6 +5,16 @@ import { LoggingService } from '../../common/logging/logging.service';
 import { ArticleListQueryDto } from '../dto/article-list-query.dto';
 import { Article, ArticleStatus, ContentExtractionMethod } from '../entities/article.entity';
 import { PaginatedResponseDto } from '../../common/dto/paginated-response.dto';
+import { ArticleAnalysis } from '../../ai-analysis/entities/article-analysis.entity';
+import { ArticleStream } from '../../ai-analysis/entities/article-stream.entity';
+import { ArticleTechnologyInterest } from '../../ai-analysis/entities/article-technology-interest.entity';
+import { TechnologyInterestKind } from '../../taxonomy/entities/technology-interest.entity';
+import {
+  AdminArticleDetailResponseDto,
+  AdminArticleListItemDto,
+  ArticleStreamResponseDto,
+  toAdminAnalysisDto,
+} from '../dto/admin-article-detail-response.dto';
 
 export interface CreateArticleData {
   sourceId: string;
@@ -29,6 +39,12 @@ export class ArticlesService {
   constructor(
     @InjectRepository(Article)
     private readonly articleRepo: Repository<Article>,
+    @InjectRepository(ArticleAnalysis)
+    private readonly analysisRepo: Repository<ArticleAnalysis>,
+    @InjectRepository(ArticleStream)
+    private readonly articleStreamRepo: Repository<ArticleStream>,
+    @InjectRepository(ArticleTechnologyInterest)
+    private readonly articleTaxonomyRepo: Repository<ArticleTechnologyInterest>,
   ) {}
 
   async findAll(query: ArticleListQueryDto): Promise<PaginatedResponseDto<Article>> {
@@ -40,6 +56,7 @@ export class ArticlesService {
 
     const [data, total] = await this.articleRepo.findAndCount({
       where,
+      relations: ['source'],
       skip: (page - 1) * limit,
       take: limit,
       order: { createdAt: 'DESC' },
@@ -65,6 +82,116 @@ export class ArticlesService {
       throw new NotFoundException(`Article ${id} not found`);
     }
     return article;
+  }
+
+  async findAdminList(
+    query: ArticleListQueryDto,
+  ): Promise<PaginatedResponseDto<AdminArticleListItemDto>> {
+    const result = await this.findAll(query);
+    if (!result.data.length) return { ...result, data: [] };
+    const analyses = await this.analysisRepo.find({
+      where: result.data.map((article) => ({ articleId: article.id })),
+      relations: { mainStream: true },
+    });
+    const byArticle = new Map(analyses.map((analysis) => [analysis.articleId, analysis]));
+    return {
+      ...result,
+      data: result.data.map((article) => {
+        const analysis = byArticle.get(article.id);
+        return this.toAdminListItem(article, {
+          qualityScore: analysis?.qualityScore == null ? null : Number(analysis.qualityScore),
+          finalScore: analysis?.finalScore == null ? null : Number(analysis.finalScore),
+          primaryStream: analysis?.mainStream
+            ? {
+                id: analysis.mainStream.id,
+                key: analysis.mainStream.key,
+                name: analysis.mainStream.name,
+                isPrimary: true,
+              }
+            : null,
+        });
+      }),
+    };
+  }
+
+  toAdminListItem(
+    article: Article,
+    analysis: {
+      primaryStream: ArticleStreamResponseDto | null;
+      qualityScore: number | null;
+      finalScore: number | null;
+    } = { primaryStream: null, qualityScore: null, finalScore: null },
+  ): AdminArticleListItemDto {
+    return {
+      id: article.id,
+      sourceId: article.sourceId,
+      title: article.title,
+      url: article.url,
+      urlHash: article.urlHash,
+      author: article.author,
+      publishedAt: article.publishedAt,
+      summaryFromFeed: article.summaryFromFeed,
+      status: article.status,
+      createdAt: article.createdAt,
+      updatedAt: article.updatedAt,
+      contentExtractionMethod: article.contentExtractionMethod,
+      contentFetchedAt: article.contentFetchedAt,
+      ...analysis,
+      source: article.source
+        ? {
+            id: article.source.id,
+            name: article.source.name,
+            url: article.source.url,
+            type: article.source.type,
+          }
+        : null,
+    };
+  }
+
+  async findAdminDetail(id: string): Promise<AdminArticleDetailResponseDto> {
+    const article = await this.findOne(id);
+    const [analysis, streams, technologies] = await Promise.all([
+      this.analysisRepo.findOne({ where: { articleId: id } }),
+      this.articleStreamRepo.find({ where: { articleId: id }, relations: { stream: true } }),
+      this.articleTaxonomyRepo.find({
+        where: { articleId: id },
+        relations: { technologyInterest: true },
+      }),
+    ]);
+    const streamItems = streams
+      .filter((row) => row.stream)
+      .map((row) => ({
+        id: row.stream.id,
+        key: row.stream.key,
+        name: row.stream.name,
+        isPrimary: row.isPrimary,
+      }));
+    const list = this.toAdminListItem(article, {
+      primaryStream: streamItems.find((row) => row.id === analysis?.mainStreamId) ?? null,
+      qualityScore: analysis?.qualityScore == null ? null : Number(analysis.qualityScore),
+      finalScore: analysis?.finalScore == null ? null : Number(analysis.finalScore),
+    });
+    return {
+      ...list,
+      rawContent: article.rawContent,
+      contentExtractionConfig: article.contentExtractionConfig,
+      analysis: toAdminAnalysisDto(analysis),
+      technologies: technologies
+        .filter((row) => row.technologyInterest?.kind === TechnologyInterestKind.TECHNOLOGY)
+        .map((row) => ({
+          id: row.technologyInterest.id,
+          name: row.technologyInterest.name,
+          kind: row.technologyInterest.kind,
+        })),
+      interests: technologies
+        .filter((row) => row.technologyInterest?.kind === TechnologyInterestKind.INTEREST)
+        .map((row) => ({
+          id: row.technologyInterest.id,
+          name: row.technologyInterest.name,
+          kind: row.technologyInterest.kind,
+        })),
+      streams: streamItems,
+    };
   }
 
   async incrementPublicClick(id: string): Promise<void> {
