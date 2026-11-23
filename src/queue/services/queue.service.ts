@@ -1,10 +1,16 @@
 import { InjectQueue } from '@nestjs/bullmq';
 import { Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
-import { Queue } from 'bullmq';
+import { Job, JobType, Queue } from 'bullmq';
 import { DataSource } from 'typeorm';
 import { DigestType } from '../../digest/entities/digest.entity';
-import { AdminJobsSummaryDto } from '../dto/admin-jobs.dto';
+import {
+  ADMIN_JOB_STATES,
+  AdminJobDto,
+  AdminJobsResponseDto,
+  AdminJobsSummaryDto,
+  AdminQueueName,
+} from '../dto/admin-jobs.dto';
 import {
   TaxonomySourceDiscoveryRequest,
   TaxonomySourceDiscoveryStatus,
@@ -238,6 +244,45 @@ export class QueueService {
     return { data, meta: { page, limit, total: data.length, totalPages: data.length ? page : 0 } };
   }
 
+  async listJobs(
+    queueName?: AdminQueueName,
+    state?: (typeof ADMIN_JOB_STATES)[number],
+    page = 1,
+    limit = 20,
+  ): Promise<AdminJobsResponseDto> {
+    const safePage = Math.max(1, page);
+    const safeLimit = Math.min(100, Math.max(1, limit));
+    const states = state ? [state] : [...ADMIN_JOB_STATES];
+    const entries = this.queueEntries().filter(([name]) => !queueName || name === queueName);
+    const jobs = (
+      await Promise.all(
+        entries.map(async ([queue, bullQueue]) => {
+          const records = await bullQueue.getJobs(states as JobType[], 0, -1);
+          return Promise.all(records.map((job) => this.toAdminJob(queue, job)));
+        }),
+      )
+    )
+      .flat()
+      .sort((a, b) => b.timestamp - a.timestamp || a.id.localeCompare(b.id));
+    const start = (safePage - 1) * safeLimit;
+    return {
+      data: jobs.slice(start, start + safeLimit),
+      meta: {
+        page: safePage,
+        limit: safeLimit,
+        total: jobs.length,
+        totalPages: jobs.length ? Math.ceil(jobs.length / safeLimit) : 0,
+      },
+    };
+  }
+
+  async getJob(queueName: string, jobId: string): Promise<AdminJobDto | null> {
+    const queue = this.queueEntries().find(([name]) => name === queueName)?.[1];
+    if (!queue) return null;
+    const job = await queue.getJob(jobId);
+    return job ? this.toAdminJob(queueName as AdminQueueName, job) : null;
+  }
+
   async summarizeQueues(): Promise<AdminJobsSummaryDto> {
     const entries = this.queueEntries();
     const results = await Promise.all(
@@ -293,6 +338,38 @@ export class QueueService {
       });
     }
     return true;
+  }
+
+  private async toAdminJob(queue: string, job: Job): Promise<AdminJobDto> {
+    const data = job.data as unknown as Record<string, unknown>;
+    const reference = Object.entries({
+      source: data.sourceId,
+      article: data.articleId,
+      candidate: data.candidateId,
+      taxonomy: data.technologyInterestId,
+      digest: data.digestId,
+      user: data.userId,
+    }).find(([, id]) => typeof id === 'string');
+    const state = await job.getState();
+    return {
+      queue: queue as AdminQueueName,
+      id: String(job.id),
+      type: job.name,
+      name: job.name,
+      state: state as AdminJobDto['state'],
+      timestamp: job.timestamp,
+      processedOn: job.processedOn ?? null,
+      finishedOn: job.finishedOn ?? null,
+      attemptsMade: job.attemptsMade,
+      attempts: job.opts.attempts ?? 1,
+      failedReason: job.failedReason ?? null,
+      reference: reference
+        ? {
+            type: reference[0] as NonNullable<AdminJobDto['reference']>['type'],
+            id: reference[1] as string,
+          }
+        : null,
+    };
   }
 
   private queueEntries(): Array<[string, Queue]> {

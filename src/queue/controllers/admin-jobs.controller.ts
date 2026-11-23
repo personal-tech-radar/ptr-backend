@@ -3,13 +3,20 @@ import {
   Controller,
   Delete,
   Get,
+  NotFoundException,
   Param,
   Query,
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { AdministratorAuthGuard } from '../../administrators/guards/administrator-auth.guard';
-import { AdminFailedJobsResponseDto, AdminJobsSummaryDto } from '../dto/admin-jobs.dto';
+import {
+  AdminFailedJobsResponseDto,
+  AdminJobDto,
+  AdminJobsQueryDto,
+  AdminJobsResponseDto,
+  AdminJobsSummaryDto,
+} from '../dto/admin-jobs.dto';
 import { QueueService } from '../services/queue.service';
 
 @ApiTags('Admin - Jobs')
@@ -18,6 +25,14 @@ import { QueueService } from '../services/queue.service';
 @Controller('admin/jobs')
 export class AdminJobsController {
   constructor(private readonly queueService: QueueService) {}
+
+  @Get()
+  @ApiOperation({ summary: 'List BullMQ jobs with filtering and pagination' })
+  @ApiResponse({ status: 200, type: AdminJobsResponseDto })
+  @ApiResponse({ status: 401, description: 'Invalid administrator token' })
+  list(@Query() query: AdminJobsQueryDto): Promise<AdminJobsResponseDto> {
+    return this.queueService.listJobs(query.queue, query.state, query.page, query.limit);
+  }
 
   @Get('failed')
   @ApiOperation({
@@ -40,6 +55,16 @@ export class AdminJobsController {
   @ApiResponse({ status: 200, type: AdminJobsSummaryDto })
   summary(): Promise<AdminJobsSummaryDto> {
     return this.queueService.summarizeQueues();
+  }
+
+  @Get(':queue/:jobId')
+  @ApiOperation({ summary: 'Get one BullMQ job' })
+  @ApiResponse({ status: 200, type: AdminJobDto })
+  @ApiResponse({ status: 404, description: 'Queue or job not found' })
+  async detail(@Param('queue') queue: string, @Param('jobId') jobId: string): Promise<AdminJobDto> {
+    const job = await this.queueService.getJob(queue, jobId);
+    if (!job) throw new NotFoundException('Queue or job not found');
+    return job;
   }
 
   @Delete(':queue/:jobId')

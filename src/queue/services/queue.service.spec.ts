@@ -16,10 +16,10 @@ import {
 } from './queue.service';
 
 describe('QueueService', () => {
-  const mockFeedFetchQueue = { add: jest.fn() };
+  const mockFeedFetchQueue = { add: jest.fn(), getJobs: jest.fn(), getJob: jest.fn() };
   const mockArticleAnalysisQueue = { add: jest.fn(), getJob: jest.fn() };
-  const mockDigestQueue = { add: jest.fn(), getJob: jest.fn() };
-  const mockWebSourceBrowserFetchQueue = { add: jest.fn() };
+  const mockDigestQueue = { add: jest.fn(), getJob: jest.fn(), getJobs: jest.fn() };
+  const mockWebSourceBrowserFetchQueue = { add: jest.fn(), getJobs: jest.fn(), getJob: jest.fn() };
   const mockTaxonomySourceDiscoveryQueue = { add: jest.fn(), getJob: jest.fn() };
   const request = {
     status: TaxonomySourceDiscoveryStatus.QUEUED,
@@ -145,6 +145,56 @@ describe('QueueService', () => {
     expect(mockArticleAnalysisQueue.add).not.toHaveBeenCalled();
     expect(mockDigestQueue.add).not.toHaveBeenCalled();
     expect(mockTaxonomySourceDiscoveryQueue.add).not.toHaveBeenCalled();
+  });
+
+  it('lists delayed jobs with typed metadata, filtering, and pagination', async () => {
+    const delayedJob = {
+      id: 'digest-1',
+      name: 'send-personal-digest',
+      data: { userId: 'user-1' },
+      timestamp: 2,
+      processedOn: undefined,
+      finishedOn: undefined,
+      attemptsMade: 0,
+      opts: { attempts: 3 },
+      failedReason: undefined,
+      getState: jest.fn().mockResolvedValue('delayed'),
+    };
+    mockDigestQueue.getJobs.mockResolvedValue([delayedJob]);
+    const result = await service.listJobs(QUEUE_DIGEST, 'delayed', 1, 20);
+    expect(result).toMatchObject({
+      data: [
+        {
+          queue: QUEUE_DIGEST,
+          id: 'digest-1',
+          type: 'send-personal-digest',
+          state: 'delayed',
+          reference: { type: 'user', id: 'user-1' },
+        },
+      ],
+      meta: { page: 1, limit: 20, total: 1, totalPages: 1 },
+    });
+  });
+
+  it('returns a typed job detail and null for unknown queue or job', async () => {
+    const job = {
+      id: 'digest-1',
+      name: 'send-personal-digest',
+      data: { digestId: 'digest-1' },
+      timestamp: 2,
+      attemptsMade: 1,
+      opts: { attempts: 3 },
+      getState: jest.fn().mockResolvedValue('waiting'),
+    };
+    mockDigestQueue.getJob.mockResolvedValue(job);
+    await expect(service.getJob(QUEUE_DIGEST, 'digest-1')).resolves.toMatchObject({
+      id: 'digest-1',
+      state: 'waiting',
+      reference: { type: 'digest', id: 'digest-1' },
+    });
+    mockDigestQueue.getJob.mockResolvedValue(null);
+    await expect(service.getJob(QUEUE_DIGEST, 'missing')).resolves.toBeNull();
+    await expect(service.getJob('unknown', 'digest-1')).resolves.toBeNull();
   });
 
   it('enqueues a discover-technology-source job onto only its own queue', async () => {
