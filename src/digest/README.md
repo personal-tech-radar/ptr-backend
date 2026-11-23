@@ -20,3 +20,12 @@ migration but do not gate scheduled delivery. A successful scheduled send writes
 delivery fact with its recipient and first-success timestamp, so previews, failures, and resends do
 not create additional Weekly eligibility events. Empty Weekly results are sent as a clear empty issue.
 `APP_URL` must be reachable by recipients. Extend rendering without changing stored selection identity.
+
+## Immutable sent archive
+
+Migration `1797000100000-ArchiveSentDigests` copies every sent issue into `digest_archives` before
+the live digest graph or legacy article memberships are retired. It stores the exact subject,
+intro, HTML/text bodies, ordered items, directions, source/article/analysis snapshots, stream-page
+labels, and legacy taxonomy memberships without foreign keys to mutable tables. Authenticated users
+can read their own history through `GET /digest-archive` and `GET /digest-archive/:id`; there are no
+write routes for the archive.

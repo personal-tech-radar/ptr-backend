@@ -33,6 +33,9 @@ import { DigestSweepService } from './services/digest-sweep.service';
 import { EmailTemplateService } from './services/email-template.service';
 import { PersonalDigestBuilderService } from './services/personal-digest-builder.service';
 import { DigestStreamPageService } from './services/digest-stream-page.service';
+import { DigestArchive } from './entities/digest-archive.entity';
+import { DigestArchiveController } from './controllers/digest-archive.controller';
+import { DigestArchiveService } from './services/digest-archive.service';
 
 @Module({
   imports: [
@@ -50,6 +53,7 @@ import { DigestStreamPageService } from './services/digest-stream-page.service';
       DigestDeliveryFact,
       SourcePromotionEvidence,
       SourceTaxonomyObservation,
+      DigestArchive,
     ]),
     MailModule,
     QueueModule,
@@ -61,7 +65,7 @@ import { DigestStreamPageService } from './services/digest-stream-page.service';
     UserActionsModule,
     UsersModule,
   ],
-  controllers: [AdminDigestController, DigestStreamPageController],
+  controllers: [AdminDigestController, DigestStreamPageController, DigestArchiveController],
   providers: [
     AiDigestService,
     EmailTemplateService,
@@ -72,6 +76,7 @@ import { DigestStreamPageService } from './services/digest-stream-page.service';
     DigestBootstrapService,
     DigestStreamPageService,
     SourcePromotionService,
+    DigestArchiveService,
   ],
   exports: [DigestQueryService],
 })
