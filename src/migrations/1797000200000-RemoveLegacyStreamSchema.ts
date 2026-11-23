@@ -97,6 +97,9 @@ export class RemoveLegacyStreamSchema1797000200000 implements MigrationInterface
         CONSTRAINT "PK_9cd2a79433f8c397e127b7a2836" PRIMARY KEY ("id")
       )
     `);
+    await queryRunner.query(
+      `CREATE UNIQUE INDEX "IDX_article_streams_primary_per_article" ON "article_streams" ("articleId") WHERE "isPrimary" = true`,
+    );
     await queryRunner.query(`
       CREATE TABLE "digest_stream_pages" (
         "id" uuid NOT NULL DEFAULT uuid_generate_v4(), "digestId" uuid NOT NULL, "streamId" uuid,

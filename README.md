@@ -103,8 +103,10 @@ The local Docker verification stack exposes its in-memory mail-capture API at
 the Resend-compatible text and HTML payloads for live verification and password-reset tests;
 production mail delivery is unchanged, and message bodies are never written to application logs.
 
-Legacy content-stream rows remain available only as historical storage for sent and analyzed records;
-new scheduling and personalization do not gate work on the former five-stream catalog.
+The retired content-stream schema is no longer part of the live product contract. Sent digest
+history retains legacy membership details in the immutable `digest_archives` payload; the
+temporary rollback archive used while the migration runs is internal database storage and is not
+exposed by any product API.
 
 ## Global analysis and personalization
 
@@ -246,8 +248,8 @@ generation idempotent. Delivery retries resend the stored digest and permanent a
 
 Daily selection classifies each publication for the user into Discover or Protect, with up to three
 articles in each section. Up to two suitable Candidate-source publications receive reserved
-opportunities without a score boost. Weekly retains its legacy primary-stream selection. Empty
-results persist as `skipped_empty` and are not emailed.
+opportunities without a score boost. Weekly uses the same Discover/Protect directions and retains
+each article's assigned direction. Empty results persist as `skipped_empty` and are not emailed.
 
 Daily email renders Discover and Protect sections plus a `/radar` View all link. Both email types
 render one description paragraph, tracked title/publication/Open links, and
@@ -256,8 +258,8 @@ only selected articles and actions, never profile data. Digest statistics are im
 snapshots.
 
 New digest emails contain only the Discover and Protect sections, in that order, plus the `/radar`
-View all link. Historical sent-digest stream-page records remain immutable storage for existing data
-but are not rendered as current email stream links.
+View all link. Historical sent-digest stream-page records are retained inside immutable archive
+payloads for existing data but are not rendered as current email stream links.
 
 Interactive saved-article management is separate and requires a normal-user JWT:
 `POST /saved-articles/:articleId`, `DELETE /saved-articles/:articleId`, and
