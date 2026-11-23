@@ -2,7 +2,6 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import { ArticleAnalysis } from '../../ai-analysis/entities/article-analysis.entity';
-import { ArticleStream } from '../../ai-analysis/entities/article-stream.entity';
 import { ArticleTechnologyInterest } from '../../ai-analysis/entities/article-technology-interest.entity';
 import { ArticleStatus } from '../../articles/entities/article.entity';
 import { LoggingService } from '../../common/logging/logging.service';
@@ -14,7 +13,6 @@ import {
 } from '../../common/util/timezone.util';
 import { RelevanceScoringService } from '../../scoring/services/relevance-scoring.service';
 import { ScorableArticle, ScoringProfile } from '../../scoring/scoring.types';
-import { ContentStreamQueryService } from '../../taxonomy/services/content-stream-query.service';
 import { TechnologyInterestKind } from '../../taxonomy/entities/technology-interest.entity';
 import { TechnologyInterestQueryService } from '../../taxonomy/services/technology-interest-query.service';
 import { PreviewFeedArticleItemDto } from '../dto/preview-feed-article-item.dto';
@@ -33,11 +31,8 @@ export class PublicFeedPreviewService {
   constructor(
     @InjectRepository(ArticleAnalysis)
     private readonly analysisRepo: Repository<ArticleAnalysis>,
-    @InjectRepository(ArticleStream)
-    private readonly articleStreamRepo: Repository<ArticleStream>,
     @InjectRepository(ArticleTechnologyInterest)
     private readonly articleTechnologyInterestRepo: Repository<ArticleTechnologyInterest>,
-    private readonly contentStreamQueryService: ContentStreamQueryService,
     private readonly technologyInterestQueryService: TechnologyInterestQueryService,
     private readonly relevanceScoringService: RelevanceScoringService,
     private readonly publicFeedCacheService: PublicFeedCacheService,
@@ -46,11 +41,10 @@ export class PublicFeedPreviewService {
 
   async preview(dto: PreviewFeedDto): Promise<PreviewFeedResponseDto> {
     const technologyInterestIds = dto.technologyInterestIds ?? [];
-    await this.validateTaxonomyIds(technologyInterestIds, dto.contentStreamIds);
+    await this.validateTaxonomyIds(technologyInterestIds);
 
     const cacheKey = await this.publicFeedCacheService.buildVersionedPreviewKey(
       technologyInterestIds,
-      dto.contentStreamIds,
       dto.dateFrom,
       dto.dateTo,
     );
@@ -82,14 +76,9 @@ export class PublicFeedPreviewService {
   // Mirrors OnboardingService's "unknown id -> BadRequestException" validation pattern. Never
   // resolves via TechnologyInterestResolverService/TechnologyInterestCommandService's
   // create-or-reuse path — this endpoint only ever reads the existing catalog.
-  private async validateTaxonomyIds(
-    technologyInterestIds: string[],
-    contentStreamIds: string[],
-  ): Promise<void> {
-    const [foundTechnologyInterests, foundContentStreams] = await Promise.all([
-      this.technologyInterestQueryService.findByIds(technologyInterestIds),
-      this.contentStreamQueryService.findByIds(contentStreamIds),
-    ]);
+  private async validateTaxonomyIds(technologyInterestIds: string[]): Promise<void> {
+    const foundTechnologyInterests =
+      await this.technologyInterestQueryService.findByIds(technologyInterestIds);
 
     const foundTechnologyInterestIds = new Set(foundTechnologyInterests.map((ti) => ti.id));
     const missingTechnologyInterestIds = technologyInterestIds.filter(
@@ -98,14 +87,6 @@ export class PublicFeedPreviewService {
     if (missingTechnologyInterestIds.length > 0) {
       throw new BadRequestException(
         `Unknown technology/interest id(s): ${missingTechnologyInterestIds.join(', ')}`,
-      );
-    }
-
-    const foundContentStreamIds = new Set(foundContentStreams.map((cs) => cs.id));
-    const missingContentStreamIds = contentStreamIds.filter((id) => !foundContentStreamIds.has(id));
-    if (missingContentStreamIds.length > 0) {
-      throw new BadRequestException(
-        `Unknown content stream id(s): ${missingContentStreamIds.join(', ')}`,
       );
     }
   }
@@ -148,12 +129,8 @@ export class PublicFeedPreviewService {
     if (analyses.length === 0) return [];
 
     const articleIds = analyses.map((a) => a.articleId);
-    const {
-      streamIdsByArticle,
-      technologyInterestIdsByArticle,
-      technologyIdsByArticle,
-      interestIdsByArticle,
-    } = await this.buildScorableMaps(articleIds);
+    const { technologyInterestIdsByArticle, technologyIdsByArticle, interestIdsByArticle } =
+      await this.buildScorableMaps(articleIds);
 
     const selected = await this.technologyInterestQueryService.findByIds(technologyInterestIds);
     const profile: ScoringProfile = {
@@ -173,7 +150,7 @@ export class PublicFeedPreviewService {
           technologyInterestIds: technologyInterestIdsByArticle.get(analysis.articleId) ?? [],
           technologyIds: technologyIdsByArticle.get(analysis.articleId) ?? [],
           interestIds: interestIdsByArticle.get(analysis.articleId) ?? [],
-          streamIds: streamIdsByArticle.get(analysis.articleId) ?? [],
+          streamIds: [],
         };
         return {
           analysis,
@@ -189,25 +166,14 @@ export class PublicFeedPreviewService {
   // Same batched, two-query lookup pattern as FeedQueryService.buildScorableMaps — O(1) DB round
   // trips regardless of candidate count, not N+1.
   private async buildScorableMaps(articleIds: string[]): Promise<{
-    streamIdsByArticle: Map<string, string[]>;
     technologyInterestIdsByArticle: Map<string, string[]>;
     technologyIdsByArticle: Map<string, string[]>;
     interestIdsByArticle: Map<string, string[]>;
   }> {
-    const [streams, technologyInterests] = await Promise.all([
-      this.articleStreamRepo.find({ where: { articleId: In(articleIds) } }),
-      this.articleTechnologyInterestRepo.find({
-        where: { articleId: In(articleIds) },
-        relations: { technologyInterest: true },
-      }),
-    ]);
-
-    const streamIdsByArticle = new Map<string, string[]>();
-    for (const s of streams) {
-      const list = streamIdsByArticle.get(s.articleId) ?? [];
-      list.push(s.streamId);
-      streamIdsByArticle.set(s.articleId, list);
-    }
+    const technologyInterests = await this.articleTechnologyInterestRepo.find({
+      where: { articleId: In(articleIds) },
+      relations: { technologyInterest: true },
+    });
 
     const technologyInterestIdsByArticle = new Map<string, string[]>();
     const technologyIdsByArticle = new Map<string, string[]>();
@@ -224,7 +190,6 @@ export class PublicFeedPreviewService {
     }
 
     return {
-      streamIdsByArticle,
       technologyInterestIdsByArticle,
       technologyIdsByArticle,
       interestIdsByArticle,

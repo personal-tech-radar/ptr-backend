@@ -1,5 +1,5 @@
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { ArrayMinSize, IsArray, IsDateString, IsOptional, IsUUID, Matches } from 'class-validator';
+import { ApiPropertyOptional } from '@nestjs/swagger';
+import { IsArray, IsDateString, IsOptional, IsUUID, Matches } from 'class-validator';
 
 export class PreviewFeedDto {
   @ApiPropertyOptional({
@@ -13,16 +13,6 @@ export class PreviewFeedDto {
   @IsArray()
   @IsUUID('4', { each: true })
   technologyInterestIds?: string[];
-
-  @ApiProperty({
-    description: 'Existing content stream ids to preview against. At least one is required.',
-    type: [String],
-    example: ['223e4567-e89b-12d3-a456-426614174000'],
-  })
-  @IsArray()
-  @ArrayMinSize(1)
-  @IsUUID('4', { each: true })
-  contentStreamIds: string[];
 
   @ApiPropertyOptional({
     description: 'Earliest publication date (inclusive), YYYY-MM-DD, interpreted in UTC.',

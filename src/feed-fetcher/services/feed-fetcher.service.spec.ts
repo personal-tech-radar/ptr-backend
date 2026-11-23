@@ -61,7 +61,6 @@ describe('FeedFetcherService', () => {
       mockQueueService as any,
       mockWebSourceFetcherService as any,
       { increment: jest.fn() } as any,
-      { incrementStreams: jest.fn() } as any,
     );
   });
 
@@ -172,7 +171,7 @@ describe('FeedFetcherService', () => {
 
       await service.fetchSource(source.id);
 
-      expect(mockWebSourceFetcherService.fetchSource).toHaveBeenCalledWith(source, [], 'attempt');
+      expect(mockWebSourceFetcherService.fetchSource).toHaveBeenCalledWith(source, 'attempt');
       expect(mockParseURL).not.toHaveBeenCalled();
       expect(mockArticlesService.create).not.toHaveBeenCalled();
     });

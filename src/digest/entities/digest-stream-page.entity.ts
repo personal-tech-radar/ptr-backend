@@ -20,10 +20,15 @@ export class DigestStreamPage {
   @JoinColumn({ name: 'digestId' })
   digest: Digest;
 
-  @Column({ type: 'uuid' }) streamId: string;
-  @ManyToOne(() => ContentStream)
+  @Column({ type: 'uuid', nullable: true }) streamId: string | null;
+  @ManyToOne(() => ContentStream, { nullable: true, onDelete: 'SET NULL' })
   @JoinColumn({ name: 'streamId' })
   stream: ContentStream;
+
+  // Immutable labels keep sent pages readable after the selectable stream catalog is retired.
+  @Column({ type: 'varchar', length: 120, default: '' }) streamKey: string;
+
+  @Column({ type: 'varchar', length: 255, default: '' }) streamName: string;
 
   @CreateDateColumn() createdAt: Date;
 }

@@ -3,25 +3,23 @@ import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { readFileSync } from 'fs';
 import OpenAI from 'openai';
 import * as path from 'path';
-import { DataSource, EntityManager, Repository } from 'typeorm';
+import { DataSource, Repository } from 'typeorm';
 import { LoggingService } from '../../common/logging/logging.service';
 import { ArticlesService } from '../../articles/services/articles.service';
 import { ArticleStatus } from '../../articles/entities/article.entity';
-import { ContentStreamQueryService } from '../../taxonomy/services/content-stream-query.service';
 import { TechnologyInterestResolverService } from '../../taxonomy/services/technology-interest-resolver.service';
 import { TechnologyInterestKind } from '../../taxonomy/entities/technology-interest.entity';
 import { TechnologyInterestQueryService } from '../../taxonomy/services/technology-interest-query.service';
 import { MetricsService } from '../../common/metrics/metrics.service';
+import { isGithubReleaseFeedUrl } from '../../sources/services/source-url-policy.util';
 import {
   ArticleAnalysis,
   ArticleComplexityLevel,
   ArticleMaterialType,
 } from '../entities/article-analysis.entity';
-import { ArticleStream } from '../entities/article-stream.entity';
 import { ArticleTechnologyInterest } from '../entities/article-technology-interest.entity';
 
 const ANALYSIS_WINDOW_HOURS = 78;
-const MAX_SECONDARY_STREAMS = 2;
 
 interface PreAnalysisResult {
   isEnglish: boolean;
@@ -44,8 +42,6 @@ interface FullAnalysisResult {
   breakingChanges: boolean;
   releaseData: Record<string, unknown> | null;
   securityData: Record<string, unknown> | null;
-  mainStreamKey: string;
-  secondaryStreamKeys: string[];
   technologySignals: string[];
   interestSignals: string[];
   shouldIncludeInDailyDigest: boolean;
@@ -68,7 +64,6 @@ export class AiAnalysisService implements OnModuleInit {
     private readonly analysisRepo: Repository<ArticleAnalysis>,
     private readonly articlesService: ArticlesService,
     private readonly technologyInterestResolverService: TechnologyInterestResolverService,
-    private readonly contentStreamQueryService: ContentStreamQueryService,
     private readonly technologyInterestQueryService: TechnologyInterestQueryService,
     private readonly metricsService: MetricsService,
     @InjectDataSource()
@@ -103,6 +98,12 @@ export class AiAnalysisService implements OnModuleInit {
 
   async analyzeArticle(articleId: string): Promise<void> {
     const article = await this.articlesService.findOne(articleId);
+
+    if (isGithubReleaseFeedUrl(article.source?.url ?? '')) {
+      this.logger.info('GitHub Releases article excluded from analysis', { articleId });
+      await this.articlesService.updateStatus(articleId, ArticleStatus.SKIPPED);
+      return;
+    }
 
     const cutoff = new Date(Date.now() - ANALYSIS_WINDOW_HOURS * 60 * 60 * 1000);
     if (!article.publishedAt || article.publishedAt < cutoff) {
@@ -250,11 +251,6 @@ export class AiAnalysisService implements OnModuleInit {
         result.technologySignals,
         result.interestSignals,
       );
-      const { main, secondary } = await this.resolveStreams(
-        result.mainStreamKey,
-        result.secondaryStreamKeys,
-      );
-
       await this.dataSource.transaction(async (manager) => {
         // Mutate the already-fetched entity and save() it, rather than manager.update() with a
         // partial — TypeORM's QueryDeepPartialEntity typing for update() doesn't accept the
@@ -274,7 +270,6 @@ export class AiAnalysisService implements OnModuleInit {
         analysis.breakingChanges = result.breakingChanges;
         analysis.releaseData = result.releaseData;
         analysis.securityData = result.securityData;
-        analysis.mainStreamId = main?.id ?? null;
         analysis.shouldIncludeInDailyDigest = result.shouldIncludeInDailyDigest;
         analysis.shouldIncludeInWeeklyDigest = result.shouldIncludeInWeeklyDigest;
         analysis.fullAnalysisAt = new Date();
@@ -291,21 +286,6 @@ export class AiAnalysisService implements OnModuleInit {
               manager.create(ArticleTechnologyInterest, { articleId, technologyInterestId }),
             );
           }
-        }
-
-        if (main) {
-          await this.upsertArticleStream(manager, articleId, main.id, true);
-        } else {
-          this.logger.warn(
-            'mainStreamKey did not resolve to a real content stream, skipping primary stream assignment',
-            {
-              articleId,
-              mainStreamKey: result.mainStreamKey,
-            },
-          );
-        }
-        for (const stream of secondary) {
-          await this.upsertArticleStream(manager, articleId, stream.id, false);
         }
       });
 
@@ -376,48 +356,6 @@ export class AiAnalysisService implements OnModuleInit {
     }
 
     return Array.from(new Set(resolvedIds));
-  }
-
-  private async resolveStreams(
-    mainStreamKey: string,
-    secondaryStreamKeys: string[],
-  ): Promise<{
-    main: Awaited<ReturnType<ContentStreamQueryService['findByKey']>>;
-    secondary: NonNullable<Awaited<ReturnType<ContentStreamQueryService['findByKey']>>>[];
-  }> {
-    const main = await this.contentStreamQueryService.findByKey(mainStreamKey);
-
-    const secondaryKeys = secondaryStreamKeys
-      .filter((key) => key !== mainStreamKey)
-      .slice(0, MAX_SECONDARY_STREAMS);
-
-    const secondary: NonNullable<Awaited<ReturnType<ContentStreamQueryService['findByKey']>>>[] =
-      [];
-    for (const key of secondaryKeys) {
-      const stream = await this.contentStreamQueryService.findByKey(key);
-      if (stream) secondary.push(stream);
-    }
-
-    return { main, secondary };
-  }
-
-  private async upsertArticleStream(
-    manager: EntityManager,
-    articleId: string,
-    streamId: string,
-    isPrimary: boolean,
-  ): Promise<void> {
-    const existing = await manager.findOne(ArticleStream, { where: { articleId, streamId } });
-    if (existing) {
-      if (existing.isPrimary !== isPrimary) {
-        await manager.update(ArticleStream, existing.id, { isPrimary });
-      }
-      return;
-    }
-    await manager.save(
-      ArticleStream,
-      manager.create(ArticleStream, { articleId, streamId, isPrimary }),
-    );
   }
 
   private async callOpenAIPreAnalysis(
@@ -533,10 +471,6 @@ export class AiAnalysisService implements OnModuleInit {
         parsed.releaseData && typeof parsed.releaseData === 'object' ? parsed.releaseData : null,
       securityData:
         parsed.securityData && typeof parsed.securityData === 'object' ? parsed.securityData : null,
-      mainStreamKey: String(parsed.mainStreamKey ?? ''),
-      secondaryStreamKeys: Array.isArray(parsed.secondaryStreamKeys)
-        ? parsed.secondaryStreamKeys.map(String).slice(0, MAX_SECONDARY_STREAMS)
-        : [],
       technologySignals: Array.isArray(parsed.technologySignals)
         ? parsed.technologySignals.map(String)
         : [],

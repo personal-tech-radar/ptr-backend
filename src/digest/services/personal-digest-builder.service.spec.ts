@@ -29,10 +29,9 @@ describe('PersonalDigestBuilderService', () => {
         count: jest.fn().mockResolvedValue(0),
         find: jest.fn().mockResolvedValue([]),
       } as any,
-      { find: jest.fn().mockResolvedValue([]) } as any,
-      { find: jest.fn().mockResolvedValue([]) } as any,
+      { count: jest.fn().mockResolvedValue(0), find: jest.fn().mockResolvedValue([]) } as any,
       { count: jest.fn().mockResolvedValue(0) } as any,
-      { count: jest.fn().mockResolvedValue(0) } as any,
+      { count: jest.fn().mockResolvedValue(0), find: jest.fn().mockResolvedValue([]) } as any,
       { count: jest.fn().mockResolvedValue(0), find: jest.fn().mockResolvedValue([]) } as any,
       {
         count: jest.fn().mockResolvedValue(0),
@@ -45,7 +44,6 @@ describe('PersonalDigestBuilderService', () => {
       } as any,
       digestRepo as any,
       { create: jest.fn(), save: jest.fn(), find: jest.fn().mockResolvedValue([]) } as any,
-      { create: jest.fn(), save: jest.fn() } as any,
       { buildProfile: jest.fn() } as any,
       { computeScore: jest.fn() } as any,
       { findOrCreateLinksBatch: jest.fn() } as any,
@@ -162,8 +160,6 @@ describe('PersonalDigestBuilderService', () => {
     (service as any).permanentActionService.buildUrl.mockReturnValue('https://example.com/action');
     (service as any).emailTemplateService.renderHtml.mockReturnValue('<p>html</p>');
     (service as any).emailTemplateService.renderText.mockReturnValue('text');
-    (service as any).streamPageRepo.create.mockImplementation((value: unknown) => value);
-    (service as any).streamPageRepo.save.mockResolvedValue([]);
     const digestItemRepo = (service as any).digestItemRepo;
     digestItemRepo.create.mockImplementation((value: unknown) => value);
     digestItemRepo.save.mockResolvedValue([]);

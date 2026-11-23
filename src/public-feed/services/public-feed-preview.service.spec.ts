@@ -46,9 +46,7 @@ describe('PublicFeedPreviewService', () => {
   let service: PublicFeedPreviewService;
 
   const mockAnalysisRepo = { createQueryBuilder: jest.fn() };
-  const mockArticleStreamRepo = { find: jest.fn() };
   const mockArticleTechnologyInterestRepo = { find: jest.fn() };
-  const mockContentStreamQueryService = { findByIds: jest.fn() };
   const mockTechnologyInterestQueryService = { findByIds: jest.fn() };
   const mockPublicFeedCacheService = {
     buildPreviewKey: jest.fn(),
@@ -62,16 +60,14 @@ describe('PublicFeedPreviewService', () => {
   const relevanceScoringService = new RelevanceScoringService();
 
   const streamId = 'stream-1';
-  const dto: PreviewFeedDto = { technologyInterestIds: [], contentStreamIds: [streamId] };
+  const dto: PreviewFeedDto = { technologyInterestIds: [] };
 
   beforeEach(() => {
     jest.clearAllMocks();
     jest.useFakeTimers().setSystemTime(new Date('2026-07-25T12:00:00.000Z'));
     delete process.env.FEED_MAX_DAYS;
 
-    mockContentStreamQueryService.findByIds.mockResolvedValue([{ id: streamId }]);
     mockTechnologyInterestQueryService.findByIds.mockResolvedValue([]);
-    mockArticleStreamRepo.find.mockResolvedValue([]);
     mockArticleTechnologyInterestRepo.find.mockResolvedValue([]);
     mockPublicFeedCacheService.buildPreviewKey.mockReturnValue('cache-key');
     mockPublicFeedCacheService.buildVersionedPreviewKey.mockResolvedValue('cache-key');
@@ -88,9 +84,7 @@ describe('PublicFeedPreviewService', () => {
 
     service = new PublicFeedPreviewService(
       mockAnalysisRepo as any,
-      mockArticleStreamRepo as any,
       mockArticleTechnologyInterestRepo as any,
-      mockContentStreamQueryService as any,
       mockTechnologyInterestQueryService as any,
       relevanceScoringService,
       mockPublicFeedCacheService as any,
@@ -106,25 +100,17 @@ describe('PublicFeedPreviewService', () => {
     it('throws BadRequestException for an unknown technology/interest id', async () => {
       mockTechnologyInterestQueryService.findByIds.mockResolvedValue([]);
 
-      await expect(
-        service.preview({ technologyInterestIds: ['unknown-id'], contentStreamIds: [streamId] }),
-      ).rejects.toThrow(BadRequestException);
-      expect(mockAnalysisRepo.createQueryBuilder).not.toHaveBeenCalled();
-    });
-
-    it('throws BadRequestException for an unknown content stream id', async () => {
-      mockContentStreamQueryService.findByIds.mockResolvedValue([]);
-
-      await expect(service.preview({ contentStreamIds: ['unknown-stream-id'] })).rejects.toThrow(
+      await expect(service.preview({ technologyInterestIds: ['unknown-id'] })).rejects.toThrow(
         BadRequestException,
       );
+      expect(mockAnalysisRepo.createQueryBuilder).not.toHaveBeenCalled();
     });
 
     it('accepts an empty/omitted technologyInterestIds as valid — neutral overlap, not an error', async () => {
       const qb = buildQb([]);
       mockAnalysisRepo.createQueryBuilder.mockReturnValue(qb);
 
-      await expect(service.preview({ contentStreamIds: [streamId] })).resolves.toMatchObject({
+      await expect(service.preview({})).resolves.toMatchObject({
         data: [],
         meta: { period: 'Last 24h', selectedForRadar: 0 },
       });
@@ -139,7 +125,7 @@ describe('PublicFeedPreviewService', () => {
       // Only findByIds (read-only) is exercised — no resolver/command service is injected at all,
       // so there is no create-path to accidentally call.
       expect(mockTechnologyInterestQueryService.findByIds).toHaveBeenCalledWith([]);
-      expect(mockContentStreamQueryService.findByIds).toHaveBeenCalledWith([streamId]);
+      expect(mockTechnologyInterestQueryService.findByIds).toHaveBeenCalledWith([]);
     });
   });
 
@@ -149,11 +135,6 @@ describe('PublicFeedPreviewService', () => {
       const other = makeAnalysis('match-2', { qualityScore: 40 });
       const qb = buildQb([matching, other]);
       mockAnalysisRepo.createQueryBuilder.mockReturnValue(qb);
-      mockArticleStreamRepo.find.mockResolvedValue([
-        { articleId: 'match-1', streamId },
-        { articleId: 'match-2', streamId },
-      ]);
-
       const result = await service.preview(dto);
 
       expect(result.data.map((d) => d.articleId)).toEqual(['match-1', 'match-2']);
@@ -161,27 +142,20 @@ describe('PublicFeedPreviewService', () => {
       expect(result.data[0]).toHaveProperty('score');
     });
 
-    it('excludes a candidate whose streams do not overlap contentStreamIds (eligible: false)', async () => {
+    it('does not filter candidates by retired content streams', async () => {
       const matches = makeAnalysis('in-stream');
       const mismatched = makeAnalysis('out-of-stream');
       const qb = buildQb([matches, mismatched]);
       mockAnalysisRepo.createQueryBuilder.mockReturnValue(qb);
-      mockArticleStreamRepo.find.mockResolvedValue([
-        { articleId: 'in-stream', streamId },
-        { articleId: 'out-of-stream', streamId: 'some-other-stream' },
-      ]);
-
       const result = await service.preview(dto);
 
-      expect(result.data.map((d) => d.articleId)).toEqual(['in-stream']);
+      expect(result.data.map((d) => d.articleId)).toEqual(['in-stream', 'out-of-stream']);
     });
 
     it('does not hard-gate on quality score — a low-quality, stream-matching candidate is still included', async () => {
       const lowQuality = makeAnalysis('low-quality', { qualityScore: 5 });
       const qb = buildQb([lowQuality]);
       mockAnalysisRepo.createQueryBuilder.mockReturnValue(qb);
-      mockArticleStreamRepo.find.mockResolvedValue([{ articleId: 'low-quality', streamId }]);
-
       const result = await service.preview(dto);
 
       expect(result.data.map((d) => d.articleId)).toEqual(['low-quality']);
@@ -195,10 +169,6 @@ describe('PublicFeedPreviewService', () => {
       const analyses = Array.from({ length: 40 }, (_, i) => makeAnalysis(`article-${i}`));
       const qb = buildQb(analyses);
       mockAnalysisRepo.createQueryBuilder.mockReturnValue(qb);
-      mockArticleStreamRepo.find.mockResolvedValue(
-        analyses.map((a) => ({ articleId: a.articleId, streamId })),
-      );
-
       const result = await service.preview(dto);
 
       expect(result.data).toHaveLength(30);
@@ -249,7 +219,6 @@ describe('PublicFeedPreviewService', () => {
         meta: { period: 'Last 24h', selectedForRadar: 1 },
       });
       expect(mockAnalysisRepo.createQueryBuilder).not.toHaveBeenCalled();
-      expect(mockArticleStreamRepo.find).not.toHaveBeenCalled();
       expect(mockArticleTechnologyInterestRepo.find).not.toHaveBeenCalled();
     });
 

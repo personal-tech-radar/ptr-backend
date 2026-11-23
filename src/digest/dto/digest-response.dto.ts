@@ -58,8 +58,8 @@ export class DigestStreamPageLinkResponseDto {
   @ApiProperty({ format: 'uuid' })
   id: string;
 
-  @ApiProperty({ format: 'uuid' })
-  streamId: string;
+  @ApiPropertyOptional({ format: 'uuid', nullable: true })
+  streamId: string | null;
 
   @ApiProperty()
   streamKey: string;
@@ -131,8 +131,8 @@ export function toDigestResponseDto(digest: Digest): DigestResponseDto {
     streamPages: (digest.streamPages ?? []).map((page) => ({
       id: page.id,
       streamId: page.streamId,
-      streamKey: page.stream.key,
-      streamName: page.stream.name,
+      streamKey: page.streamKey || page.stream?.key || '',
+      streamName: page.streamName || page.stream?.name || '',
       url: `${appUrl}/digest-stream/${page.id}`,
     })),
   };

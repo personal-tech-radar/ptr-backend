@@ -23,7 +23,7 @@ export class FeedFetchProcessor extends WorkerHost {
     );
     switch (job.name) {
       case 'fetch-source':
-        await this.feedFetcherService.fetchSource(job.data.sourceId, job.data.streamIds ?? []);
+        await this.feedFetcherService.fetchSource(job.data.sourceId);
         break;
       case 'cleanup-technical-history':
         await this.feedFetcherService.cleanupTechnicalHistory();

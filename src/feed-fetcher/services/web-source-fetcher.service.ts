@@ -48,11 +48,7 @@ export class WebSourceFetcherService {
     private readonly queueService: QueueService,
   ) {}
 
-  async fetchSource(
-    source: SourceWithWebConfig,
-    streamIds: string[] = [],
-    attemptId?: string,
-  ): Promise<number | null> {
+  async fetchSource(source: SourceWithWebConfig, attemptId?: string): Promise<number | null> {
     const config = source.webConfig;
     if (!config) {
       this.logger.error('Web source has no WebSourceConfig, skipping', null, {
@@ -66,7 +62,7 @@ export class WebSourceFetcherService {
 
     if (!result.success) {
       if (result.browserFallbackAvailable && isPlaywrightEnabled()) {
-        await this.queueService.addBrowserFetchSourceJob(source.id, streamIds, attemptId);
+        await this.queueService.addBrowserFetchSourceJob(source.id, attemptId);
         this.logger.info(
           'Deterministic discovery exhausted; queued isolated browser fallback fetch',
           { sourceId: source.id, name: source.name },

@@ -2,7 +2,6 @@ import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { And, Between, In, LessThan, MoreThanOrEqual, Repository } from 'typeorm';
 import { ArticleAnalysis } from '../../ai-analysis/entities/article-analysis.entity';
-import { ArticleStream } from '../../ai-analysis/entities/article-stream.entity';
 import { ArticleTechnologyInterest } from '../../ai-analysis/entities/article-technology-interest.entity';
 import { Article, ArticleStatus } from '../../articles/entities/article.entity';
 import { LoggingService } from '../../common/logging/logging.service';
@@ -34,15 +33,10 @@ import {
   PersonalDigestScoredCandidate,
 } from '../digest.types';
 import { DigestDirection, DigestItem } from '../entities/digest-item.entity';
-import { DigestStreamPage } from '../entities/digest-stream-page.entity';
 import { Digest, DigestDeliveryMode, DigestStatus, DigestType } from '../entities/digest.entity';
 import { DigestDeliveryFact } from '../entities/digest-delivery-fact.entity';
 import { AiDigestService } from './ai-digest.service';
-import {
-  DigestEmailItem,
-  DigestEmailStreamLink,
-  EmailTemplateService,
-} from './email-template.service';
+import { DigestEmailItem, EmailTemplateService } from './email-template.service';
 
 const CONFIG: Record<DigestType, PersonalDigestConfig> = {
   [DigestType.DAILY]: { periodHours: 24, articlesPerStream: 3, subjectSuffix: 'Daily Brief' },
@@ -55,7 +49,6 @@ export class PersonalDigestBuilderService {
 
   constructor(
     @InjectRepository(ArticleAnalysis) private readonly analysisRepo: Repository<ArticleAnalysis>,
-    @InjectRepository(ArticleStream) private readonly articleStreamRepo: Repository<ArticleStream>,
     @InjectRepository(ArticleTechnologyInterest)
     private readonly articleTechnologyInterestRepo: Repository<ArticleTechnologyInterest>,
     @InjectRepository(Article) private readonly articleRepo: Repository<Article>,
@@ -65,8 +58,6 @@ export class PersonalDigestBuilderService {
     private readonly ingestionAttemptRepo: Repository<SourceIngestionAttempt>,
     @InjectRepository(Digest) private readonly digestRepo: Repository<Digest>,
     @InjectRepository(DigestItem) private readonly digestItemRepo: Repository<DigestItem>,
-    @InjectRepository(DigestStreamPage)
-    private readonly streamPageRepo: Repository<DigestStreamPage>,
     private readonly userScoringProfileService: UserScoringProfileService,
     private readonly relevanceScoringService: RelevanceScoringService,
     private readonly personalArticleLinkService: PersonalArticleLinkService,
@@ -275,29 +266,13 @@ export class PersonalDigestBuilderService {
         });
       }),
     );
-    const streamIds = [
-      ...new Set(selected.map((item) => item.candidate.analysis.mainStreamId).filter(Boolean)),
-    ] as string[];
-    const streamPages = await this.streamPageRepo.save(
-      streamIds.map((streamId) => this.streamPageRepo.create({ digestId: digest.id, streamId })),
-    );
-    const streamById = new Map(
-      selected
-        .map((item) => item.candidate.analysis.mainStream)
-        .filter((stream) => stream !== null)
-        .map((stream) => [stream.id, stream]),
-    );
     const appUrl = (process.env.APP_URL || 'http://localhost:3000').replace(/\/$/, '');
-    const streamLinks: DigestEmailStreamLink[] = streamPages.map((page) => ({
-      name: streamById.get(page.streamId)?.name ?? page.streamId,
-      url: `${appUrl}/digest-stream/${page.id}`,
-    }));
     digest.htmlBody = this.emailTemplateService.renderHtml(
       subject,
       intro,
       emailItems,
       statistics,
-      streamLinks,
+      [],
       `${appUrl}/radar`,
     );
     digest.textBody = this.emailTemplateService.renderText(
@@ -305,7 +280,7 @@ export class PersonalDigestBuilderService {
       intro,
       emailItems,
       statistics,
-      streamLinks,
+      [],
       `${appUrl}/radar`,
     );
     await this.digestRepo.save(digest);
@@ -335,6 +310,7 @@ export class PersonalDigestBuilderService {
       .andWhere('source.type IN (:...sourceTypes)', {
         sourceTypes: [SourceType.RSS, SourceType.ATOM, SourceType.WEB],
       })
+      .andWhere("source.url NOT ILIKE '%github.com/%/releases%'")
       .andWhere('article.deletedAt IS NULL AND source.deletedAt IS NULL')
       .getMany();
   }
@@ -346,8 +322,7 @@ export class PersonalDigestBuilderService {
   ): Promise<PersonalDigestScoredCandidate[]> {
     if (analyses.length === 0) return [];
     const articleIds = analyses.map((analysis) => analysis.articleId);
-    const [streams, links, profile] = await Promise.all([
-      this.articleStreamRepo.find({ where: { articleId: In(articleIds) } }),
+    const [links, profile] = await Promise.all([
       this.articleTechnologyInterestRepo.find({
         where: { articleId: In(articleIds) },
         relations: { technologyInterest: true },
@@ -368,9 +343,7 @@ export class PersonalDigestBuilderService {
         interestIds: articleLinks
           .filter((link) => link.technologyInterest.kind === TechnologyInterestKind.INTEREST)
           .map((link) => link.technologyInterestId),
-        streamIds: streams
-          .filter((stream) => stream.articleId === analysis.articleId)
-          .map((stream) => stream.streamId),
+        streamIds: [],
       };
       return {
         candidate,
@@ -520,7 +493,7 @@ export class PersonalDigestBuilderService {
     if (articleIds.length === 0) return [];
     const analyses = await this.analysisRepo.find({
       where: { articleId: In(articleIds) },
-      relations: { article: { source: true }, mainStream: true },
+      relations: { article: { source: true } },
     });
     const analysisByArticle = new Map(analyses.map((analysis) => [analysis.articleId, analysis]));
     return articleIds

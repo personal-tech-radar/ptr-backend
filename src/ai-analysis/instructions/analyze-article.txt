@@ -29,8 +29,6 @@ Return JSON with:
 - breakingChanges: boolean — true if the article describes a breaking change to a tool, API, or platform
 - releaseData: nullable object, only when the article is about a specific release — loose shape, e.g. {"version": "1.2.0", "breaking": true}. null when not applicable
 - securityData: nullable object, only when the article is about a security issue — loose shape, e.g. {"cve": ["CVE-2024-12345"], "severity": "high"}. null when not applicable
-- mainStreamKey: the single content stream that best fits this article, one of exactly: releases_and_changes, security, industry_pulse, engineering_experience, expert_opinions_and_practices
-- secondaryStreamKeys: array of 0-2 additional content streams from the same list above that also fit, excluding mainStreamKey
 - technologySignals: array of explicit named tools, frameworks, languages, or platforms mentioned in the article. When an available taxonomy catalog is supplied, return only its canonical names or aliases, preserving the catalog spelling.
 - interestSignals: array of broader topical concepts the article covers. When an available taxonomy catalog is supplied, return only its canonical names or aliases, preserving the catalog spelling.
 - shouldIncludeInDailyDigest: boolean

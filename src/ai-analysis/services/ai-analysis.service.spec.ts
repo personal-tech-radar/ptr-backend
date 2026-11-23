@@ -3,7 +3,6 @@ import { Logger } from '@nestjs/common';
 import { TechnologyInterestKind } from '../../taxonomy/entities/technology-interest.entity';
 import { AiAnalysisService } from './ai-analysis.service';
 import { ArticleAnalysis } from '../entities/article-analysis.entity';
-import { ArticleStream } from '../entities/article-stream.entity';
 import { ArticleTechnologyInterest } from '../entities/article-technology-interest.entity';
 
 function openAiResponse(payload: unknown) {
@@ -40,11 +39,6 @@ describe('AiAnalysisService', () => {
     resolveExisting: jest.fn(),
   };
 
-  const mockContentStreamQueryService = {
-    findByKey: jest.fn(),
-    findAll: jest.fn().mockResolvedValue([]),
-  };
-
   const mockManager = {
     findOne: jest.fn().mockResolvedValue(null),
     create: jest.fn((_entity: unknown, data: unknown) => data),
@@ -64,14 +58,12 @@ describe('AiAnalysisService', () => {
     jest.clearAllMocks();
     mockArticlesService.findOne.mockResolvedValue(article);
     mockManager.findOne.mockResolvedValue(null);
-    mockContentStreamQueryService.findByKey.mockResolvedValue(null);
     mockResolverService.resolveExisting.mockResolvedValue(null);
 
     service = new AiAnalysisService(
       mockAnalysisRepo as any,
       mockArticlesService as any,
       mockResolverService as any,
-      mockContentStreamQueryService as any,
       { findAllActive: jest.fn().mockResolvedValue([]) } as any,
       { increment: jest.fn() } as any,
       mockDataSource as any,
@@ -101,8 +93,6 @@ describe('AiAnalysisService', () => {
         breakingChanges: false,
         releaseData: null,
         securityData: null,
-        mainStreamKey: 'security',
-        secondaryStreamKeys: ['industry_pulse'],
         technologySignals: [],
         interestSignals: [],
         shouldIncludeInDailyDigest: true,
@@ -172,7 +162,6 @@ describe('AiAnalysisService', () => {
       await service.analyzeArticle(articleId);
 
       expect(mockOpenAi.chat.completions.create).toHaveBeenCalledTimes(1);
-      expect(mockContentStreamQueryService.findAll).not.toHaveBeenCalled();
       expect(mockDataSource.transaction).not.toHaveBeenCalled();
       expect(mockArticlesService.updateStatus).toHaveBeenCalledWith(
         articleId,
@@ -189,7 +178,7 @@ describe('AiAnalysisService', () => {
         fullAnalysisAt: null,
       });
       mockPreScreen(true, 'Matches Kubernetes');
-      mockFullAnalysis({ mainStreamKey: '', secondaryStreamKeys: [] });
+      mockFullAnalysis();
 
       await service.analyzeArticle(articleId);
 
@@ -198,12 +187,10 @@ describe('AiAnalysisService', () => {
       >;
       const preScreenRequest = preScreenCalls[0][0];
       expect(preScreenRequest.messages[1].content).not.toContain('Supported streams:');
-      expect(mockContentStreamQueryService.findAll).not.toHaveBeenCalled();
       expect(mockManager.save).toHaveBeenCalledWith(
         ArticleAnalysis,
-        expect.objectContaining({ shortSummary: 'summary', mainStreamId: null }),
+        expect.objectContaining({ shortSummary: 'summary' }),
       );
-      expect(mockManager.save).not.toHaveBeenCalledWith(ArticleStream, expect.anything());
       expect(mockArticlesService.updateStatus).toHaveBeenCalledWith(
         articleId,
         ArticleStatus.ANALYZED,
@@ -220,10 +207,6 @@ describe('AiAnalysisService', () => {
       });
       mockPreScreen(true);
       mockFullAnalysis();
-      mockContentStreamQueryService.findByKey.mockImplementation((key: string) =>
-        Promise.resolve(key === 'security' ? { id: 'stream-security', key } : null),
-      );
-
       await service.analyzeArticle(articleId);
 
       expect(mockDataSource.transaction).toHaveBeenCalledTimes(1);
@@ -418,7 +401,7 @@ describe('AiAnalysisService', () => {
     });
   });
 
-  describe('main/secondary stream resolution', () => {
+  describe('Discover/Protect analysis contract', () => {
     beforeEach(() => {
       mockAnalysisRepo.findOne.mockResolvedValue({
         id: 'aa-1',
@@ -428,42 +411,16 @@ describe('AiAnalysisService', () => {
       });
     });
 
-    it('writes mainStreamId and the isPrimary ArticleStream row together in one transaction', async () => {
-      mockFullAnalysis({ mainStreamKey: 'security', secondaryStreamKeys: ['industry_pulse'] });
-      mockContentStreamQueryService.findByKey.mockImplementation((key: string) => {
-        if (key === 'security') return Promise.resolve({ id: 'stream-security', key });
-        if (key === 'industry_pulse') return Promise.resolve({ id: 'stream-industry', key });
-        return Promise.resolve(null);
-      });
+    it('does not write legacy stream classification during article analysis', async () => {
+      mockFullAnalysis();
 
       await service.analyzeArticle(articleId);
 
       expect(mockDataSource.transaction).toHaveBeenCalledTimes(1);
-      expect(mockManager.save).toHaveBeenCalledWith(
-        ArticleAnalysis,
-        expect.objectContaining({ mainStreamId: 'stream-security' }),
+      expect(mockManager.save).not.toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ mainStreamId: expect.anything() }),
       );
-      expect(mockManager.save).toHaveBeenCalledWith(
-        ArticleStream,
-        expect.objectContaining({ streamId: 'stream-security', isPrimary: true }),
-      );
-      expect(mockManager.save).toHaveBeenCalledWith(
-        ArticleStream,
-        expect.objectContaining({ streamId: 'stream-industry', isPrimary: false }),
-      );
-    });
-
-    it('leaves mainStreamId null and skips the primary stream row when mainStreamKey does not resolve', async () => {
-      mockFullAnalysis({ mainStreamKey: 'not-a-real-stream', secondaryStreamKeys: [] });
-      mockContentStreamQueryService.findByKey.mockResolvedValue(null);
-
-      await service.analyzeArticle(articleId);
-
-      expect(mockManager.save).toHaveBeenCalledWith(
-        ArticleAnalysis,
-        expect.objectContaining({ mainStreamId: null }),
-      );
-      expect(mockManager.save).not.toHaveBeenCalledWith(ArticleStream, expect.anything());
     });
   });
 });

@@ -9,8 +9,8 @@ import { SourcesService } from '../../sources/services/sources.service';
 import { QueueService } from '../../queue/services/queue.service';
 import { WebSourceFetcherService } from './web-source-fetcher.service';
 import { MetricsService } from '../../common/metrics/metrics.service';
-import { FeedCacheVersionService } from '../../feed/services/feed-cache-version.service';
 import { parsePublicationDate } from '../../common/util/publication-date.util';
+import { isGithubReleaseFeedUrl } from '../../sources/services/source-url-policy.util';
 
 type FeedItem = RssParser.Item & {
   'content:encoded'?: string;
@@ -42,15 +42,17 @@ export class FeedFetcherService {
     private readonly queueService: QueueService,
     private readonly webSourceFetcherService: WebSourceFetcherService,
     private readonly metricsService: MetricsService,
-    private readonly feedCacheVersionService: FeedCacheVersionService,
   ) {}
 
   async cleanupTechnicalHistory(): Promise<void> {
     await this.sourcesService.cleanupTechnicalHistory();
   }
 
-  async fetchSource(sourceId: string, streamIds: string[] = []): Promise<void> {
+  async fetchSource(sourceId: string): Promise<void> {
     const source = await this.sourcesService.findOne(sourceId);
+    if (isGithubReleaseFeedUrl(source.url)) {
+      throw new Error('GitHub Releases are not supported as ingestible sources');
+    }
     if (
       source.type !== SourceType.RSS &&
       source.type !== SourceType.ATOM &&
@@ -59,13 +61,12 @@ export class FeedFetcherService {
       throw new Error('Unsupported source type cannot be ingested');
     }
     this.logger.info(`Fetching source: ${source.name}`, { url: source.url });
-    const attempt = await this.sourcesService.beginIngestionAttempt(sourceId, streamIds);
+    const attempt = await this.sourcesService.beginIngestionAttempt(sourceId, []);
     try {
       if (source.type === SourceType.WEB) {
-        const count = await this.webSourceFetcherService.fetchSource(source, streamIds, attempt.id);
+        const count = await this.webSourceFetcherService.fetchSource(source, attempt.id);
         if (count === null) return;
         await this.sourcesService.recordIngestionSuccess(sourceId, attempt.id, count);
-        await this.feedCacheVersionService.incrementStreams(streamIds);
         return;
       }
 
@@ -85,7 +86,6 @@ export class FeedFetcherService {
 
       await this.sourcesService.updateLastChecked(sourceId);
       await this.sourcesService.recordIngestionSuccess(sourceId, attempt.id, newCount);
-      await this.feedCacheVersionService.incrementStreams(streamIds);
       this.logger.info(`Finished fetching ${source.name}`, { newCount });
     } catch (err) {
       this.logger.error(`Failed to fetch source ${source.name}`, err);

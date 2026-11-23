@@ -7,7 +7,6 @@ const DEFAULT_INGESTION_INTERVAL_HOURS = 12;
 
 export interface DueSourceJob {
   sourceId: string;
-  streamIds: string[];
   priority: number;
 }
 
@@ -44,9 +43,6 @@ export class IngestionScheduleService {
       if (last && now.getTime() - last.getTime() < shortestHours * 3_600_000) continue;
       jobs.push({
         sourceId,
-        streamIds: sourceCoverages.flatMap((coverage) =>
-          coverage.contentStreamId ? [coverage.contentStreamId] : [],
-        ),
         priority: 4,
       });
     }
@@ -69,7 +65,6 @@ export class IngestionScheduleService {
         if (last && now.getTime() - last.getTime() < 3_600_000) continue;
         jobs.push({
           sourceId: source.id,
-          streamIds: [],
           priority: 4,
         });
       }

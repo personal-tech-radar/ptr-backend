@@ -56,7 +56,7 @@ describe('PublicFeedController', () => {
 
   describe('POST /public/feed/preview', () => {
     it('delegates directly to PublicFeedPreviewService.preview (caching is handled internally there)', async () => {
-      const dto: PreviewFeedDto = { contentStreamIds: ['cs-1'] };
+      const dto: PreviewFeedDto = { technologyInterestIds: [] };
       const computed = { data: [] };
       mockPublicFeedPreviewService.preview.mockResolvedValue(computed);
 

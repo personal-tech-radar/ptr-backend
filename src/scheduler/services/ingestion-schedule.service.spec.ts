@@ -10,12 +10,7 @@ describe('IngestionScheduleService', () => {
   };
   const coverageRepo = { find: jest.fn() };
   const sourceRepo = { createQueryBuilder: jest.fn(() => sourceQb) };
-  const streamRepo = { find: jest.fn().mockResolvedValue([]) };
-  const service = new IngestionScheduleService(
-    coverageRepo as any,
-    sourceRepo as any,
-    streamRepo as any,
-  );
+  const service = new IngestionScheduleService(coverageRepo as any, sourceRepo as any);
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -37,9 +32,7 @@ describe('IngestionScheduleService', () => {
         source: { status: SourceStatus.ACTIVE, lastAttemptAt: null, lastSuccessfulFetchAt: null },
       },
     ]);
-    await expect(service.findDue()).resolves.toEqual([
-      { sourceId: 'source', streamIds: ['security-id', 'experience-id'], priority: 1 },
-    ]);
+    await expect(service.findDue()).resolves.toEqual([{ sourceId: 'source', priority: 4 }]);
   });
 
   it('does not schedule a source before its shortest stream interval is due', async () => {
@@ -69,7 +62,7 @@ describe('IngestionScheduleService', () => {
     ]);
 
     await expect(service.findDue()).resolves.toEqual([
-      { sourceId: 'candidate-source', streamIds: [], priority: 4 },
+      { sourceId: 'candidate-source', priority: 4 },
     ]);
   });
 });

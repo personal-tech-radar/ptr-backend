@@ -21,12 +21,7 @@ export class SchedulerService implements OnModuleInit {
       const dueSources = await this.ingestionScheduleService.findDue();
       await Promise.all(
         dueSources.map((source) =>
-          this.queueService.addFetchSourceJob(
-            source.sourceId,
-            source.streamIds,
-            source.priority,
-            bucket,
-          ),
+          this.queueService.addFetchSourceJob(source.sourceId, source.priority, bucket),
         ),
       );
       await this.queueService.addDigestSweepJob(bucket);

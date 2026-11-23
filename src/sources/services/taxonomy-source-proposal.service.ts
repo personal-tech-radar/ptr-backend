@@ -4,6 +4,7 @@ import OpenAI from 'openai';
 import * as path from 'path';
 import { SourceType } from '../entities/source.entity';
 import { SanitizedProviderError } from '../../common/error/sanitized-provider.error';
+import { isGithubReleaseFeedUrl } from './source-url-policy.util';
 
 export interface TaxonomySourceProposal {
   name: string;
@@ -67,6 +68,7 @@ export class TaxonomySourceProposalService implements OnModuleInit {
         (item) =>
           item.name.length > 0 &&
           /^https?:\/\//i.test(item.url) &&
+          !isGithubReleaseFeedUrl(item.url) &&
           Object.values(SourceType).includes(item.expectedSourceType),
       )
       .slice(0, 3);

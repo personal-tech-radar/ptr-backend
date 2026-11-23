@@ -30,15 +30,12 @@ export class PublicFeedCacheService {
     return `${this.buildListKey(query)}:${versionHash}`;
   }
 
-  async buildVersionedPreviewKey(
+  buildVersionedPreviewKey(
     technologyInterestIds: string[],
-    contentStreamIds: string[],
     dateFrom?: string,
     dateTo?: string,
-  ): Promise<string> {
-    const versions = await this.versionService.getStreamVersions(contentStreamIds);
-    const versionHash = createHash('sha1').update(JSON.stringify(versions)).digest('hex');
-    return `${this.buildPreviewKey(technologyInterestIds, contentStreamIds, dateFrom, dateTo)}:${versionHash}`;
+  ): string {
+    return this.buildPreviewKey(technologyInterestIds, dateFrom, dateTo);
   }
 
   // Stable across param order — filters are sorted before hashing.
@@ -54,15 +51,9 @@ export class PublicFeedCacheService {
     return `${PUBLIC_FEED_LIST_CACHE_KEY_PREFIX}:${hash}`;
   }
 
-  buildPreviewKey(
-    technologyInterestIds: string[],
-    contentStreamIds: string[],
-    dateFrom?: string,
-    dateTo?: string,
-  ): string {
+  buildPreviewKey(technologyInterestIds: string[], dateFrom?: string, dateTo?: string): string {
     const normalized = {
       technologyInterestIds: [...technologyInterestIds].sort(),
-      contentStreamIds: [...contentStreamIds].sort(),
       dateFrom: dateFrom ?? null,
       dateTo: dateTo ?? null,
     };

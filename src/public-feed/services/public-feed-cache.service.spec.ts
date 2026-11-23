@@ -46,21 +46,21 @@ describe('PublicFeedCacheService', () => {
 
   describe('buildPreviewKey', () => {
     it('produces the same key for identical id sets given in a different order', () => {
-      const keyA = service.buildPreviewKey(['ti-1', 'ti-2'], ['cs-1']);
-      const keyB = service.buildPreviewKey(['ti-2', 'ti-1'], ['cs-1']);
+      const keyA = service.buildPreviewKey(['ti-1', 'ti-2']);
+      const keyB = service.buildPreviewKey(['ti-2', 'ti-1']);
 
       expect(keyA).toBe(keyB);
     });
 
     it('produces different keys for different id sets', () => {
-      const keyA = service.buildPreviewKey(['ti-1'], ['cs-1']);
-      const keyB = service.buildPreviewKey(['ti-2'], ['cs-1']);
+      const keyA = service.buildPreviewKey(['ti-1']);
+      const keyB = service.buildPreviewKey(['ti-2']);
 
       expect(keyA).not.toBe(keyB);
     });
 
     it('uses the public-feed:preview: prefix', () => {
-      const key = service.buildPreviewKey([], ['cs-1']);
+      const key = service.buildPreviewKey([]);
 
       expect(key.startsWith('public-feed:preview:')).toBe(true);
     });

@@ -56,13 +56,12 @@ export class QueueService {
 
   async addFetchSourceJob(
     sourceId: string,
-    streamIds: string[] = [],
     priority = 4,
     bucket = Math.floor(Date.now() / 300_000),
   ): Promise<void> {
     await this.feedFetchQueue.add(
       'fetch-source',
-      { sourceId, streamIds },
+      { sourceId },
       { jobId: `source-${sourceId}-${bucket}`, priority },
     );
   }
@@ -133,14 +132,10 @@ export class QueueService {
     await this.digestQueue.add('send-personal-digest', { userId, type, periodKey }, { jobId });
   }
 
-  async addBrowserFetchSourceJob(
-    sourceId: string,
-    streamIds: string[] = [],
-    attemptId?: string,
-  ): Promise<void> {
+  async addBrowserFetchSourceJob(sourceId: string, attemptId?: string): Promise<void> {
     await this.webSourceBrowserFetchQueue.add(
       'browser-fetch-source',
-      { sourceId, streamIds, attemptId },
+      { sourceId, attemptId },
       {
         jobId: `browser-source-${sourceId}-${Math.floor(Date.now() / 300_000)}`,
       },
