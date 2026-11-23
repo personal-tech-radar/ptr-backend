@@ -32,6 +32,9 @@ describe('DigestQueryService', () => {
   const mockDeliveryFactRepo = {
     createQueryBuilder: jest.fn(() => mockDeliveryFactQueryBuilder),
   };
+  const mockSourcePromotionService = {
+    recordDailyDelivery: jest.fn(),
+  };
   const mockManager = {
     update: jest.fn(),
     findOne: jest.fn(),
@@ -45,7 +48,11 @@ describe('DigestQueryService', () => {
         callback(mockManager),
       ),
     };
-    service = new DigestQueryService(mockDigestRepo as any, mockDeliveryFactRepo as any);
+    service = new DigestQueryService(
+      mockDigestRepo as any,
+      mockDeliveryFactRepo as any,
+      mockSourcePromotionService as any,
+    );
   });
 
   describe('findById', () => {
@@ -135,6 +142,25 @@ describe('DigestQueryService', () => {
       targetRecipientEmail: 'first@example.com',
     });
     jest.useRealTimers();
+  });
+
+  it('does not record promotion evidence when a delivery fact insert is ignored', async () => {
+    const digest = {
+      id: validId,
+      userId: 'user-1',
+      type: DigestType.DAILY,
+      periodKey: 'daily:2026-07-31',
+      deliveryMode: 'scheduled',
+    };
+    mockManager.findOne.mockResolvedValue(digest);
+    mockDeliveryFactQueryBuilder.execute
+      .mockResolvedValueOnce({ raw: [{}], identifiers: [{ id: 'fact-1' }] })
+      .mockResolvedValueOnce({ raw: [], identifiers: [{ id: 'fact-1' }] });
+
+    await service.markSent(validId, 'first@example.com');
+    await service.markSent(validId, 'retry@example.com');
+
+    expect(mockSourcePromotionService.recordDailyDelivery).toHaveBeenCalledTimes(1);
   });
 
   describe('findAll', () => {

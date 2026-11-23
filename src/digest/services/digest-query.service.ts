@@ -105,7 +105,9 @@ export class DigestQueryService {
         })
         .orIgnore()
         .execute();
-      if (deliveryFactInsert?.identifiers?.length && this.sourcePromotionService) {
+      // PostgreSQL may still expose an identifier for an ON CONFLICT DO NOTHING insert.
+      // Only a newly affected row represents the first successful scheduled delivery.
+      if (deliveryFactInsert?.raw?.length === 1 && this.sourcePromotionService) {
         await this.sourcePromotionService.recordDailyDelivery(manager, digest);
       }
     });
