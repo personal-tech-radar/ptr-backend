@@ -36,7 +36,6 @@ export interface LegacyUserManifestEntry {
   githubUrl: string;
   dailyDigestEnabled?: boolean;
   weeklyDigestEnabled?: boolean;
-  contentStreamKeys: string[];
   technologyInterests: { kind: string; name: string }[];
 }
 
@@ -90,9 +89,6 @@ function validateLegacyUserManifestEntry(entry: LegacyUserManifestEntry): void {
   if (entry.role !== 'user') fail('role must be "user"');
   if (!entry.timezone || typeof entry.timezone !== 'string') fail('timezone is required');
   if (!entry.githubUrl || typeof entry.githubUrl !== 'string') fail('githubUrl is required');
-  if (!Array.isArray(entry.contentStreamKeys) || entry.contentStreamKeys.length === 0) {
-    fail('contentStreamKeys must be a non-empty array');
-  }
   if (!Array.isArray(entry.technologyInterests) || entry.technologyInterests.length === 0) {
     fail('technologyInterests must be a non-empty array');
   }

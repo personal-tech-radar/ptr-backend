@@ -22,10 +22,9 @@ export class FeedCacheService {
     query: QueryFeedDto,
     resolvedBeforeDate: string,
     days: number,
-    streamIds: string[],
   ): Promise<string> {
     const [versions, userVersion] = await Promise.all([
-      this.versionService.getStreamVersions(streamIds),
+      Promise.resolve({}),
       this.versionService.getUserVersion(userId),
     ]);
     return `${this.buildKey(userId, query, resolvedBeforeDate, days)}:u${userVersion}:s${this.hashVersionMap(versions)}`;
@@ -55,7 +54,6 @@ export class FeedCacheService {
 
   private hashFilters(query: QueryFeedDto): string {
     const normalized = {
-      stream: [...(query.stream ?? [])].sort(),
       technology: [...(query.technology ?? [])].sort(),
       interest: [...(query.interest ?? [])].sort(),
       source: [...(query.source ?? [])].sort(),

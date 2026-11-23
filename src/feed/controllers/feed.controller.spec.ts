@@ -27,9 +27,6 @@ describe('FeedController', () => {
     controller = new FeedController(
       mockFeedQueryService as any,
       mockFeedCacheService as any,
-      {
-        findSelectedByUser: jest.fn().mockResolvedValue([]),
-      } as any,
       { get: jest.fn() } as any,
     );
   });

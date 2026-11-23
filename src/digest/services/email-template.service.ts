@@ -18,11 +18,6 @@ export interface DigestEmailItem {
   direction?: DigestDirection | null;
 }
 
-export interface DigestEmailStreamLink {
-  name: string;
-  url: string;
-}
-
 const FONT_STACK =
   "'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,'Liberation Mono','Courier New',monospace";
 const COLORS = {
@@ -46,7 +41,6 @@ export class EmailTemplateService {
     intro: string,
     items: DigestEmailItem[],
     stats?: DigestStats,
-    streamLinks: DigestEmailStreamLink[] = [],
     viewAllUrl?: string,
   ): string {
     const cadence = /weekly/i.test(subject) ? 'Weekly digest' : 'Daily digest';
@@ -73,7 +67,6 @@ export class EmailTemplateService {
       <div style="border-top:1px dashed ${COLORS.line};margin-bottom:28px;"></div>
 
       <p style="font-size:13.5px;line-height:1.85;color:${COLORS.muted};margin:0 0 36px;">${escapeHtml(intro)}</p>
-      ${this.renderStreamLinksHtml(streamLinks)}
       ${renderedItems}
       ${stats ? this.renderStatsHtml(stats) : ''}
 
@@ -93,15 +86,9 @@ export class EmailTemplateService {
     intro: string,
     items: DigestEmailItem[],
     stats?: DigestStats,
-    streamLinks: DigestEmailStreamLink[] = [],
     viewAllUrl?: string,
   ): string {
     const lines: string[] = ['Personal Tech Radar', subject, '', intro, ''];
-    if (streamLinks.length > 0) {
-      lines.push('Browse by stream');
-      for (const stream of streamLinks) lines.push(`${stream.name}: ${stream.url}`);
-      lines.push('');
-    }
     if (viewAllUrl) lines.push(`View all: ${viewAllUrl}`, '');
     const groups = items.some((item) => item.direction)
       ? (
@@ -178,17 +165,6 @@ export class EmailTemplateService {
       return `<h2 style="font-size:14px;color:${COLORS.cyan};margin:28px 0 16px;">${title}</h2>${selected.map((item) => this.renderItemHtml(item)).join('')}`;
     };
     return `${viewAllUrl ? `<div style="margin:0 0 28px;padding:14px 16px;background:${COLORS.surface};border:1px solid ${COLORS.line};"><a href="${escapeAttribute(viewAllUrl)}" style="color:${COLORS.blue};">View all on your radar</a></div>` : ''}${section(DigestDirection.DISCOVER, 'Discover')}${section(DigestDirection.PROTECT, 'Protect')}`;
-  }
-
-  private renderStreamLinksHtml(streamLinks: DigestEmailStreamLink[]): string {
-    if (streamLinks.length === 0) return '';
-    const links = streamLinks
-      .map(
-        (stream) =>
-          `<a href="${escapeAttribute(stream.url)}" style="color:${COLORS.blue};">${escapeHtml(stream.name)}</a>`,
-      )
-      .join(' &nbsp;·&nbsp; ');
-    return `<div style="margin:0 0 28px;padding:14px 16px;background:${COLORS.surface};border:1px solid ${COLORS.line};font-size:11.5px;line-height:1.8;"><strong style="color:${COLORS.steel};">Browse by stream</strong><br>${links}</div>`;
   }
 
   private renderStatsHtml(stats: DigestStats): string {

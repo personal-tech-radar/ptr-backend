@@ -166,8 +166,9 @@ operations; they never disable a source or reorder the public feed.
 
 ## Feeds and caches
 
-`GET /feed` is authenticated, localized into calendar-day groups, and supports stream, technology,
-interest, source, date, and saved filters. `GET /public/feed` requires the public-content API key
+`GET /feed` is authenticated, localized into calendar-day groups, and supports technology,
+interest, source, date, and saved filters. Legacy content-stream rows remain historical storage and are
+not part of the current feed contract. `GET /public/feed` requires the public-content API key
 and remains ordered strictly by publication date. `POST /public/feed/preview` is anonymous and
 scores a pre-registration selection without creating a user.
 
@@ -182,8 +183,9 @@ hours: active sources, collected articles, and fully analyzed articles. `POST /p
 returns the same `meta` statistics plus `selectedForRadar`, calculated for the submitted preview
 profile.
 
-Pre-registration clients can load the read-only API-key catalogs from `GET /public/technology-interests`
-and `GET /public/content-streams`. Users select or create taxonomy through authenticated onboarding.
+Pre-registration clients can load the read-only API-key catalog from `GET /public/technology-interests`.
+Users select or create technology and interest taxonomy through authenticated onboarding; the former
+content-stream catalog is no longer exposed as a current API endpoint.
 Administrators can also use `POST /admin/technology-interests` to create-or-reuse a technology or
 interest: a new entry queues source discovery, while an existing match returns its catalog entry
 without queuing duplicate work.
@@ -257,9 +259,9 @@ permanent JWT-free Save, Useful, and Not useful actions. Temporary UUID digest-s
 only selected articles and actions, never profile data. Digest statistics are immutable generation
 snapshots.
 
-Generated emails include a “Browse by stream” section linking to those temporary pages. The same
-permanent page URLs are returned as `streamPages` by administrator digest list and detail
-responses, allowing manual preview and troubleshooting without database access.
+New digest emails contain only the Discover and Protect sections, in that order, plus the `/radar`
+View all link. Historical sent-digest stream-page records remain immutable storage for existing data
+but are not rendered as current email stream links.
 
 Interactive saved-article management is separate and requires a normal-user JWT:
 `POST /saved-articles/:articleId`, `DELETE /saved-articles/:articleId`, and

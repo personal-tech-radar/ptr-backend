@@ -10,13 +10,6 @@ const entry: LegacyUserManifestEntry = {
   githubUrl: 'https://github.com/mitersidorov',
   dailyDigestEnabled: true,
   weeklyDigestEnabled: true,
-  contentStreamKeys: [
-    'releases_and_changes',
-    'security',
-    'industry_pulse',
-    'engineering_experience',
-    'expert_opinions_and_practices',
-  ],
   technologyInterests: [
     { kind: 'technology', name: 'Node.js' },
     { kind: 'technology', name: 'NestJS' },

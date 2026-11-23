@@ -14,11 +14,6 @@ import {
   TechnologyInterestResponseDto,
   toTechnologyInterestResponseDto,
 } from '../dto/technology-interest-response.dto';
-import {
-  ContentStreamResponseDto,
-  toContentStreamResponseDto,
-} from '../dto/content-stream-response.dto';
-import { ContentStreamQueryService } from '../services/content-stream-query.service';
 import { TechnologyInterestQueryService } from '../services/technology-interest-query.service';
 
 @ApiTags('Public Content')
@@ -27,10 +22,7 @@ import { TechnologyInterestQueryService } from '../services/technology-interest-
 @UseGuards(ApiKeyGuard)
 @Controller('public')
 export class PublicTaxonomyController {
-  constructor(
-    private readonly technologyInterestQueryService: TechnologyInterestQueryService,
-    private readonly contentStreamQueryService: ContentStreamQueryService,
-  ) {}
+  constructor(private readonly technologyInterestQueryService: TechnologyInterestQueryService) {}
 
   @Get('technology-interests')
   @ApiOperation({
@@ -48,18 +40,5 @@ export class PublicTaxonomyController {
       data: result.data.map(toTechnologyInterestResponseDto),
       meta: result.meta,
     };
-  }
-
-  @Get('content-streams')
-  @ApiOperation({
-    summary: 'List public content streams',
-    description:
-      'API-key-only, read-only list of enabled system-defined content streams available to the pre-registration preview. Custom stream creation and stream administration are not exposed here.',
-  })
-  @ApiResponse({ status: 200, type: [ContentStreamResponseDto] })
-  @ApiResponse({ status: 401, type: ErrorResponseDto })
-  async findContentStreams(): Promise<ContentStreamResponseDto[]> {
-    const streams = await this.contentStreamQueryService.findAll(true);
-    return streams.map(toContentStreamResponseDto);
   }
 }

@@ -17,8 +17,8 @@ import { UserScoringProfileService } from '../../scoring/services/user-scoring-p
 import { Source } from '../../sources/entities/source.entity';
 import { ContentStream } from '../../taxonomy/entities/content-stream.entity';
 import { TechnologyInterestKind } from '../../taxonomy/entities/technology-interest.entity';
-import { ContentStreamQueryService } from '../../taxonomy/services/content-stream-query.service';
 import { TechnologyInterestQueryService } from '../../taxonomy/services/technology-interest-query.service';
+import { ContentStreamQueryService } from '../../taxonomy/services/content-stream-query.service';
 import { PersonalArticleLinkContext } from '../../user-actions/entities/personal-article-link.entity';
 import { SavedArticle } from '../../user-actions/entities/saved-article.entity';
 import { PersonalArticleLinkService } from '../../user-actions/services/personal-article-link.service';
@@ -70,7 +70,7 @@ export class FeedQueryService {
     const user = await this.userQueryService.findById(userId);
 
     const [streamIds, technologyInterestIds, sourceIds] = await Promise.all([
-      this.resolveStreamFilter(query.stream),
+      this.resolveStreamFilter((query as QueryFeedDto & { stream?: string[] }).stream),
       this.resolveTechnologyInterestFilter(query.technology, query.interest),
       this.resolveSourceFilter(query.source),
     ]);
@@ -111,13 +111,12 @@ export class FeedQueryService {
 
     const scored = await this.scoreCandidates(userId, analyses, isSaved);
 
-    let selectedStreams: ContentStream[] = [];
-    if (!isSaved && streamIds.length === 0) {
-      selectedStreams = await this.contentStreamQueryService.findSelectedByUser(userId);
-    }
-
     const dayStrings = this.buildDayRange(beforeDateStr, effectiveDays);
     const byDay = this.groupByLocalDay(scored, timezone);
+    const selectedStreams =
+      !isSaved && streamIds.length === 0
+        ? await this.contentStreamQueryService.findSelectedByUser(userId)
+        : [];
 
     const rawDayGroups = dayStrings.map((date) => ({
       date,
@@ -143,7 +142,7 @@ export class FeedQueryService {
 
   private validateFilterCombination(query: QueryFeedDto, isSaved: boolean): void {
     const hasTopicalFilter =
-      (query.stream?.length ?? 0) > 0 ||
+      ((query as QueryFeedDto & { stream?: string[] }).stream?.length ?? 0) > 0 ||
       (query.technology?.length ?? 0) > 0 ||
       (query.interest?.length ?? 0) > 0 ||
       (query.source?.length ?? 0) > 0;
@@ -173,11 +172,11 @@ export class FeedQueryService {
     const resolved = await Promise.all(
       uniqueKeys.map((key) => this.contentStreamQueryService.findByKey(key)),
     );
-    const missing = uniqueKeys.filter((_, i) => !resolved[i]);
+    const missing = uniqueKeys.filter((_, index) => !resolved[index]);
     if (missing.length > 0) {
       throw new BadRequestException(`Unknown content stream key(s): ${missing.join(', ')}`);
     }
-    return resolved.map((cs) => (cs as ContentStream).id);
+    return resolved.map((stream) => (stream as ContentStream).id);
   }
 
   private async resolveTechnologyInterestFilter(

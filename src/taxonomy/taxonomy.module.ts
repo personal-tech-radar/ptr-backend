@@ -1,11 +1,8 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { QueueModule } from '../queue/queue.module';
-import { AdminContentStreamsController } from './controllers/admin-content-streams.controller';
 import { AdminTechnologyInterestsController } from './controllers/admin-technology-interests.controller';
-import { AdminUserContentStreamsController } from './controllers/admin-user-content-streams.controller';
 import { AdminUserTechnologyInterestsController } from './controllers/admin-user-technology-interests.controller';
-import { ContentStreamController } from './controllers/content-stream.controller';
 import { TechnologyInterestController } from './controllers/technology-interest.controller';
 import { PublicTaxonomyController } from './controllers/public-taxonomy.controller';
 import { ContentStream } from './entities/content-stream.entity';
@@ -37,11 +34,8 @@ import { TaxonomySourceDiscoverySchedulerService } from './services/taxonomy-sou
   controllers: [
     TechnologyInterestController,
     PublicTaxonomyController,
-    ContentStreamController,
     AdminTechnologyInterestsController,
-    AdminContentStreamsController,
     AdminUserTechnologyInterestsController,
-    AdminUserContentStreamsController,
   ],
   providers: [
     TechnologyInterestResolverService,

@@ -272,7 +272,6 @@ export class PersonalDigestBuilderService {
       intro,
       emailItems,
       statistics,
-      [],
       `${appUrl}/radar`,
     );
     digest.textBody = this.emailTemplateService.renderText(
@@ -280,7 +279,6 @@ export class PersonalDigestBuilderService {
       intro,
       emailItems,
       statistics,
-      [],
       `${appUrl}/radar`,
     );
     await this.digestRepo.save(digest);

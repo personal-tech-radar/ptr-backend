@@ -29,8 +29,8 @@ describe('FeedCacheService', () => {
 
   describe('buildKey', () => {
     it('produces the same key for identical filters given in a different param order', () => {
-      const queryA: QueryFeedDto = { stream: ['a', 'b'], days: 7 } as QueryFeedDto;
-      const queryB: QueryFeedDto = { stream: ['b', 'a'], days: 7 } as QueryFeedDto;
+      const queryA: QueryFeedDto = { technology: ['a', 'b'], days: 7 } as QueryFeedDto;
+      const queryB: QueryFeedDto = { technology: ['b', 'a'], days: 7 } as QueryFeedDto;
 
       const keyA = service.buildKey(userId, queryA, '2026-07-25', 7);
       const keyB = service.buildKey(userId, queryB, '2026-07-25', 7);
@@ -39,8 +39,8 @@ describe('FeedCacheService', () => {
     });
 
     it('produces different keys for different filters', () => {
-      const queryA: QueryFeedDto = { stream: ['a'] } as QueryFeedDto;
-      const queryB: QueryFeedDto = { stream: ['b'] } as QueryFeedDto;
+      const queryA: QueryFeedDto = { technology: ['a'] } as QueryFeedDto;
+      const queryB: QueryFeedDto = { technology: ['b'] } as QueryFeedDto;
 
       const keyA = service.buildKey(userId, queryA, '2026-07-25', 7);
       const keyB = service.buildKey(userId, queryB, '2026-07-25', 7);

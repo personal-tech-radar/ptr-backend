@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { DigestStats } from '../digest.types';
 import { DigestEmailItem, EmailTemplateService } from './email-template.service';
+import { DigestDirection } from '../entities/digest-item.entity';
 
 const longSummary =
   'This article walks through how a mid-sized engineering team migrated their monolithic ' +
@@ -167,43 +168,16 @@ describe('EmailTemplateService', () => {
     });
   });
 
-  describe('digest stream page links', () => {
-    const streamLinks = [
-      { name: 'Security', url: 'https://app.example.com/digest-stream/security-page-id' },
-      { name: 'Industry pulse', url: 'https://app.example.com/digest-stream/industry-page-id' },
-    ];
-
-    it('renders every temporary stream page in HTML', () => {
-      const html = service.renderHtml('Subject', 'Intro text', [item], undefined, streamLinks);
-
-      expect(html).toContain('Browse by stream');
-      for (const stream of streamLinks) {
-        expect(html).toContain(stream.name);
-        expect(html).toContain(stream.url);
-      }
-    });
-
-    it('renders every temporary stream page in plain text', () => {
-      const text = service.renderText('Subject', 'Intro text', [item], undefined, streamLinks);
-
-      expect(text).toContain('Browse by stream');
-      for (const stream of streamLinks) {
-        expect(text).toContain(`${stream.name}: ${stream.url}`);
-      }
-    });
-  });
-
   describe('daily direction sections', () => {
     it('renders Discover and Protect sections with the radar link', () => {
       const html = service.renderHtml(
         'Daily Brief',
         'Intro text',
         [
-          { ...item, position: 1, direction: 'discover' as const },
-          { ...item, position: 2, title: 'Protect article', direction: 'protect' as const },
+          { ...item, position: 1, direction: DigestDirection.DISCOVER },
+          { ...item, position: 2, title: 'Protect article', direction: DigestDirection.PROTECT },
         ],
         undefined,
-        [],
         'https://app.example.com/radar',
       );
 
@@ -215,11 +189,10 @@ describe('EmailTemplateService', () => {
         'Daily Brief',
         'Intro text',
         [
-          { ...item, position: 1, direction: 'discover' as const },
-          { ...item, position: 2, title: 'Protect article', direction: 'protect' as const },
+          { ...item, position: 1, direction: DigestDirection.DISCOVER },
+          { ...item, position: 2, title: 'Protect article', direction: DigestDirection.PROTECT },
         ],
         undefined,
-        [],
         'https://app.example.com/radar',
       );
       expect(text).toContain('Discover');
