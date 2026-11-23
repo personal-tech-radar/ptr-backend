@@ -364,6 +364,7 @@ export class SourcesService {
       return {
         ...source,
         promotionEvidenceCount: evidenceCountBySourceId.get(source.id) ?? 0,
+        promotionProgress: Math.min(3, evidenceCountBySourceId.get(source.id) ?? 0),
         associatedTechnologies: uniqueById(technologies),
         associatedInterests: uniqueById(interests),
         associatedStreams: uniqueById(streams),

@@ -35,6 +35,9 @@ export class SourceResponseDto {
   @ApiPropertyOptional({ description: 'Distinct scheduled Daily articles observed for promotion' })
   promotionEvidenceCount?: number;
 
+  @ApiPropertyOptional({ description: 'Promotion evidence progress, capped at three' })
+  promotionProgress?: number;
+
   @ApiProperty()
   consecutiveFailures: number;
 

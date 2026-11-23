@@ -4,6 +4,7 @@ import { Repository } from 'typeorm';
 import { TechnologyInterest } from '../../taxonomy/entities/technology-interest.entity';
 import { PaginatedResponseDto } from '../../common/dto/paginated-response.dto';
 import { QuerySourceCoverageDto } from '../dto/query-source-coverage.dto';
+import { SourceEvidenceProvenance } from '../entities/source-promotion-evidence.entity';
 
 export interface SourceCoverageRow {
   technologyInterestId: string;
@@ -14,15 +15,19 @@ export interface SourceCoverageRow {
   activeSources: number;
   degradedSources: number;
   disabledSources: number;
+  observationCount: number;
+  provenance: SourceEvidenceProvenance | null;
 }
 
 interface RawSourceCoverageRow extends Omit<
   SourceCoverageRow,
-  'activeSources' | 'degradedSources' | 'disabledSources'
+  'activeSources' | 'degradedSources' | 'disabledSources' | 'observationCount'
 > {
   activeSources: string | number;
   degradedSources: string | number;
   disabledSources: string | number;
+  observationCount: string | number;
+  provenance: SourceEvidenceProvenance | null;
 }
 
 @Injectable()
@@ -52,6 +57,11 @@ export class SourceCoverageQueryService {
         'source',
         'source.id = coverage."sourceId" AND source."deletedAt" IS NULL',
       )
+      .leftJoin(
+        'source_taxonomy_observations',
+        'observation',
+        'observation."sourceId" = source.id AND observation."technologyInterestId" = taxonomy.id',
+      )
       .where('taxonomy."deletedAt" IS NULL')
       .andWhere('stream.enabled = true')
       .select('taxonomy.id', 'technologyInterestId')
@@ -62,6 +72,8 @@ export class SourceCoverageQueryService {
       .addSelect(`COUNT(source.id) FILTER (WHERE source.status = 'active')`, 'activeSources')
       .addSelect(`COUNT(source.id) FILTER (WHERE source.status = 'degraded')`, 'degradedSources')
       .addSelect(`COUNT(source.id) FILTER (WHERE source.status = 'disabled')`, 'disabledSources')
+      .addSelect('COALESCE(SUM(observation."observationCount"), 0)', 'observationCount')
+      .addSelect('MAX(observation.provenance)', 'provenance')
       .groupBy('taxonomy.id')
       .addGroupBy('stream.id');
 
@@ -103,6 +115,11 @@ export class SourceCoverageQueryService {
               'source',
               'source.id = coverage."sourceId" AND source."deletedAt" IS NULL',
             )
+            .leftJoin(
+              'source_taxonomy_observations',
+              'observation',
+              'observation."sourceId" = source.id AND observation."technologyInterestId" = taxonomy.id',
+            )
             .where('taxonomy."deletedAt" IS NULL')
             .select('taxonomy.id', 'technologyInterestId')
             .addSelect('taxonomy.name', 'name')
@@ -118,6 +135,8 @@ export class SourceCoverageQueryService {
               `COUNT(source.id) FILTER (WHERE source.status = 'disabled')`,
               'disabledSources',
             )
+            .addSelect('COALESCE(SUM(observation."observationCount"), 0)', 'observationCount')
+            .addSelect('MAX(observation.provenance)', 'provenance')
             .groupBy('taxonomy.id');
 
           if (query.technologyInterestId)
@@ -154,6 +173,8 @@ export class SourceCoverageQueryService {
       activeSources: Number(row.activeSources),
       degradedSources: Number(row.degradedSources),
       disabledSources: Number(row.disabledSources),
+      observationCount: Number(row.observationCount ?? 0),
+      provenance: row.provenance ?? null,
     })) as SourceCoverageRow[];
     return { data, meta: { total, page, limit, totalPages: Math.ceil(total / limit) } };
   }

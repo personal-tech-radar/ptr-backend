@@ -5,6 +5,7 @@ import {
   SourceCandidateStatus,
   SourceDiscoveryOrigin,
 } from '../entities/source-candidate.entity';
+import { SourceMaturity, SourceStatus } from '../entities/source.entity';
 
 export class SourceCandidateResponseDto {
   @ApiProperty()
@@ -52,6 +53,15 @@ export class SourceCandidateResponseDto {
   @ApiPropertyOptional()
   activatedSourceId: string | null;
 
+  @ApiPropertyOptional({ enum: SourceStatus, nullable: true })
+  activatedSourceStatus: SourceStatus | null;
+
+  @ApiPropertyOptional({ enum: SourceMaturity, nullable: true })
+  activatedSourceMaturity: SourceMaturity | null;
+
+  @ApiPropertyOptional({ description: 'Promotion evidence progress, capped at three' })
+  promotionProgress: number | null;
+
   @ApiPropertyOptional()
   lastValidatedAt: Date | null;
 
@@ -85,6 +95,11 @@ export function toSourceCandidateResponseDto(
   dto.validationError = candidate.validationError;
   dto.rejectionCode = candidate.rejectionCode;
   dto.activatedSourceId = candidate.activatedSourceId;
+  dto.activatedSourceStatus = candidate.activatedSource?.status ?? null;
+  dto.activatedSourceMaturity = candidate.activatedSource?.maturity ?? null;
+  dto.promotionProgress =
+    (candidate as SourceCandidate & { promotionProgress?: number | null }).promotionProgress ??
+    null;
   dto.lastValidatedAt = candidate.lastValidatedAt;
   dto.createdAt = candidate.createdAt;
   dto.updatedAt = candidate.updatedAt;

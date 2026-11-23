@@ -18,7 +18,7 @@ export class SourcePromotionService {
     for (const item of items) {
       const article = await manager.findOne(Article, { where: { id: item.articleId } });
       if (!article?.sourceId) continue;
-      await manager
+      const evidenceInsert = await manager
         .createQueryBuilder()
         .insert()
         .into(SourcePromotionEvidence)
@@ -29,7 +29,11 @@ export class SourcePromotionService {
           provenance: SourceEvidenceProvenance.SCHEDULED_DAILY,
         })
         .orIgnore()
+        .returning(['id'])
         .execute();
+      // A repeated article in another scheduled Daily is not new promotion evidence.
+      // Gate taxonomy observations on the same insert so one article contributes once.
+      if (evidenceInsert?.raw?.length !== 1) continue;
       const ids = [
         ...new Set([
           ...(item.matchedTechnologyInterestIds ?? []),

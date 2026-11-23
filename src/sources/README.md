@@ -58,8 +58,10 @@ degraded, and failure 6 becomes disabled. Success restores active with zero fail
 sources are never scheduled automatically and can be recovered through admin validation/activation.
 
 Admin coverage is paginated and filterable by taxonomy kind/entity, optional legacy stream, source
-status, active count, and zero-active coverage. Candidate/source responses expose candidate state,
-taxonomy provenance, fetch health, and the linked source.
+status, active count, and zero-active coverage. Coverage rows also expose observed-article counts
+and their evidence provenance. Source responses keep maturity separate from operational health and
+expose scheduled-Daily promotion progress capped at 0–3. Candidate responses expose the linked
+source's maturity/health and the same progress without treating candidate status as source health.
 
 The `VerifyTaxonomySourceCandidates` migration rollback is deliberately fail-fast when taxonomy-only
 coverage rows exist. It does not delete those rows; archive or migrate them before retrying a
