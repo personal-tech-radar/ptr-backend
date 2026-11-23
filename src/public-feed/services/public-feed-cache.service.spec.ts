@@ -11,7 +11,6 @@ describe('PublicFeedCacheService', () => {
     jest.clearAllMocks();
     service = new PublicFeedCacheService(
       mockRedisService as any,
-      {} as any,
       {
         increment: jest.fn(),
       } as any,
@@ -24,15 +23,15 @@ describe('PublicFeedCacheService', () => {
 
   describe('buildListKey', () => {
     it('produces the same key for identical filters given in a different param order', () => {
-      const queryA: QueryPublicFeedDto = { stream: ['a', 'b'], page: 1 } as QueryPublicFeedDto;
-      const queryB: QueryPublicFeedDto = { stream: ['b', 'a'], page: 1 } as QueryPublicFeedDto;
+      const queryA: QueryPublicFeedDto = { page: 1, dateFrom: '2026-01-01' };
+      const queryB: QueryPublicFeedDto = { page: 1, dateFrom: '2026-01-01' };
 
       expect(service.buildListKey(queryA)).toBe(service.buildListKey(queryB));
     });
 
     it('produces different keys for different filters', () => {
-      const queryA: QueryPublicFeedDto = { stream: ['a'] } as QueryPublicFeedDto;
-      const queryB: QueryPublicFeedDto = { stream: ['b'] } as QueryPublicFeedDto;
+      const queryA: QueryPublicFeedDto = { dateFrom: '2026-01-01' };
+      const queryB: QueryPublicFeedDto = { dateFrom: '2026-01-02' };
 
       expect(service.buildListKey(queryA)).not.toBe(service.buildListKey(queryB));
     });

@@ -9,7 +9,7 @@ import {
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { AdministratorAuthGuard } from '../../administrators/guards/administrator-auth.guard';
-import { AdminJobsSummaryDto } from '../dto/admin-jobs.dto';
+import { AdminFailedJobsResponseDto, AdminJobsSummaryDto } from '../dto/admin-jobs.dto';
 import { QueueService } from '../services/queue.service';
 
 @ApiTags('Admin - Jobs')
@@ -25,9 +25,13 @@ export class AdminJobsController {
     description:
       'Returns a paginated view of failed jobs across supported queues or one selected queue, including failure and timing details needed for operational diagnosis.',
   })
-  @ApiResponse({ status: 200, description: 'Paginated failed-job records grouped by queue' })
+  @ApiResponse({ status: 200, type: AdminFailedJobsResponseDto })
   @ApiResponse({ status: 401, description: 'Invalid administrator token' })
-  failed(@Query('queue') queue?: string, @Query('page') page = '1', @Query('limit') limit = '20') {
+  failed(
+    @Query('queue') queue?: string,
+    @Query('page') page = '1',
+    @Query('limit') limit = '20',
+  ): Promise<AdminFailedJobsResponseDto> {
     return this.queueService.listFailedJobs(queue, Number(page), Number(limit));
   }
 

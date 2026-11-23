@@ -4,7 +4,6 @@ import { RedisService } from '../../common/redis/redis.service';
 import { PreviewFeedResponseDto } from '../dto/preview-feed-response.dto';
 import { PublicFeedResponseDto } from '../dto/public-feed-response.dto';
 import { QueryPublicFeedDto } from '../dto/query-public-feed.dto';
-import { FeedCacheVersionService } from '../../feed/services/feed-cache-version.service';
 import { MetricsService } from '../../common/metrics/metrics.service';
 
 const DEFAULT_TTL_SECONDS = 600;
@@ -20,15 +19,8 @@ export const PUBLIC_FEED_PREVIEW_CACHE_KEY_PREFIX = 'public-feed:preview';
 export class PublicFeedCacheService {
   constructor(
     private readonly redisService: RedisService,
-    private readonly versionService: FeedCacheVersionService,
     private readonly metricsService: MetricsService,
   ) {}
-
-  async buildVersionedListKey(query: QueryPublicFeedDto, streamIds: string[]): Promise<string> {
-    const versions = await this.versionService.getStreamVersions(streamIds);
-    const versionHash = createHash('sha1').update(JSON.stringify(versions)).digest('hex');
-    return `${this.buildListKey(query)}:${versionHash}`;
-  }
 
   buildVersionedPreviewKey(
     technologyInterestIds: string[],
@@ -41,7 +33,6 @@ export class PublicFeedCacheService {
   // Stable across param order — filters are sorted before hashing.
   buildListKey(query: QueryPublicFeedDto): string {
     const normalized = {
-      stream: [...(query.stream ?? [])].sort(),
       dateFrom: query.dateFrom ?? null,
       dateTo: query.dateTo ?? null,
       page: query.page ?? 1,

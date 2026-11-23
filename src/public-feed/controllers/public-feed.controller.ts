@@ -17,7 +17,6 @@ import { PublicFeedCacheService } from '../services/public-feed-cache.service';
 import { PublicFeedPreviewService } from '../services/public-feed-preview.service';
 import { PublicFeedQueryService } from '../services/public-feed-query.service';
 import { PublicFeedStatisticsService } from '../services/public-feed-statistics.service';
-import { ContentStreamQueryService } from '../../taxonomy/services/content-stream-query.service';
 
 // Fully public — no guards anywhere in this controller (no rate limiting either, deliberately
 // deferred to a future cross-cutting throttling pass).
@@ -29,7 +28,6 @@ export class PublicFeedController {
     private readonly publicFeedQueryService: PublicFeedQueryService,
     private readonly publicFeedPreviewService: PublicFeedPreviewService,
     private readonly publicFeedCacheService: PublicFeedCacheService,
-    private readonly contentStreamQueryService: ContentStreamQueryService,
     private readonly publicFeedStatisticsService: PublicFeedStatisticsService,
   ) {}
 
@@ -39,16 +37,12 @@ export class PublicFeedController {
   @ApiOperation({
     summary: 'List the public article feed',
     description:
-      'API-key content endpoint returning a flat, paginated feed of eligible globally analyzed articles, strictly ordered by publishedAt descending. Supports stream and date-range filters and contains no personalization, saved state, feedback, or user identity.',
+      'API-key content endpoint returning a flat, paginated feed of eligible globally analyzed articles, strictly ordered by publishedAt descending. Supports date-range filters and contains no personalization, saved state, feedback, or user identity.',
   })
   @ApiResponse({ status: 200, type: PublicFeedResponseDto })
   @ApiResponse({ status: 400, type: ErrorResponseDto })
   async getFeed(@Query() query: QueryPublicFeedDto): Promise<PublicFeedResponseDto> {
-    const streams = await this.contentStreamQueryService.findAll();
-    const streamIds = query.stream?.length
-      ? streams.filter((stream) => query.stream?.includes(stream.key)).map((stream) => stream.id)
-      : streams.map((stream) => stream.id);
-    const cacheKey = await this.publicFeedCacheService.buildVersionedListKey(query, streamIds);
+    const cacheKey = this.publicFeedCacheService.buildListKey(query);
     const cached = await this.publicFeedCacheService.getList(cacheKey);
     if (cached) {
       return cached;

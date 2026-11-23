@@ -39,8 +39,11 @@ export class DigestStreamPageService {
           where: { articleId: In(items.map((item) => item.articleId)), streamId: page.streamId },
         })
       : [];
-    const articleIds = new Set(streamLinks.map((link) => link.articleId));
-    const filtered = items.filter((item) => articleIds.has(item.articleId));
+    // A null stream FK means the catalog entry was retired. The immutable page snapshot remains
+    // authoritative, so historical pages render every item stored in that digest.
+    const filtered = page.streamId
+      ? items.filter((item) => streamLinks.some((link) => link.articleId === item.articleId))
+      : items;
     const analyses = await this.analysisRepo.find({
       where: { articleId: In(filtered.map((item) => item.articleId)) },
     });
@@ -58,7 +61,7 @@ export class DigestStreamPageService {
       ),
     ]);
     const appUrl = (process.env.APP_URL ?? '').replace(/\/$/, '');
-    const cards = filtered
+    const cards = readable
       .map((item) => {
         const analysis = analysisByArticle.get(item.articleId)!;
         const tracking = `${appUrl}/r/${links.get(item.articleId)}`;

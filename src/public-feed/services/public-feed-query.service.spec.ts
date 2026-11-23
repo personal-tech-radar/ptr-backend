@@ -1,5 +1,4 @@
 /* eslint-disable @typescript-eslint/require-await, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-return */
-import { BadRequestException } from '@nestjs/common';
 import { PUBLIC_FEED_MIN_QUALITY_SCORE, PublicFeedQueryService } from './public-feed-query.service';
 import { ArticleStatus } from '../../articles/entities/article.entity';
 import { QueryPublicFeedDto } from '../dto/query-public-feed.dto';
@@ -46,13 +45,11 @@ describe('PublicFeedQueryService', () => {
   let service: PublicFeedQueryService;
 
   const mockAnalysisRepo = { createQueryBuilder: jest.fn() };
-  const mockContentStreamQueryService = { findByKey: jest.fn() };
 
   beforeEach(() => {
     jest.clearAllMocks();
     service = new PublicFeedQueryService(
       mockAnalysisRepo as any,
-      mockContentStreamQueryService as any,
       {
         mapMany: jest.fn(async (rows: ArticleAnalysis[]) =>
           rows.map((row) => ({
@@ -103,39 +100,14 @@ describe('PublicFeedQueryService', () => {
     });
   });
 
-  describe('stream filter', () => {
-    it('resolves a known stream key and scopes the EXISTS subquery to it', async () => {
-      const qb = buildQb([]);
-      mockAnalysisRepo.createQueryBuilder.mockReturnValue(qb);
-      mockContentStreamQueryService.findByKey.mockResolvedValue({ id: 'stream-security' });
-
-      await service.getFeed({ stream: ['security'] } as QueryPublicFeedDto);
-
-      const call = qb.andWhere.mock.calls.find(([sql]: [string]) =>
-        sql.includes('article_streams'),
-      );
-      expect(call[0]).toContain('IN (:...streamIds)');
-      expect(call[1]).toEqual({ streamIds: ['stream-security'] });
-    });
-
-    it('throws BadRequestException for an unknown stream key', async () => {
-      mockContentStreamQueryService.findByKey.mockResolvedValue(null);
-
-      await expect(
-        service.getFeed({ stream: ['not-a-real-stream'] } as QueryPublicFeedDto),
-      ).rejects.toThrow(BadRequestException);
-    });
-
-    it('requires unscoped stream membership when no stream filter is given', async () => {
+  describe('legacy stream membership', () => {
+    it('does not query article_streams or resolve stream keys', async () => {
       const qb = buildQb([]);
       mockAnalysisRepo.createQueryBuilder.mockReturnValue(qb);
 
       await service.getFeed({} as QueryPublicFeedDto);
 
-      const call = qb.andWhere.mock.calls.find(([sql]: [string]) =>
-        sql.includes('article_streams'),
-      );
-      expect(call[0]).not.toContain(':...streamIds');
+      expect(qb.andWhere.mock.calls.some(([sql]: [string]) => sql.includes('article_streams'))).toBe(false);
     });
   });
 

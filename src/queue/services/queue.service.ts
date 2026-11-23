@@ -226,7 +226,7 @@ export class QueueService {
         queues.map(async ([name, queue]) =>
           (await queue.getFailed(start, end)).map((job) => ({
             queue: name,
-            id: job.id,
+            id: String(job.id),
             name: job.name,
             failedReason: job.failedReason,
             attemptsMade: job.attemptsMade,
