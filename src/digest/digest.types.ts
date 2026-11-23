@@ -9,8 +9,6 @@ export interface PersonalDigestCandidate {
   technologyInterestIds: string[];
   technologyIds?: string[];
   interestIds?: string[];
-  /** Compatibility shape for the shared scorer; digest selection does not populate stream membership. */
-  streamIds: string[];
 }
 
 export interface PersonalDigestScoredCandidate {

@@ -23,7 +23,6 @@ import { PersonalArticleLinkContext } from '../../user-actions/entities/personal
         { articleId: 'article-1', shortSummary: 'Saved snapshot summary' },
       ]),
     };
-    const articleStreamRepo = { find: jest.fn() };
     const linkService = {
       findOrCreateLinksBatch: jest.fn().mockResolvedValue(new Map([['article-1', 'link-1']])),
     };
@@ -40,7 +39,6 @@ import { PersonalArticleLinkContext } from '../../user-actions/entities/personal
       pageRepo as any,
       itemRepo as any,
       analysisRepo as any,
-      articleStreamRepo as any,
       linkService as any,
       actionService as any,
     );
@@ -49,7 +47,6 @@ import { PersonalArticleLinkContext } from '../../user-actions/entities/personal
 
     expect(html).toContain('Historical article');
     expect(html).toContain('Saved snapshot summary');
-    expect(articleStreamRepo.find).not.toHaveBeenCalled();
     expect(linkService.findOrCreateLinksBatch).toHaveBeenCalledWith(
       'user-1',
       ['article-1'],

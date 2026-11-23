@@ -151,7 +151,6 @@ an untagged dimension is neutral at 50. Difficulty uses this matrix:
 | senior     |       20 |           50 |      100 |
 
 Freshness retains the existing buckets: 100 through 12 hours, 60 through 24 hours, then 20.
-Stream selection is an eligibility rule, not a score bonus.
 
 Interactions affect ranking only through their source. Signal weights are useful `+4`, not useful
 `-4`, saved `+2`, and opened `+1`. With a neutral prior of 6, the personal source adjustment is:
@@ -167,8 +166,7 @@ operations; they never disable a source or reorder the public feed.
 ## Feeds and caches
 
 `GET /feed` is authenticated, localized into calendar-day groups, and supports technology,
-interest, source, date, and saved filters. Legacy content-stream rows remain historical storage and are
-not part of the current feed contract. `GET /public/feed` requires the public-content API key
+interest, source, date, and saved filters. The current feed is flat and does not read legacy stream tables. `GET /public/feed` requires the public-content API key
 and remains ordered strictly by publication date. `POST /public/feed/preview` is anonymous and
 scores a pre-registration selection without creating a user.
 
@@ -205,10 +203,10 @@ The API has four non-interchangeable access mechanisms:
 | User bearer JWT only          | profile/onboarding, taxonomy selection, personal feed, saved articles, feedback, source submission                                             |
 | Administrator bearer JWT only | every `/admin/**` route                                                                                                                        |
 
-Public article DTOs contain renderable analysis metadata, source, taxonomy, streams, original and
+Public article DTOs contain renderable analysis metadata, source, taxonomy, original and
 public-redirect URLs, and separate public-click/personal-open counters. They omit processing,
 queue, debug, private scoring, saved, feedback, and identity state. The public feed uses the same
-analyzed/stream/quality eligibility and strict publication-date ordering.
+analyzed/quality eligibility and strict publication-date ordering.
 
 Administrator analysis retry uses the article's bounded deterministic BullMQ identity. Retained
 completed or failed history is explicitly replaced; an executable retry is prepared before the
@@ -231,9 +229,7 @@ the personal counter and opened
 source signal once. `GET /go/articles/:articleId` increments the public click counter on every
 request without creating user interaction data. Counter increments do not invalidate feed caches.
 
-Redis maintains a version for each stream and a version for each user's feed-affecting profile.
-Per-stream keys depend on their stream version; combined keys depend on every selected stream
-version. Successful ingestion increments only completed stream versions. Profile selection,
+Redis maintains a version for each user's feed-affecting profile. Profile selection,
 timezone-independent feed preferences, or experience-level changes increment the user version.
 Old keys expire by TTL without enumerating all users.
 

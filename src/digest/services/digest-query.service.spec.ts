@@ -174,10 +174,6 @@ describe('DigestQueryService', () => {
         'digest.streamPages',
         'streamPage',
       );
-      expect(mockQueryBuilder.leftJoinAndSelect).toHaveBeenCalledWith(
-        'streamPage.stream',
-        'stream',
-      );
       expect(mockQueryBuilder.andWhere).not.toHaveBeenCalled();
       expect(mockQueryBuilder.orderBy).toHaveBeenCalledWith('digest.createdAt', 'DESC');
       expect(mockQueryBuilder.skip).toHaveBeenCalledWith(0);
@@ -234,7 +230,8 @@ describe('DigestQueryService', () => {
           {
             id: 'page-1',
             streamId: 'stream-1',
-            stream: { key: 'security', name: 'Security' },
+            streamKey: 'security',
+            streamName: 'Security',
           },
         ],
       } as unknown as Digest;
@@ -281,7 +278,7 @@ describe('DigestQueryService', () => {
       await expect(service.findByIdWithItems(validId)).resolves.toEqual(digest);
       expect(mockDigestRepo.findOne).toHaveBeenCalledWith({
         where: { id: validId },
-        relations: ['items', 'items.article', 'user', 'streamPages', 'streamPages.stream'],
+        relations: ['items', 'items.article', 'user', 'streamPages'],
       });
     });
 

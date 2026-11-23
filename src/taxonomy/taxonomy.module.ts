@@ -5,13 +5,9 @@ import { AdminTechnologyInterestsController } from './controllers/admin-technolo
 import { AdminUserTechnologyInterestsController } from './controllers/admin-user-technology-interests.controller';
 import { TechnologyInterestController } from './controllers/technology-interest.controller';
 import { PublicTaxonomyController } from './controllers/public-taxonomy.controller';
-import { ContentStream } from './entities/content-stream.entity';
 import { TaxonomySourceDiscoveryRequest } from './entities/taxonomy-source-discovery-request.entity';
 import { TechnologyInterest } from './entities/technology-interest.entity';
-import { UserContentStream } from './entities/user-content-stream.entity';
 import { UserTechnologyInterest } from './entities/user-technology-interest.entity';
-import { ContentStreamCommandService } from './services/content-stream-command.service';
-import { ContentStreamQueryService } from './services/content-stream-query.service';
 import { TechnologyInterestCommandService } from './services/technology-interest-command.service';
 import { TechnologyInterestQueryService } from './services/technology-interest-query.service';
 import { TechnologyInterestResolverService } from './services/technology-interest-resolver.service';
@@ -23,9 +19,7 @@ import { TaxonomySourceDiscoverySchedulerService } from './services/taxonomy-sou
   imports: [
     TypeOrmModule.forFeature([
       TechnologyInterest,
-      ContentStream,
       UserTechnologyInterest,
-      UserContentStream,
       // Required by the discovery processor.
       TaxonomySourceDiscoveryRequest,
     ]),
@@ -41,8 +35,6 @@ import { TaxonomySourceDiscoverySchedulerService } from './services/taxonomy-sou
     TechnologyInterestResolverService,
     TechnologyInterestCommandService,
     TechnologyInterestQueryService,
-    ContentStreamQueryService,
-    ContentStreamCommandService,
     TaxonomySourceDiscoveryRetryService,
     TaxonomySourceDiscoverySchedulerService,
   ],
@@ -50,8 +42,6 @@ import { TaxonomySourceDiscoverySchedulerService } from './services/taxonomy-sou
     TechnologyInterestResolverService,
     TechnologyInterestCommandService,
     TechnologyInterestQueryService,
-    ContentStreamQueryService,
-    ContentStreamCommandService,
   ],
 })
 export class TaxonomyModule {}

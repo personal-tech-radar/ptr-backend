@@ -112,9 +112,6 @@ describe('TaxonomySourceDiscoveryProcessor', () => {
       expectedSourceType: 'web',
       relevanceReason: 'Official project publication',
     });
-    expect(candidateService.verifyAndPersist.mock.calls[0][0]).not.toHaveProperty(
-      'contentStreamId',
-    );
   });
 
   it('reuses the same request across retries and marks only the exhausted attempt failed', async () => {

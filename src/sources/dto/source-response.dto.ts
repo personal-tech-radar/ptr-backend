@@ -62,9 +62,6 @@ export class SourceResponseDto {
   @ApiPropertyOptional({ type: [Object] })
   associatedInterests?: Array<{ id: string; name: string }>;
 
-  @ApiPropertyOptional({ type: [Object] })
-  associatedStreams?: Array<{ id: string; key: string }>;
-
   @ApiProperty()
   trustScore: number;
 

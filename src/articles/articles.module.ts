@@ -10,7 +10,6 @@ import { ArticleFeedbackService } from './services/article-feedback.service';
 import { ArticlesService } from './services/articles.service';
 import { QueueModule } from '../queue/queue.module';
 import { ArticleAnalysis } from '../ai-analysis/entities/article-analysis.entity';
-import { ArticleStream } from '../ai-analysis/entities/article-stream.entity';
 import { ArticleTechnologyInterest } from '../ai-analysis/entities/article-technology-interest.entity';
 import { PublicArticlesService } from './services/public-articles.service';
 import { ArticleAnalysisRetryService } from './services/article-analysis-retry.service';
@@ -24,7 +23,6 @@ import { ArticleAnalysisRetryService } from './services/article-analysis-retry.s
       Article,
       ArticleFeedback,
       ArticleAnalysis,
-      ArticleStream,
       ArticleTechnologyInterest,
     ]),
     forwardRef(() => SourcesModule),

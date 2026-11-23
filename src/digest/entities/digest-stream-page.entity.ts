@@ -7,7 +7,6 @@ import {
   PrimaryGeneratedColumn,
   Unique,
 } from 'typeorm';
-import { ContentStream } from '../../taxonomy/entities/content-stream.entity';
 import { Digest } from './digest.entity';
 
 @Entity('digest_stream_pages')
@@ -21,10 +20,6 @@ export class DigestStreamPage {
   digest: Digest;
 
   @Column({ type: 'uuid', nullable: true }) streamId: string | null;
-  @ManyToOne(() => ContentStream, { nullable: true, onDelete: 'SET NULL' })
-  @JoinColumn({ name: 'streamId' })
-  stream: ContentStream;
-
   // Immutable labels keep sent pages readable after the selectable stream catalog is retired.
   @Column({ type: 'varchar', length: 120, default: '' }) streamKey: string;
 

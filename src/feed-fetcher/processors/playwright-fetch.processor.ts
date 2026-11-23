@@ -43,7 +43,7 @@ export class PlaywrightFetchProcessor extends WorkerHost {
     const source = await this.sourcesService.findOne(sourceId);
     const attempt = attemptId
       ? { id: attemptId }
-      : await this.sourcesService.beginIngestionAttempt(sourceId, []);
+      : await this.sourcesService.beginIngestionAttempt(sourceId);
     try {
       const count = await this.webSourceFetcherService.fetchSourceViaBrowser(source);
       await this.sourcesService.recordIngestionSuccess(sourceId, attempt.id, count);

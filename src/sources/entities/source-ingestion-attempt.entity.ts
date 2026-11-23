@@ -22,9 +22,6 @@ export class SourceIngestionAttempt {
   @JoinColumn({ name: 'sourceId' })
   source: Source;
 
-  @Column({ type: 'jsonb', default: () => "'[]'" })
-  streamIds: string[];
-
   @Column({ type: 'timestamp' })
   startedAt: Date;
 

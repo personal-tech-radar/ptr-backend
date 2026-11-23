@@ -22,13 +22,6 @@ export class ArticleTaxonomyResponseDto {
   @ApiProperty({ enum: ['technology', 'interest'] }) kind: string;
 }
 
-export class ArticleStreamResponseDto {
-  @ApiProperty() id: string;
-  @ApiProperty() key: string;
-  @ApiProperty() name: string;
-  @ApiProperty() isPrimary: boolean;
-}
-
 export class AdminArticleAnalysisResponseDto {
   @ApiProperty() id: string;
   @ApiProperty() articleId: string;
@@ -38,7 +31,6 @@ export class AdminArticleAnalysisResponseDto {
   @ApiProperty({ type: String, nullable: true }) longSummary: string | null;
   @ApiProperty({ type: String, nullable: true }) whyItMatters: string | null;
   @ApiProperty({ type: String, nullable: true }) practicalValue: string | null;
-  @ApiProperty({ type: String, nullable: true }) mainStreamId: string | null;
   @ApiProperty({ type: Date, nullable: true }) preScreenAt: Date | null;
   @ApiProperty({ type: Date, nullable: true }) fullAnalysisAt: Date | null;
   @ApiProperty({ type: Number, nullable: true }) relevanceScore: number | null;
@@ -77,7 +69,6 @@ export function toAdminAnalysisDto(
     longSummary: analysis.longSummary,
     whyItMatters: analysis.whyItMatters,
     practicalValue: analysis.practicalValue,
-    mainStreamId: analysis.mainStreamId,
     preScreenAt: analysis.preScreenAt,
     fullAnalysisAt: analysis.fullAnalysisAt,
     relevanceScore: numeric(analysis.relevanceScore),
@@ -104,8 +95,6 @@ export class AdminArticleListItemDto extends ArticleResponseDto {
   source: ArticleSourceResponseDto | null;
   @ApiProperty({ enum: ContentExtractionMethod }) contentExtractionMethod: ContentExtractionMethod;
   @ApiProperty({ type: Date, nullable: true }) contentFetchedAt: Date | null;
-  @ApiProperty({ type: ArticleStreamResponseDto, nullable: true })
-  primaryStream: ArticleStreamResponseDto | null;
   @ApiProperty({ type: Number, nullable: true }) qualityScore: number | null;
   @ApiProperty({ type: Number, nullable: true }) finalScore: number | null;
 }
@@ -122,5 +111,4 @@ export class AdminArticleDetailResponseDto extends AdminArticleListItemDto {
   analysis: AdminArticleAnalysisResponseDto | null;
   @ApiProperty({ type: [ArticleTaxonomyResponseDto] }) technologies: ArticleTaxonomyResponseDto[];
   @ApiProperty({ type: [ArticleTaxonomyResponseDto] }) interests: ArticleTaxonomyResponseDto[];
-  @ApiProperty({ type: [ArticleStreamResponseDto] }) streams: ArticleStreamResponseDto[];
 }

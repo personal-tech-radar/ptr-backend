@@ -150,7 +150,6 @@ export class PublicFeedPreviewService {
           technologyInterestIds: technologyInterestIdsByArticle.get(analysis.articleId) ?? [],
           technologyIds: technologyIdsByArticle.get(analysis.articleId) ?? [],
           interestIds: interestIdsByArticle.get(analysis.articleId) ?? [],
-          streamIds: [],
         };
         return {
           analysis,

@@ -17,11 +17,9 @@ export class RelevanceScoringService {
     article: ScorableArticle,
     profile: ScoringProfile,
     config: ScoringConfig = DEFAULT_SCORING_CONFIG,
-    options: { ignoreStreamMismatch?: boolean } = {},
+    _options: { ignoreStreamMismatch?: boolean } = {},
   ): ScoringResult {
-    void options;
-    // Stream mismatch remains the legacy eligibility rule unless a new digest path opts out.
-    // Legacy content-stream membership is no longer a user eligibility gate.
+    void _options;
 
     const technologyMatch = this.computeTaxonomyOverlap(
       article.technologyIds ?? article.technologyInterestIds,

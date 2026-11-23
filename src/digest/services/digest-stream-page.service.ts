@@ -8,7 +8,6 @@ import { PermanentArticleActionService } from '../../user-actions/services/perma
 import { PersonalArticleLinkService } from '../../user-actions/services/personal-article-link.service';
 import { DigestItem } from '../entities/digest-item.entity';
 import { DigestStreamPage } from '../entities/digest-stream-page.entity';
-import { ArticleStream } from '../../ai-analysis/entities/article-stream.entity';
 
 @Injectable()
 export class DigestStreamPageService {
@@ -16,7 +15,6 @@ export class DigestStreamPageService {
     @InjectRepository(DigestStreamPage) private readonly pageRepo: Repository<DigestStreamPage>,
     @InjectRepository(DigestItem) private readonly itemRepo: Repository<DigestItem>,
     @InjectRepository(ArticleAnalysis) private readonly analysisRepo: Repository<ArticleAnalysis>,
-    @InjectRepository(ArticleStream) private readonly articleStreamRepo: Repository<ArticleStream>,
     private readonly linkService: PersonalArticleLinkService,
     private readonly actionService: PermanentArticleActionService,
   ) {}
@@ -24,7 +22,7 @@ export class DigestStreamPageService {
   async render(pageId: string): Promise<string> {
     const page = await this.pageRepo.findOne({
       where: { id: pageId },
-      relations: { digest: true, stream: true },
+      relations: { digest: true },
     });
     if (!page || !page.digest.userId || !page.streamKey || !page.streamName) {
       throw new NotFoundException('Digest stream page not found');
@@ -34,16 +32,7 @@ export class DigestStreamPageService {
       relations: { article: true },
       order: { position: 'ASC' },
     });
-    const streamLinks = page.streamId
-      ? await this.articleStreamRepo.find({
-          where: { articleId: In(items.map((item) => item.articleId)), streamId: page.streamId },
-        })
-      : [];
-    // A null stream FK means the catalog entry was retired. The immutable page snapshot remains
-    // authoritative, so historical pages render every item stored in that digest.
-    const filtered = page.streamId
-      ? items.filter((item) => streamLinks.some((link) => link.articleId === item.articleId))
-      : items;
+    const filtered = items;
     const analyses = await this.analysisRepo.find({
       where: { articleId: In(filtered.map((item) => item.articleId)) },
     });

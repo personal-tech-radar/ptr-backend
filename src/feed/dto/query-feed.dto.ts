@@ -12,10 +12,6 @@ import {
   Min,
 } from 'class-validator';
 
-// Normalizes a repeated query key (?stream=a&stream=b -> ['a','b']) and a single occurrence
-// (?stream=a -> 'a', which class-transformer/qs would otherwise leave as a bare string) into a
-// consistent array shape. No existing multi-value query param precedent elsewhere in this
-// codebase — this is the standard NestJS approach for repeated query keys.
 const toArray = ({ value }: { value: unknown }): string[] | undefined => {
   if (value === undefined) return undefined;
   return Array.isArray(value) ? (value as string[]) : [value as string];
@@ -130,7 +126,7 @@ export class QueryFeedDto {
   @ApiPropertyOptional({
     description:
       "When true, returns only the user's saved articles instead of the topical feed. Exempt " +
-      'from the 30-day floor and cannot be combined with stream/technology/interest/source filters.',
+      'from the 30-day floor and cannot be combined with technology/interest/source filters.',
     example: false,
     default: false,
   })

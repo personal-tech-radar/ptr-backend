@@ -33,7 +33,7 @@ export class SourcesController {
   @ApiOperation({
     summary: 'List sources with pagination and filtering',
     description:
-      'Returns global sources with lifecycle, health, ingestion, web configuration, associated taxonomy, and stream details. Supports operational filters and optional inclusion of soft-deleted records.',
+      'Returns global sources with lifecycle, health, ingestion, web configuration, and associated taxonomy details. Supports operational filters and optional inclusion of soft-deleted records.',
   })
   @ApiResponse({ status: 200, type: PaginatedResponseDto })
   @ApiResponse({ status: 401, type: ErrorResponseDto })

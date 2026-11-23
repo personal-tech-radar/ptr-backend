@@ -88,7 +88,6 @@ describe('SourceCandidatesService', () => {
       expect.objectContaining({
         sourceId: 'source-1',
         technologyInterestId: 'taxonomy-1',
-        contentStreamId: null,
       }),
     );
     expect(candidateRepo.save).toHaveBeenCalledWith(

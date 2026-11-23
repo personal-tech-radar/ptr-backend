@@ -21,7 +21,7 @@ export class IngestionScheduleService {
 
   async findDue(now = new Date()): Promise<DueSourceJob[]> {
     const coverages = await this.coverageRepo.find({
-      relations: { source: true, contentStream: true },
+      relations: { source: true },
       where: {
         source: {
           type: In([SourceType.RSS, SourceType.ATOM, SourceType.WEB]),

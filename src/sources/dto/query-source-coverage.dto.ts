@@ -23,10 +23,6 @@ export class QuerySourceCoverageDto {
   @IsOptional()
   @IsUUID()
   technologyInterestId?: string;
-  @ApiPropertyOptional({ description: 'Filter by one content stream ID' })
-  @IsOptional()
-  @IsUUID()
-  streamId?: string;
   @ApiPropertyOptional({ enum: TechnologyInterestKind, description: 'Filter by taxonomy kind' })
   @IsOptional()
   @IsEnum(TechnologyInterestKind)
@@ -44,7 +40,7 @@ export class QuerySourceCoverageDto {
   @IsInt()
   @Min(0)
   minActiveSources?: number;
-  @ApiPropertyOptional({ description: 'Return only taxonomy/stream rows with no active sources' })
+  @ApiPropertyOptional({ description: 'Return only taxonomy rows with no active sources' })
   @IsOptional()
   @Transform(({ value }) => value === true || value === 'true')
   @IsBoolean()

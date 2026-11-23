@@ -31,7 +31,6 @@ type SourceWithWebConfig = Source & {
   webConfig?: WebSourceConfig;
   associatedTechnologies?: Array<{ id: string; name: string }>;
   associatedInterests?: Array<{ id: string; name: string }>;
-  associatedStreams?: Array<{ id: string; key: string }>;
   promotionEvidenceCount?: number;
   nextScheduledFetchAt?: Date | null;
 };
@@ -312,7 +311,7 @@ export class SourcesService {
     if (sources.length === 0) return [];
     const coverages = await this.sourceCoverageRepo.find({
       where: { sourceId: In(sources.map((source) => source.id)) },
-      relations: { technologyInterest: true, contentStream: true },
+      relations: { technologyInterest: true },
     });
     const evidence = await this.promotionEvidenceRepo
       .createQueryBuilder('evidence')
@@ -342,11 +341,6 @@ export class SourcesService {
           id: coverage.technologyInterestId,
           name: coverage.technologyInterest.name,
         }));
-      const streams = sourceCoverages.flatMap((coverage) =>
-        coverage.contentStreamId && coverage.contentStream
-          ? [{ id: coverage.contentStreamId, key: coverage.contentStream.key }]
-          : [],
-      );
       const intervalHours = 12;
       const last = source.lastSuccessfulFetchAt ?? source.lastAttemptAt;
       return {
@@ -355,7 +349,6 @@ export class SourcesService {
         promotionProgress: Math.min(3, evidenceCountBySourceId.get(source.id) ?? 0),
         associatedTechnologies: uniqueById(technologies),
         associatedInterests: uniqueById(interests),
-        associatedStreams: uniqueById(streams),
         nextScheduledFetchAt:
           source.status === SourceStatus.DISABLED || !last || !Number.isFinite(intervalHours)
             ? null
@@ -387,14 +380,11 @@ export class SourcesService {
     await this.sourceRepo.update(id, { lastCheckedAt: new Date() });
   }
 
-  async beginIngestionAttempt(
-    sourceId: string,
-    streamIds: string[],
-  ): Promise<SourceIngestionAttempt> {
+  async beginIngestionAttempt(sourceId: string): Promise<SourceIngestionAttempt> {
     const now = new Date();
     await this.sourceRepo.update(sourceId, { lastAttemptAt: now, lastCheckedAt: now });
     return this.ingestionAttemptRepo.save(
-      this.ingestionAttemptRepo.create({ sourceId, streamIds, startedAt: now }),
+      this.ingestionAttemptRepo.create({ sourceId, startedAt: now }),
     );
   }
 

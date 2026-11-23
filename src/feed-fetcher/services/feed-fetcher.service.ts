@@ -61,7 +61,7 @@ export class FeedFetcherService {
       throw new Error('Unsupported source type cannot be ingested');
     }
     this.logger.info(`Fetching source: ${source.name}`, { url: source.url });
-    const attempt = await this.sourcesService.beginIngestionAttempt(sourceId, []);
+    const attempt = await this.sourcesService.beginIngestionAttempt(sourceId);
     try {
       if (source.type === SourceType.WEB) {
         const count = await this.webSourceFetcherService.fetchSource(source, attempt.id);

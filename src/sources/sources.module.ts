@@ -34,7 +34,6 @@ import { TaxonomySourceProposalService } from './services/taxonomy-source-propos
 import { SourceCoverageQueryService } from './services/source-coverage-query.service';
 import { SourcePromotionEvidenceQueryService } from './services/source-promotion-evidence-query.service';
 import { TechnologyInterest } from '../taxonomy/entities/technology-interest.entity';
-import { ContentStream } from '../taxonomy/entities/content-stream.entity';
 import { TaxonomySourceDiscoveryRequest } from '../taxonomy/entities/taxonomy-source-discovery-request.entity';
 import { TaxonomySourceDiscoveryProcessor } from '../taxonomy/processors/taxonomy-source-discovery.processor';
 
@@ -51,7 +50,6 @@ import { TaxonomySourceDiscoveryProcessor } from '../taxonomy/processors/taxonom
       DiscoveryQuotaRecord,
       SourceIngestionAttempt,
       TechnologyInterest,
-      ContentStream,
       TaxonomySourceDiscoveryRequest,
     ]),
     HttpModule,

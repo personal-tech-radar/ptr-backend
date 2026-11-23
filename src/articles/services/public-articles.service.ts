@@ -2,7 +2,6 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import { ArticleAnalysis } from '../../ai-analysis/entities/article-analysis.entity';
-import { ArticleStream } from '../../ai-analysis/entities/article-stream.entity';
 import { ArticleTechnologyInterest } from '../../ai-analysis/entities/article-technology-interest.entity';
 import { PaginatedResponseDto } from '../../common/dto/paginated-response.dto';
 import { TechnologyInterestKind } from '../../taxonomy/entities/technology-interest.entity';
@@ -18,7 +17,6 @@ export class PublicArticlesService {
     @InjectRepository(ArticleAnalysis) private readonly analyses: Repository<ArticleAnalysis>,
     @InjectRepository(ArticleTechnologyInterest)
     private readonly taxonomyLinks: Repository<ArticleTechnologyInterest>,
-    @InjectRepository(ArticleStream) private readonly streamLinks: Repository<ArticleStream>,
   ) {}
 
   async findAll(
@@ -55,31 +53,23 @@ export class PublicArticlesService {
       .andWhere('a.status = :status', { status: ArticleStatus.ANALYZED })
       .andWhere('analysis.qualityScore >= :quality', { quality: PUBLIC_CONTENT_MIN_QUALITY_SCORE })
       .andWhere('a.deletedAt IS NULL')
-      .andWhere('source.deletedAt IS NULL')
-      .andWhere('EXISTS (SELECT 1 FROM article_streams ps WHERE ps."articleId" = a.id)');
+      .andWhere('source.deletedAt IS NULL');
   }
 
   async mapMany(rows: ArticleAnalysis[]): Promise<PublicArticleResponseDto[]> {
     const ids = rows.map((row) => row.articleId);
     if (!ids.length) return [];
-    const [taxonomy, streams] = await Promise.all([
-      this.taxonomyLinks.find({ where: { articleId: In(ids) }, relations: ['technologyInterest'] }),
-      this.streamLinks.find({ where: { articleId: In(ids) }, relations: ['stream'] }),
-    ]);
+    const taxonomy = await this.taxonomyLinks.find({
+      where: { articleId: In(ids) },
+      relations: ['technologyInterest'],
+    });
     return rows.map((analysis) => {
       const articleTaxonomy = taxonomy.filter((link) => link.articleId === analysis.articleId);
-      const articleStreams = streams.filter((link) => link.articleId === analysis.articleId);
       const mapTaxonomy = (kind: TechnologyInterestKind) =>
         articleTaxonomy
           .filter((link) => link.technologyInterest.kind === kind)
           .map((link) => ({ id: link.technologyInterest.id, name: link.technologyInterest.name }));
-      const mapStream = (link: ArticleStream) => ({
-        id: link.stream.id,
-        key: link.stream.key,
-        name: link.stream.name,
-      });
       const article = analysis.article;
-      const primary = articleStreams.find((link) => link.isPrimary);
       return {
         id: article.id,
         title: article.title,
@@ -92,8 +82,6 @@ export class PublicArticlesService {
         longSummary: analysis.longSummary ?? analysis.shortSummary ?? article.summaryFromFeed,
         technologies: mapTaxonomy(TechnologyInterestKind.TECHNOLOGY),
         interests: mapTaxonomy(TechnologyInterestKind.INTEREST),
-        streams: articleStreams.map(mapStream),
-        primaryStream: primary ? mapStream(primary) : null,
         complexity: analysis.complexityLevel,
         qualityScore: analysis.qualityScore === null ? null : Number(analysis.qualityScore),
         publicClickCount: article.publicClickCount,

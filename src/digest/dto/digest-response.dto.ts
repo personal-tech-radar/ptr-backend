@@ -131,8 +131,8 @@ export function toDigestResponseDto(digest: Digest): DigestResponseDto {
     streamPages: (digest.streamPages ?? []).map((page) => ({
       id: page.id,
       streamId: page.streamId,
-      streamKey: page.streamKey || page.stream?.key || '',
-      streamName: page.streamName || page.stream?.name || '',
+      streamKey: page.streamKey,
+      streamName: page.streamName,
       url: `${appUrl}/digest-stream/${page.id}`,
     })),
   };

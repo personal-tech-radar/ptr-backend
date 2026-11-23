@@ -15,7 +15,6 @@ const article = (overrides: Partial<ScorableArticle> = {}): ScorableArticle => (
   technologyInterestIds: [],
   technologyIds: ['technology'],
   interestIds: ['interest'],
-  streamIds: ['stream'],
   ...overrides,
 });
 
@@ -23,7 +22,6 @@ const profile = (overrides: Partial<ScoringProfile> = {}): ScoringProfile => ({
   technologyInterestIds: [],
   technologyIds: ['technology'],
   interestIds: ['interest'],
-  contentStreamIds: ['stream'],
   level: UserLevel.SENIOR,
   ...overrides,
 });
@@ -31,10 +29,8 @@ const profile = (overrides: Partial<ScoringProfile> = {}): ScoringProfile => ({
 describe('RelevanceScoringService', () => {
   const service = new RelevanceScoringService();
 
-  it('does not gate eligibility on retired content streams', () => {
-    expect(service.computeScore(article(), profile({ contentStreamIds: ['other'] })).eligible).toBe(
-      true,
-    );
+  it('keeps every taxonomy-scored article eligible', () => {
+    expect(service.computeScore(article(), profile()).eligible).toBe(true);
   });
 
   it('scores technologies and interests separately and adds only bounded source influence', () => {

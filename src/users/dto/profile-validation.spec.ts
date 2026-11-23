@@ -46,7 +46,6 @@ describe('profile DTO validation', () => {
       timezone: 'Asia/Tbilisi',
       level: 'middle',
       technologyInterests: [{ kind: 'technology', name: 'Node.js' }],
-      contentStreamIds: ['123e4567-e89b-42d3-a456-426614174000'],
     };
 
     await expect(

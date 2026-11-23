@@ -7,15 +7,6 @@ export class PublicTaxonomyItemDto {
   name: string;
 }
 
-export class PublicStreamItemDto {
-  @ApiProperty()
-  id: string;
-  @ApiProperty()
-  key: string;
-  @ApiProperty()
-  name: string;
-}
-
 export class PublicArticleResponseDto {
   @ApiProperty()
   id: string;
@@ -39,10 +30,6 @@ export class PublicArticleResponseDto {
   technologies: PublicTaxonomyItemDto[];
   @ApiProperty({ type: [PublicTaxonomyItemDto] })
   interests: PublicTaxonomyItemDto[];
-  @ApiProperty({ type: [PublicStreamItemDto] })
-  streams: PublicStreamItemDto[];
-  @ApiPropertyOptional({ type: PublicStreamItemDto })
-  primaryStream: PublicStreamItemDto | null;
   @ApiPropertyOptional()
   complexity: string | null;
   @ApiPropertyOptional()

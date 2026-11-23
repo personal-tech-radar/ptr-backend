@@ -55,7 +55,7 @@ export class FeedController {
   @ApiOperation({
     summary: "Get the current user's personalized feed",
     description:
-      'Returns globally analyzed articles eligible for the user’s selected streams, scored by the shared deterministic personalization service and grouped by local calendar day. Supports stream, taxonomy, source, date, and saved filters; onboarding and email verification must both be complete.',
+      'Returns globally analyzed articles in a flat, personalized feed grouped by local calendar day. Supports taxonomy, source, date, and saved filters; onboarding and email verification must both be complete.',
   })
   @ApiResponse({ status: 200, type: FeedResponseDto })
   @ApiResponse({ status: 400, type: ErrorResponseDto })

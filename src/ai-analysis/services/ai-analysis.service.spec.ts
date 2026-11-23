@@ -417,10 +417,6 @@ describe('AiAnalysisService', () => {
       await service.analyzeArticle(articleId);
 
       expect(mockDataSource.transaction).toHaveBeenCalledTimes(1);
-      expect(mockManager.save).not.toHaveBeenCalledWith(
-        expect.anything(),
-        expect.objectContaining({ mainStreamId: expect.anything() }),
-      );
     });
   });
 });

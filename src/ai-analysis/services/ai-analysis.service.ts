@@ -192,10 +192,7 @@ export class AiAnalysisService implements OnModuleInit {
   async preAnalyzeArticle(
     articleId: string,
     requiredTaxonomyName?: string,
-    _requiredStreamKey?: string,
   ): Promise<ArticleAnalysis> {
-    // Keep the legacy caller signature, but streams no longer gate pre-screen eligibility.
-    void _requiredStreamKey;
     const existing = await this.analysisRepo.findOne({ where: { articleId } });
     if (existing) return existing;
 

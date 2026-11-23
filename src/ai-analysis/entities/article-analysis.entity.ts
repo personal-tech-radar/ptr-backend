@@ -4,13 +4,11 @@ import {
   DeleteDateColumn,
   Entity,
   JoinColumn,
-  ManyToOne,
   OneToOne,
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm';
 import { Article } from '../../articles/entities/article.entity';
-import { ContentStream } from '../../taxonomy/entities/content-stream.entity';
 
 export enum ArticleMaterialType {
   ARTICLE = 'article',
@@ -110,13 +108,6 @@ export class ArticleAnalysis {
 
   @Column({ type: 'jsonb', nullable: true })
   securityData: Record<string, unknown> | null;
-
-  @Column({ type: 'uuid', nullable: true })
-  mainStreamId: string | null;
-
-  @ManyToOne(() => ContentStream)
-  @JoinColumn({ name: 'mainStreamId' })
-  mainStream: ContentStream | null;
 
   @DeleteDateColumn({ type: 'timestamp', nullable: true })
   deletedAt: Date | null;

@@ -7,21 +7,12 @@ import {
   ManyToOne,
   PrimaryGeneratedColumn,
 } from 'typeorm';
-import { ContentStream } from '../../taxonomy/entities/content-stream.entity';
 import { TechnologyInterest } from '../../taxonomy/entities/technology-interest.entity';
 import { SourceDiscoveryOrigin } from './source-candidate.entity';
 import { Source } from './source.entity';
 
 @Entity('source_coverages')
-@Index('UQ_source_coverages_taxonomy_without_stream', ['sourceId', 'technologyInterestId'], {
-  unique: true,
-  where: '"contentStreamId" IS NULL',
-})
-@Index(
-  'UQ_source_coverages_taxonomy_with_stream',
-  ['sourceId', 'technologyInterestId', 'contentStreamId'],
-  { unique: true, where: '"contentStreamId" IS NOT NULL' },
-)
+@Index('UQ_source_coverages_taxonomy', ['sourceId', 'technologyInterestId'], { unique: true })
 export class SourceCoverage {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -39,13 +30,6 @@ export class SourceCoverage {
   @ManyToOne(() => TechnologyInterest, { onDelete: 'CASCADE' })
   @JoinColumn({ name: 'technologyInterestId' })
   technologyInterest: TechnologyInterest;
-
-  @Column({ type: 'uuid', nullable: true, default: null })
-  contentStreamId: string | null;
-
-  @ManyToOne(() => ContentStream, { onDelete: 'CASCADE', nullable: true })
-  @JoinColumn({ name: 'contentStreamId' })
-  contentStream: ContentStream | null;
 
   @Column({ type: 'enum', enum: SourceDiscoveryOrigin })
   origin: SourceDiscoveryOrigin;

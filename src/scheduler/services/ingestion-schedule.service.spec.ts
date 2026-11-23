@@ -17,18 +17,14 @@ describe('IngestionScheduleService', () => {
     sourceQb.getMany.mockResolvedValue([]);
   });
 
-  it('creates one prioritized ingestion job for a multi-stream source', async () => {
+  it('creates one prioritized ingestion job for a covered source', async () => {
     coverageRepo.find.mockResolvedValue([
       {
         sourceId: 'source',
-        contentStreamId: 'security-id',
-        contentStream: { key: 'security' },
         source: { status: SourceStatus.ACTIVE, lastAttemptAt: null, lastSuccessfulFetchAt: null },
       },
       {
         sourceId: 'source',
-        contentStreamId: 'experience-id',
-        contentStream: { key: 'engineering_experience' },
         source: { status: SourceStatus.ACTIVE, lastAttemptAt: null, lastSuccessfulFetchAt: null },
       },
     ]);
@@ -39,8 +35,6 @@ describe('IngestionScheduleService', () => {
     coverageRepo.find.mockResolvedValue([
       {
         sourceId: 'source',
-        contentStreamId: 'security-id',
-        contentStream: { key: 'security' },
         source: { lastSuccessfulFetchAt: new Date('2026-07-31T11:30:00Z') },
       },
     ]);
@@ -51,8 +45,6 @@ describe('IngestionScheduleService', () => {
     coverageRepo.find.mockResolvedValue([
       {
         sourceId: 'candidate-source',
-        contentStreamId: null,
-        contentStream: null,
         source: {
           status: SourceStatus.CANDIDATE,
           lastAttemptAt: null,

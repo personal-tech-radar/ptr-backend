@@ -8,8 +8,6 @@ export interface ScoringProfile {
   technologyInterestIds: string[];
   technologyIds?: string[];
   interestIds?: string[];
-  /** @deprecated Compatibility shape; ignored by the Discover/Protect scorer. */
-  contentStreamIds?: string[];
   /** @deprecated Compatibility shape; complexity is no longer level-gated. */
   level?: UserLevel | null;
   // sourceId -> adjustment (existing ±8-range value from UserSourcePreference)
@@ -23,8 +21,6 @@ export interface ScorableArticle {
   technologyInterestIds: string[];
   technologyIds?: string[];
   interestIds?: string[];
-  // mainStreamId + secondary ArticleStream ids, pre-merged by caller.
-  streamIds: string[];
 }
 
 export interface ScoringConfig {
@@ -49,8 +45,6 @@ export interface ScoringResultBreakdown {
 }
 
 export interface ScoringResult {
-  // false ONLY on content-stream mismatch — per-article feedback is a soft penalty, not a
-  // hard exclusion (see RelevanceScoringService).
   eligible: boolean;
   score: number;
   breakdown: ScoringResultBreakdown;

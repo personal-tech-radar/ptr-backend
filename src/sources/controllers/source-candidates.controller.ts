@@ -34,7 +34,7 @@ export class SourceCandidatesController {
   @ApiOperation({
     summary: 'List source candidates with pagination and status filter',
     description:
-      'Returns candidate proposals from user submission or taxonomy discovery, including origin, requested stream, terminal status, linked fetchable source when verified, and specific rejection code and reason.',
+      'Returns candidate proposals from user submission or taxonomy discovery, including origin, terminal status, linked fetchable source when verified, and specific rejection code and reason.',
   })
   @ApiResponse({ status: 200, type: PaginatedResponseDto })
   @ApiResponse({ status: 401, type: ErrorResponseDto })

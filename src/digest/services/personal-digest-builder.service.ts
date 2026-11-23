@@ -297,7 +297,6 @@ export class PersonalDigestBuilderService {
       .createQueryBuilder('analysis')
       .innerJoinAndSelect('analysis.article', 'article')
       .innerJoinAndSelect('article.source', 'source')
-      .leftJoinAndSelect('analysis.mainStream', 'mainStream')
       .where('analysis.fullAnalysisAt IS NOT NULL')
       .andWhere('analysis.preScreenIsRelevant = true')
       .andWhere('article.status = :status', { status: ArticleStatus.ANALYZED })
@@ -341,7 +340,6 @@ export class PersonalDigestBuilderService {
         interestIds: articleLinks
           .filter((link) => link.technologyInterest.kind === TechnologyInterestKind.INTEREST)
           .map((link) => link.technologyInterestId),
-        streamIds: [],
       };
       return {
         candidate,

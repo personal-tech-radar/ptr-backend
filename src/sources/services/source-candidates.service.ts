@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { IsNull, Repository } from 'typeorm';
+import { Repository } from 'typeorm';
 import { validate as uuidValidate } from 'uuid';
 import { LoggingService } from '../../common/logging/logging.service';
 import { HttpService } from '../../common/http/http.service';
@@ -36,7 +36,6 @@ export interface CreateSourceCandidateInput {
   origin?: SourceDiscoveryOrigin;
   submittedByUserId?: string | null;
   technologyInterestId?: string | null;
-  contentStreamId?: string | null;
   proposedName?: string | null;
   expectedSourceType?: SourceType | null;
   relevanceReason?: string | null;
@@ -83,7 +82,6 @@ export class SourceCandidatesService {
         existing.submittedByUserId = input.submittedByUserId;
       if (input.technologyInterestId !== undefined)
         existing.technologyInterestId = input.technologyInterestId;
-      if (input.contentStreamId !== undefined) existing.contentStreamId = input.contentStreamId;
       if (input.proposedName !== undefined) existing.proposedName = input.proposedName;
       if (input.expectedSourceType !== undefined)
         existing.expectedSourceType = input.expectedSourceType;
@@ -98,7 +96,6 @@ export class SourceCandidatesService {
       origin: input.origin ?? SourceDiscoveryOrigin.SEED,
       submittedByUserId: input.submittedByUserId ?? null,
       technologyInterestId: input.technologyInterestId ?? null,
-      contentStreamId: input.contentStreamId ?? null,
       proposedName: input.proposedName ?? null,
       expectedSourceType: input.expectedSourceType ?? null,
       relevanceReason: input.relevanceReason ?? null,
@@ -384,7 +381,6 @@ export class SourceCandidatesService {
       where: {
         sourceId,
         technologyInterestId: candidate.technologyInterestId,
-        contentStreamId: IsNull(),
       },
     });
     if (!existing) {
@@ -392,7 +388,6 @@ export class SourceCandidatesService {
         this.sourceCoverageRepo.create({
           sourceId,
           technologyInterestId: candidate.technologyInterestId,
-          contentStreamId: null,
           origin: candidate.origin,
         }),
       );

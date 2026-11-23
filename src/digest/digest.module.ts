@@ -10,7 +10,6 @@ import { TaxonomyModule } from '../taxonomy/taxonomy.module';
 import { UserActionsModule } from '../user-actions/user-actions.module';
 import { UsersModule } from '../users/users.module';
 import { ArticleAnalysis } from '../ai-analysis/entities/article-analysis.entity';
-import { ArticleStream } from '../ai-analysis/entities/article-stream.entity';
 import { ArticleTechnologyInterest } from '../ai-analysis/entities/article-technology-interest.entity';
 import { AdminDigestController } from './controllers/admin-digest.controller';
 import { DigestStreamPageController } from './controllers/digest-stream-page.controller';
@@ -43,7 +42,6 @@ import { DigestArchiveService } from './services/digest-archive.service';
       Digest,
       DigestItem,
       ArticleAnalysis,
-      ArticleStream,
       ArticleTechnologyInterest,
       Article,
       Source,

@@ -45,7 +45,7 @@ export class ArticlesController {
   @ApiOperation({
     summary: 'List public articles with pagination and filtering',
     description:
-      'API-key content endpoint returning globally analyzed public article data, taxonomy, streams, source information, redirect URL, and public/personal click counters without personalized state or internal processing fields.',
+      'API-key content endpoint returning globally analyzed public article data, taxonomy, source information, redirect URL, and public/personal click counters without personalized state or internal processing fields.',
   })
   @ApiResponse({ status: 200, type: PaginatedResponseDto })
   findAll(

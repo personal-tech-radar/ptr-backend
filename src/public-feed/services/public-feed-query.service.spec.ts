@@ -101,14 +101,6 @@ describe('PublicFeedQueryService', () => {
   });
 
   describe('legacy stream membership', () => {
-    it('does not query article_streams or resolve stream keys', async () => {
-      const qb = buildQb([]);
-      mockAnalysisRepo.createQueryBuilder.mockReturnValue(qb);
-
-      await service.getFeed({} as QueryPublicFeedDto);
-
-      expect(qb.andWhere.mock.calls.some(([sql]: [string]) => sql.includes('article_streams'))).toBe(false);
-    });
   });
 
   describe('date range filter', () => {

@@ -132,7 +132,6 @@ describe('PersonalDigestBuilderService', () => {
         title: 'Article',
         url: 'https://example.com',
       },
-      mainStream: null,
       shortSummary: 'Summary',
     };
     qb.getMany.mockResolvedValue([analysis]);
