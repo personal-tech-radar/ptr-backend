@@ -12,10 +12,8 @@ import { UsersModule } from '../users/users.module';
 import { ArticleAnalysis } from '../ai-analysis/entities/article-analysis.entity';
 import { ArticleTechnologyInterest } from '../ai-analysis/entities/article-technology-interest.entity';
 import { AdminDigestController } from './controllers/admin-digest.controller';
-import { DigestStreamPageController } from './controllers/digest-stream-page.controller';
 import { DigestItem } from './entities/digest-item.entity';
 import { Digest } from './entities/digest.entity';
-import { DigestStreamPage } from './entities/digest-stream-page.entity';
 import { DigestDeliveryFact } from './entities/digest-delivery-fact.entity';
 import { Article } from '../articles/entities/article.entity';
 import { Source } from '../sources/entities/source.entity';
@@ -31,7 +29,6 @@ import { DigestQueryService } from './services/digest-query.service';
 import { DigestSweepService } from './services/digest-sweep.service';
 import { EmailTemplateService } from './services/email-template.service';
 import { PersonalDigestBuilderService } from './services/personal-digest-builder.service';
-import { DigestStreamPageService } from './services/digest-stream-page.service';
 import { DigestArchive } from './entities/digest-archive.entity';
 import { DigestArchiveController } from './controllers/digest-archive.controller';
 import { DigestArchiveService } from './services/digest-archive.service';
@@ -47,7 +44,6 @@ import { DigestArchiveService } from './services/digest-archive.service';
       Source,
       SourceCandidate,
       SourceIngestionAttempt,
-      DigestStreamPage,
       DigestDeliveryFact,
       SourcePromotionEvidence,
       SourceTaxonomyObservation,
@@ -63,7 +59,7 @@ import { DigestArchiveService } from './services/digest-archive.service';
     UserActionsModule,
     UsersModule,
   ],
-  controllers: [AdminDigestController, DigestStreamPageController, DigestArchiveController],
+  controllers: [AdminDigestController, DigestArchiveController],
   providers: [
     AiDigestService,
     EmailTemplateService,
@@ -72,7 +68,6 @@ import { DigestArchiveService } from './services/digest-archive.service';
     DigestQueryService,
     DigestProcessor,
     DigestBootstrapService,
-    DigestStreamPageService,
     SourcePromotionService,
     DigestArchiveService,
   ],

@@ -30,8 +30,7 @@ export class FeedCacheService {
     return `${this.buildKey(userId, query, resolvedBeforeDate, days)}:u${userVersion}:s${this.hashVersionMap(versions)}`;
   }
 
-  // Stable across param order — filters are sorted before hashing, so `?stream=a&stream=b` and
-  // `?stream=b&stream=a` hash identically. Uses Node's built-in crypto (no new dependency).
+  // Stable across parameter order — filters are sorted before hashing.
   buildKey(userId: string, query: QueryFeedDto, resolvedBeforeDate: string, days: number): string {
     const filterHash = this.hashFilters(query);
     return `${FEED_CACHE_KEY_PREFIX}:${userId}:${filterHash}:${resolvedBeforeDate}:${days}`;

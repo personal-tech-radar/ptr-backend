@@ -7,9 +7,9 @@ processor owns BullMQ execution, retry state, metrics, and sanitized terminal fa
 
 ## Data flow
 
-Pre-analysis receives supported streams and current taxonomy and decides only whether processing
-continues. Full analysis stores quality, short and long summaries, normalized difficulty, stream membership,
-primary stream, and taxonomy links in `ArticleAnalysis` and related link entities.
+Pre-analysis receives the current taxonomy and decides only whether processing continues. Full analysis
+stores quality, short and long summaries, normalized difficulty, and taxonomy links in `ArticleAnalysis`
+and related link entities.
 
 ## Invariants and extension
 

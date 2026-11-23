@@ -34,7 +34,7 @@ accounted and disable a candidate source after the existing six-failure threshol
 
 Identity precedence is repository coordinates, canonical/feed/redirect URLs, normalized URL, then
 domain plus meaningful exact path. Domain alone never merges unrelated platform sections. Candidate
-coverage records the originating taxonomy and origin without requiring a legacy content stream.
+coverage records the originating taxonomy and origin without requiring a retired content stream.
 Existing equivalent sources are reused and receive only the missing taxonomy relationship.
 
 ## Limits, retries, and idempotency
@@ -57,7 +57,7 @@ One exhausted ingestion job is one logical attempt. Failures 1–2 remain active
 degraded, and failure 6 becomes disabled. Success restores active with zero failures. Disabled
 sources are never scheduled automatically and can be recovered through admin validation/activation.
 
-Admin coverage is paginated and filterable by taxonomy kind/entity, optional legacy stream, source
+Admin coverage is paginated and filterable by taxonomy kind/entity, source
 status, active count, and zero-active coverage. Coverage rows also expose observed-article counts
 and their evidence provenance. Source responses keep maturity separate from operational health and
 expose scheduled-Daily promotion progress capped at 0–3. Candidate responses expose the linked

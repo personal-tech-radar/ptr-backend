@@ -39,8 +39,8 @@ import { AiDigestService } from './ai-digest.service';
 import { DigestEmailItem, EmailTemplateService } from './email-template.service';
 
 const CONFIG: Record<DigestType, PersonalDigestConfig> = {
-  [DigestType.DAILY]: { periodHours: 24, articlesPerStream: 3, subjectSuffix: 'Daily Brief' },
-  [DigestType.WEEKLY]: { periodHours: 168, articlesPerStream: 6, subjectSuffix: 'Weekly Brief' },
+  [DigestType.DAILY]: { periodHours: 24, articlesPerDirection: 3, subjectSuffix: 'Daily Brief' },
+  [DigestType.WEEKLY]: { periodHours: 168, articlesPerDirection: 6, subjectSuffix: 'Weekly Brief' },
 };
 
 @Injectable()
@@ -116,7 +116,7 @@ export class PersonalDigestBuilderService {
     const candidates = history
       ? history.map((item) => item.analysis)
       : await this.fetchCandidates(dailyStart, periodEnd);
-    const scored = (await this.scoreForUser(user.id, candidates, type === DigestType.DAILY))
+    const scored = (await this.scoreForUser(user.id, candidates))
       .filter((item) => item.result.eligible)
       .sort((a, b) => b.result.score - a.result.score);
     const weeklyDirections = new Map(
@@ -124,8 +124,8 @@ export class PersonalDigestBuilderService {
     );
     const selected =
       type === DigestType.DAILY
-        ? await this.selectDaily(scored, config.articlesPerStream, user.id)
-        : this.selectWeekly(scored, weeklyDirections, config.articlesPerStream);
+        ? await this.selectDaily(scored, config.articlesPerDirection, user.id)
+        : this.selectWeekly(scored, weeklyDirections, config.articlesPerDirection);
     const statistics = await this.buildStatistics(periodStart, periodEnd, selected.length);
 
     if (selected.length === 0 && type === DigestType.DAILY) {
@@ -233,7 +233,7 @@ export class PersonalDigestBuilderService {
         actualRecipientEmail: delivery.actualRecipientEmail ?? null,
         sentAt: null,
         buildDebug: {
-          requestedItemCount: config.articlesPerStream * 5,
+          requestedItemCount: config.articlesPerDirection * 2,
           fallbackUsed: false,
           attempts: [
             {
@@ -315,7 +315,6 @@ export class PersonalDigestBuilderService {
   private async scoreForUser(
     userId: string,
     analyses: ArticleAnalysis[],
-    ignoreStreamMismatch = false,
   ): Promise<PersonalDigestScoredCandidate[]> {
     if (analyses.length === 0) return [];
     const articleIds = analyses.map((analysis) => analysis.articleId);
@@ -343,9 +342,7 @@ export class PersonalDigestBuilderService {
       };
       return {
         candidate,
-        result: this.relevanceScoringService.computeScore(candidate, profile, undefined, {
-          ignoreStreamMismatch,
-        }),
+        result: this.relevanceScoringService.computeScore(candidate, profile),
       };
     });
   }

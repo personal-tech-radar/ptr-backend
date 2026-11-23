@@ -38,7 +38,7 @@ export class AdminDigestController {
   @ApiOperation({
     summary: 'List digests with pagination and filtering',
     description:
-      'Returns scheduled and administrator-preview digest records, statuses, periods, recipients, delivery mode, and temporary per-stream page links with pagination and operational filters.',
+      'Returns scheduled and administrator-preview digest records, statuses, periods, recipients, delivery mode, with pagination and operational filters.',
   })
   @ApiResponse({ status: 200, type: PaginatedResponseDto })
   @ApiResponse({ status: 401, type: ErrorResponseDto })
@@ -72,7 +72,7 @@ export class AdminDigestController {
   @ApiOperation({
     summary: 'Get a single digest with its items',
     description:
-      'Returns the stored digest snapshot, selected article items, period, delivery state, statistics, temporary per-stream page links, and preview metadata when applicable.',
+      'Returns the stored digest snapshot, selected article items, period, delivery state, statistics, and preview metadata when applicable.',
   })
   @ApiResponse({ status: 200, type: DigestDetailResponseDto })
   @ApiResponse({ status: 401, type: ErrorResponseDto })

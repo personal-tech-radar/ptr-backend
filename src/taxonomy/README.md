@@ -2,8 +2,8 @@
 
 ## Purpose
 
-This module owns the global `TechnologyInterest` catalog, five fixed content streams, and user
-selection tables. Technologies and interests share one table and are distinguished by `kind`.
+This module owns the global `TechnologyInterest` catalog and user selection tables. Technologies and
+interests share one table and are distinguished by `kind`.
 
 ## Discovery flow
 
@@ -18,14 +18,13 @@ selection tables. Technologies and interests share one table and are distinguish
    Cancelling a pending job marks its request failed immediately while retaining the cooldown;
    administrator retry remains a separate manual action.
 4. `TaxonomySourceDiscoveryProcessor` asks the configured LLM for structured source proposals.
-5. Technologies use all five streams; interests use industry pulse, engineering experience, and
-   expert opinions and practices only.
+5. Technologies and interests are used as taxonomy signals for source discovery and personalization.
 6. Every proposal enters the shared sources candidate coordinator for normalization, deduplication,
    retries, extraction, relevance validation, activation, or terminal rejection.
-7. The active source retains only the taxonomy and stream relationship that caused discovery.
+7. The active source retains only the taxonomy relationship that caused discovery.
 8. Normal ingestion persists publications; pre-analysis skips unsupported items and relevant items
    continue to one global analysis row and deterministic score.
-9. The initiating user's feed becomes eligible when its taxonomy and streams match the article.
+9. The initiating user's feed becomes eligible when its taxonomy matches the article.
 
 Discovery requests are business records, not one row per retry. Their lifecycle is `queued` →
 `running` → `completed` or `failed`; retry count and last error remain on the same row.

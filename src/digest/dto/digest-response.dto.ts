@@ -46,29 +46,6 @@ export class DigestResponseDto {
 
   @ApiProperty()
   createdAt: Date;
-
-  @ApiProperty({
-    type: () => [DigestStreamPageLinkResponseDto],
-    description: 'Temporary backend-rendered pages for the streams included in this digest',
-  })
-  streamPages: DigestStreamPageLinkResponseDto[];
-}
-
-export class DigestStreamPageLinkResponseDto {
-  @ApiProperty({ format: 'uuid' })
-  id: string;
-
-  @ApiPropertyOptional({ format: 'uuid', nullable: true })
-  streamId: string | null;
-
-  @ApiProperty()
-  streamKey: string;
-
-  @ApiProperty()
-  streamName: string;
-
-  @ApiProperty({ description: 'Permanent opaque URL for the temporary rendered stream page' })
-  url: string;
 }
 
 export class DigestItemResponseDto {
@@ -113,7 +90,6 @@ export class DigestDetailResponseDto extends DigestResponseDto {
 // digest.user must be loaded (joined) for userEmail to resolve — see
 // DigestQueryService.findAll/findByIdWithItems.
 export function toDigestResponseDto(digest: Digest): DigestResponseDto {
-  const appUrl = (process.env.APP_URL || 'http://localhost:3000').replace(/\/$/, '');
   return {
     id: digest.id,
     userId: digest.userId,
@@ -128,13 +104,6 @@ export function toDigestResponseDto(digest: Digest): DigestResponseDto {
     actualRecipientEmail: digest.actualRecipientEmail,
     sentAt: digest.sentAt,
     createdAt: digest.createdAt,
-    streamPages: (digest.streamPages ?? []).map((page) => ({
-      id: page.id,
-      streamId: page.streamId,
-      streamKey: page.streamKey,
-      streamName: page.streamName,
-      url: `${appUrl}/digest-stream/${page.id}`,
-    })),
   };
 }
 

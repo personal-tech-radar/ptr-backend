@@ -17,10 +17,7 @@ export class RelevanceScoringService {
     article: ScorableArticle,
     profile: ScoringProfile,
     config: ScoringConfig = DEFAULT_SCORING_CONFIG,
-    _options: { ignoreStreamMismatch?: boolean } = {},
   ): ScoringResult {
-    void _options;
-
     const technologyMatch = this.computeTaxonomyOverlap(
       article.technologyIds ?? article.technologyInterestIds,
       profile.technologyIds ?? profile.technologyInterestIds,

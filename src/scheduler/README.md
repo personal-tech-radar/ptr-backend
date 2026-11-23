@@ -14,7 +14,7 @@ the two long-form streams.
 
 The primary ingestion queue uses deterministic source/time-bucket IDs, persisted attempts, and
 idempotent article upserts. The browser queue is only an isolated Playwright sub-step. Analysis and
-digest queues remain separate. Pre-analysis checks stream and taxonomy relevance; skipped articles
+digest queues remain separate. Pre-analysis checks taxonomy relevance; skipped articles
 remain stored, while relevant articles continue to one global full-analysis row.
 
 ## Digests and timezones
@@ -28,9 +28,7 @@ Message links use the externally reachable `APP_URL` configured for the environm
 
 ## Cache and retention
 
-Each stream has a Redis version counter. Successful ingestion increments only completed streams;
-public and personal per-stream keys include that version, and combined personal keys include all
-selected versions plus the user profile version. Old entries expire by TTL.
+Feed cache versions are user-scoped and expire by TTL after invalidation.
 
 BullMQ handles completed/failed job retention. Scheduled cleanup removes technical records older than
 `TECHNICAL_HISTORY_RETENTION_DAYS`; articles, sources, final candidate outcomes, digests, openings,

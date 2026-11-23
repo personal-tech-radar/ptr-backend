@@ -25,7 +25,6 @@ not create additional Weekly eligibility events. Empty Weekly results are sent a
 
 Migration `1797000100000-ArchiveSentDigests` copies every sent issue into `digest_archives` before
 the live digest graph or legacy article memberships are retired. It stores the exact subject,
-intro, HTML/text bodies, ordered items, directions, source/article/analysis snapshots, stream-page
-labels, and legacy taxonomy memberships without foreign keys to mutable tables. Authenticated users
-can read their own history through `GET /digest-archive` and `GET /digest-archive/:id`; there are no
-write routes for the archive.
+intro, HTML/text bodies, ordered items, directions, source/article/analysis snapshots, legacy page labels and legacy taxonomy memberships without foreign keys to mutable tables. Authenticated users
+can read their own history through `GET /digest-archive` and `GET /digest-archive/:id`; there are no write routes for the archive. The live digest API exposes only Discover/Protect items;
+legacy stream-page data is available only in the archive payload.

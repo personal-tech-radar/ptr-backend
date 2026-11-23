@@ -18,7 +18,7 @@ export interface PersonalDigestScoredCandidate {
 
 export interface PersonalDigestConfig {
   periodHours: number;
-  articlesPerStream: number;
+  articlesPerDirection: number;
   subjectSuffix: string;
 }
 
