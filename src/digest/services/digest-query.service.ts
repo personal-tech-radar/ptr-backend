@@ -6,6 +6,7 @@ import { AdminQueryDigestDto } from '../dto/admin-query-digest.dto';
 import { DigestResponseDto, toDigestResponseDto } from '../dto/digest-response.dto';
 import { Digest, DigestDeliveryMode, DigestStatus } from '../entities/digest.entity';
 import { DigestDeliveryFact } from '../entities/digest-delivery-fact.entity';
+import { SourcePromotionService } from './source-promotion.service';
 
 @Injectable()
 export class DigestQueryService {
@@ -14,6 +15,7 @@ export class DigestQueryService {
     private readonly digestRepo: Repository<Digest>,
     @InjectRepository(DigestDeliveryFact)
     private readonly deliveryFactRepo: Repository<DigestDeliveryFact>,
+    private readonly sourcePromotionService: SourcePromotionService,
   ) {}
 
   async findById(id: string): Promise<Digest> {
@@ -88,7 +90,7 @@ export class DigestQueryService {
       const digest = await manager.findOne(Digest, { where: { id: digestId } });
       if (!digest || digest.deliveryMode !== DigestDeliveryMode.SCHEDULED || !digest.userId) return;
 
-      await manager
+      const deliveryFactInsert = await manager
         .getRepository(DigestDeliveryFact)
         .createQueryBuilder()
         .insert()
@@ -103,6 +105,9 @@ export class DigestQueryService {
         })
         .orIgnore()
         .execute();
+      if (deliveryFactInsert?.identifiers?.length && this.sourcePromotionService) {
+        await this.sourcePromotionService.recordDailyDelivery(manager, digest, recipientEmail);
+      }
     });
   }
 

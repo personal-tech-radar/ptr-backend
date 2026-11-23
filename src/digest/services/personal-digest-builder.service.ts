@@ -270,6 +270,8 @@ export class PersonalDigestBuilderService {
           direction,
           // Only daily selection computes provenance; weekly items remain historically unknown.
           isCandidate: (item as { isCandidate?: boolean }).isCandidate ?? null,
+          matchedTechnologyInterestIds: item.candidate.technologyIds ?? [],
+          matchedInterestIds: item.candidate.interestIds ?? [],
         });
       }),
     );

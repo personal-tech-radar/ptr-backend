@@ -48,6 +48,12 @@ export class DigestItem {
   @Column({ type: 'boolean', nullable: true, default: null })
   isCandidate: boolean | null;
 
+  @Column({ type: 'jsonb', nullable: true, default: null })
+  matchedTechnologyInterestIds: string[] | null;
+
+  @Column({ type: 'jsonb', nullable: true, default: null })
+  matchedInterestIds: string[] | null;
+
   @DeleteDateColumn({ type: 'timestamp', nullable: true })
   deletedAt: Date | null;
 

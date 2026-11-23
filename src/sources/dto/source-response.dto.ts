@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { SourceCategory, SourceStatus, SourceType } from '../entities/source.entity';
+import { SourceCategory, SourceMaturity, SourceStatus, SourceType } from '../entities/source.entity';
 import { WebConfigResponseDto } from './web-config.dto';
 
 export class SourceResponseDto {
@@ -23,6 +23,12 @@ export class SourceResponseDto {
 
   @ApiProperty({ enum: SourceStatus })
   status: SourceStatus;
+
+  @ApiProperty({ enum: SourceMaturity })
+  maturity: SourceMaturity;
+
+  @ApiPropertyOptional({ description: 'Distinct scheduled Daily articles observed for promotion' })
+  promotionEvidenceCount?: number;
 
   @ApiProperty()
   consecutiveFailures: number;

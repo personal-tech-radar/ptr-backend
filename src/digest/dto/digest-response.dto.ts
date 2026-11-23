@@ -97,6 +97,12 @@ export class DigestItemResponseDto {
       'Whether the source was a Candidate when this digest item was selected; null for historical items',
   })
   isCandidate: boolean | null;
+
+  @ApiPropertyOptional({ type: [String], nullable: true })
+  matchedTechnologyInterestIds: string[] | null;
+
+  @ApiPropertyOptional({ type: [String], nullable: true })
+  matchedInterestIds: string[] | null;
 }
 
 export class DigestDetailResponseDto extends DigestResponseDto {
@@ -153,6 +159,8 @@ function toDigestItemResponseDto(item: DigestItem): DigestItemResponseDto {
     scoreBreakdown: item.scoreBreakdown,
     direction: item.direction,
     isCandidate: item.isCandidate ?? null,
+    matchedTechnologyInterestIds: item.matchedTechnologyInterestIds ?? null,
+    matchedInterestIds: item.matchedInterestIds ?? null,
   };
 }
 

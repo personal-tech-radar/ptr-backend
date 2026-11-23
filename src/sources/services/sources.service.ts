@@ -25,12 +25,14 @@ import { WebSourceConfig } from '../entities/web-source-config.entity';
 import { SourceDiscoveryService } from './source-discovery.service';
 import { SourceStructureAiService } from './source-structure-ai.service';
 import { SourceIdentityService } from './source-identity.service';
+import { SourcePromotionEvidence } from '../entities/source-promotion-evidence.entity';
 
 type SourceWithWebConfig = Source & {
   webConfig?: WebSourceConfig;
   associatedTechnologies?: Array<{ id: string; name: string }>;
   associatedInterests?: Array<{ id: string; name: string }>;
   associatedStreams?: Array<{ id: string; key: string }>;
+  promotionEvidenceCount?: number;
   nextScheduledFetchAt?: Date | null;
 };
 
@@ -51,6 +53,8 @@ export class SourcesService {
     private readonly discoveryRequestRepo: Repository<TaxonomySourceDiscoveryRequest>,
     @InjectRepository(SourceCoverage)
     private readonly sourceCoverageRepo: Repository<SourceCoverage>,
+    @InjectRepository(SourcePromotionEvidence)
+    private readonly promotionEvidenceRepo: Repository<SourcePromotionEvidence>,
     private readonly sourceDiscoveryService: SourceDiscoveryService,
     private readonly sourceStructureAiService: SourceStructureAiService,
     private readonly sourceIdentityService: SourceIdentityService,
@@ -310,6 +314,14 @@ export class SourcesService {
       where: { sourceId: In(sources.map((source) => source.id)) },
       relations: { technologyInterest: true, contentStream: true },
     });
+    const evidence = await this.promotionEvidenceRepo
+      .createQueryBuilder('evidence')
+      .select('evidence.sourceId', 'sourceId')
+      .addSelect('COUNT(evidence.id)', 'count')
+      .where('evidence.sourceId IN (:...sourceIds)', { sourceIds: sources.map((source) => source.id) })
+      .groupBy('evidence.sourceId')
+      .getRawMany<{ sourceId: string; count: string }>();
+    const evidenceCountBySourceId = new Map(evidence.map((row) => [row.sourceId, Number(row.count)]));
     return sources.map((source) => {
       const sourceCoverages = coverages.filter((coverage) => coverage.sourceId === source.id);
       const technologies = sourceCoverages
@@ -347,6 +359,7 @@ export class SourcesService {
       const last = source.lastSuccessfulFetchAt ?? source.lastAttemptAt;
       return {
         ...source,
+        promotionEvidenceCount: evidenceCountBySourceId.get(source.id) ?? 0,
         associatedTechnologies: uniqueById(technologies),
         associatedInterests: uniqueById(interests),
         associatedStreams: uniqueById(streams),

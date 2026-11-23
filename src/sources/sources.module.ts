@@ -12,6 +12,8 @@ import { AdminSourceCoverageController } from './controllers/admin-source-covera
 import { DiscoveryQuotaRecord } from './entities/discovery-quota-record.entity';
 import { SourceCandidate } from './entities/source-candidate.entity';
 import { SourceCoverage } from './entities/source-coverage.entity';
+import { SourcePromotionEvidence } from './entities/source-promotion-evidence.entity';
+import { SourceTaxonomyObservation } from './entities/source-taxonomy-observation.entity';
 import { SourceIngestionAttempt } from './entities/source-ingestion-attempt.entity';
 import { Source } from './entities/source.entity';
 import { UserSourcePreference } from './entities/user-source-preference.entity';
@@ -43,6 +45,8 @@ import { TaxonomySourceDiscoveryProcessor } from '../taxonomy/processors/taxonom
       WebSourceConfig,
       SourceCandidate,
       SourceCoverage,
+      SourcePromotionEvidence,
+      SourceTaxonomyObservation,
       DiscoveryQuotaRecord,
       SourceIngestionAttempt,
       TechnologyInterest,

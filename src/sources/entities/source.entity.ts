@@ -27,6 +27,11 @@ export enum SourceStatus {
   DISABLED = 'disabled',
 }
 
+export enum SourceMaturity {
+  CANDIDATE = 'candidate',
+  ACTIVE = 'active',
+}
+
 @Entity('sources')
 export class Source {
   @PrimaryGeneratedColumn('uuid')
@@ -49,6 +54,10 @@ export class Source {
 
   @Column({ type: 'enum', enum: SourceStatus, default: SourceStatus.ACTIVE })
   status: SourceStatus;
+
+  // Maturity is independent from operational health and changes only from evidence.
+  @Column({ type: 'enum', enum: SourceMaturity, default: SourceMaturity.ACTIVE })
+  maturity: SourceMaturity;
 
   @Column({ type: 'int', default: 0 })
   consecutiveFailures: number;

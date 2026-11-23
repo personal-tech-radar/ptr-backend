@@ -22,6 +22,9 @@ import { Article } from '../articles/entities/article.entity';
 import { Source } from '../sources/entities/source.entity';
 import { SourceCandidate } from '../sources/entities/source-candidate.entity';
 import { SourceIngestionAttempt } from '../sources/entities/source-ingestion-attempt.entity';
+import { SourcePromotionEvidence } from '../sources/entities/source-promotion-evidence.entity';
+import { SourceTaxonomyObservation } from '../sources/entities/source-taxonomy-observation.entity';
+import { SourcePromotionService } from './services/source-promotion.service';
 import { DigestProcessor } from './processors/digest.processor';
 import { AiDigestService } from './services/ai-digest.service';
 import { DigestBootstrapService } from './services/digest-bootstrap.service';
@@ -45,6 +48,8 @@ import { DigestStreamPageService } from './services/digest-stream-page.service';
       SourceIngestionAttempt,
       DigestStreamPage,
       DigestDeliveryFact,
+      SourcePromotionEvidence,
+      SourceTaxonomyObservation,
     ]),
     MailModule,
     QueueModule,
@@ -66,6 +71,7 @@ import { DigestStreamPageService } from './services/digest-stream-page.service';
     DigestProcessor,
     DigestBootstrapService,
     DigestStreamPageService,
+    SourcePromotionService,
   ],
   exports: [DigestQueryService],
 })

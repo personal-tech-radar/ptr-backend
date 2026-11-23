@@ -221,9 +221,12 @@ transaction.
 Taxonomy source discovery proposes sources once per taxonomy, without legacy stream keys. It rejects
 homepages and individual articles, verifies a reachable RSS/Atom feed or article-section listing and
 real article links, and persists verified candidates as enabled `candidate` sources. Those sources use
-the existing scheduler, RSS/web ingestion, deduplication, error accounting, and analysis queues;
-promotion to `active` is intentionally outside this milestone. A unique request row per taxonomy
-records lifecycle, attempts, timestamps, and sanitized terminal errors.
+the existing scheduler, RSS/web ingestion, deduplication, error accounting, and analysis queues.
+Source maturity is separate from operational health: direct and pre-existing sources remain active,
+while candidates become active after three distinct articles occur in successfully delivered
+scheduled Daily digests. Delivery records and observed source-taxonomy coverage are unique,
+provenance-bearing facts; previews, resends, feedback, and failed delivery do not promote a source.
+A unique request row per taxonomy records lifecycle, attempts, timestamps, and sanitized terminal errors.
 
 Personal links use permanent `GET /r/:uuid` redirects. The first user/article opening increments
 the personal counter and opened
