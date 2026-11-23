@@ -36,6 +36,15 @@ describe('SourcesService', () => {
     find: jest.fn().mockResolvedValue([]),
   };
   const mockSourceCoverageRepo = { find: jest.fn().mockResolvedValue([]) };
+  const mockPromotionEvidenceRepo = {
+    createQueryBuilder: jest.fn(() => ({
+      select: jest.fn().mockReturnThis(),
+      addSelect: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      groupBy: jest.fn().mockReturnThis(),
+      getRawMany: jest.fn().mockResolvedValue([]),
+    })),
+  };
   const mockSourceDiscoveryService = {
     discoverEntryPoints: jest.fn(),
   };
@@ -82,6 +91,7 @@ describe('SourcesService', () => {
       {} as any,
       {} as any,
       mockSourceCoverageRepo as any,
+      mockPromotionEvidenceRepo as any,
       mockSourceDiscoveryService as any,
       mockSourceStructureAiService as any,
       mockSourceIdentityService as any,

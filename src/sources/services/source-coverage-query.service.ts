@@ -5,6 +5,7 @@ import { TechnologyInterest } from '../../taxonomy/entities/technology-interest.
 import { PaginatedResponseDto } from '../../common/dto/paginated-response.dto';
 import { QuerySourceCoverageDto } from '../dto/query-source-coverage.dto';
 import { SourceEvidenceProvenance } from '../entities/source-promotion-evidence.entity';
+import { SourceDiscoveryOrigin } from '../entities/source-candidate.entity';
 
 export interface SourceCoverageRow {
   technologyInterestId: string;
@@ -16,17 +17,21 @@ export interface SourceCoverageRow {
   degradedSources: number;
   disabledSources: number;
   observationCount: number;
+  origin: SourceDiscoveryOrigin | null;
+  discoveredAt: Date | null;
   provenance: SourceEvidenceProvenance | null;
 }
 
 interface RawSourceCoverageRow extends Omit<
   SourceCoverageRow,
-  'activeSources' | 'degradedSources' | 'disabledSources' | 'observationCount'
+  'activeSources' | 'degradedSources' | 'disabledSources' | 'observationCount' | 'discoveredAt'
 > {
   activeSources: string | number;
   degradedSources: string | number;
   disabledSources: string | number;
   observationCount: string | number;
+  origin: SourceDiscoveryOrigin | null;
+  discoveredAt: Date | string | null;
   provenance: SourceEvidenceProvenance | null;
 }
 
@@ -73,6 +78,8 @@ export class SourceCoverageQueryService {
       .addSelect(`COUNT(source.id) FILTER (WHERE source.status = 'degraded')`, 'degradedSources')
       .addSelect(`COUNT(source.id) FILTER (WHERE source.status = 'disabled')`, 'disabledSources')
       .addSelect('COALESCE(SUM(observation."observationCount"), 0)', 'observationCount')
+      .addSelect('MAX(coverage.origin)', 'origin')
+      .addSelect('MIN(coverage."discoveredAt")', 'discoveredAt')
       .addSelect('MAX(observation.provenance)', 'provenance')
       .groupBy('taxonomy.id')
       .addGroupBy('stream.id');
@@ -136,6 +143,8 @@ export class SourceCoverageQueryService {
               'disabledSources',
             )
             .addSelect('COALESCE(SUM(observation."observationCount"), 0)', 'observationCount')
+            .addSelect('MAX(coverage.origin)', 'origin')
+            .addSelect('MIN(coverage."discoveredAt")', 'discoveredAt')
             .addSelect('MAX(observation.provenance)', 'provenance')
             .groupBy('taxonomy.id');
 
@@ -174,6 +183,8 @@ export class SourceCoverageQueryService {
       degradedSources: Number(row.degradedSources),
       disabledSources: Number(row.disabledSources),
       observationCount: Number(row.observationCount ?? 0),
+      origin: row.origin ?? null,
+      discoveredAt: row.discoveredAt ? new Date(row.discoveredAt) : null,
       provenance: row.provenance ?? null,
     })) as SourceCoverageRow[];
     return { data, meta: { total, page, limit, totalPages: Math.ceil(total / limit) } };
