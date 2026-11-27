@@ -15,8 +15,12 @@ This document is the current backend contract for the Discover/Protect product. 
 - **Redis/BullMQ** carries deterministic ingestion, analysis, browser, taxonomy-discovery and
   digest jobs. The Playwright worker is isolated because browser work can hang or be slow.
 - **OpenAI** performs structured taxonomy source proposals, article pre-analysis and global full
-  analysis. **Resend** delivers stored digest and account messages. Credentials are required at
-  startup and are never logged or committed.
+  analysis. **Resend** delivers stored digest and account messages. `OPENAI_API_KEY` and
+  `RESEND_API_KEY` are functional requirements for those provider-backed features: their SDK
+  clients are initialized by the owning services (OpenAI during module initialization and Resend
+  when `MailService` is constructed), rather than by a centralized `AppModule` credential check.
+  Missing values can therefore prevent the relevant provider from initializing or make its
+  operations fail; credentials are never logged or committed.
 
 ## End-to-end data flow
 
