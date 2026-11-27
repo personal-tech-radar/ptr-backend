@@ -127,6 +127,23 @@ describe('SourceCandidatesService', () => {
     expect(candidateRepo.create).not.toHaveBeenCalled();
   });
 
+  it.each([
+    'terms-of-service',
+    'agreement',
+    'legal',
+    'privacy-policy',
+    'policy',
+    'cookie-settings',
+  ])('rejects a %s policy URL before discovery or article probes', async (path) => {
+    await expect(service.verifyAndPersist({ url: `https://example.com/${path}` })).rejects.toThrow(
+      'Legal, agreement, privacy, policy, and cookie pages',
+    );
+
+    expect(discoveryService.discoverEntryPoints).not.toHaveBeenCalled();
+    expect(httpService.request).not.toHaveBeenCalled();
+    expect(candidateRepo.create).not.toHaveBeenCalled();
+  });
+
   it('rejects a listing when none of its discovered links are real articles', async () => {
     extractionService.extract.mockReturnValue({ success: true, isArticle: false });
 
@@ -229,6 +246,18 @@ describe('SourceCandidatesService', () => {
 
     await expect(
       service.verifyAndPersist({ url: 'https://example.com/blog/' }),
+    ).resolves.toMatchObject({ status: SourceCandidateStatus.VERIFIED });
+  });
+
+  it.each(['blog', 'list', 'index'])('retains valid %s publication sections', async (section) => {
+    extractionService.extract.mockReturnValue({
+      success: true,
+      isArticle: true,
+      title: 'Technical article',
+    });
+
+    await expect(
+      service.verifyAndPersist({ url: `https://example.com/${section}/` }),
     ).resolves.toMatchObject({ status: SourceCandidateStatus.VERIFIED });
   });
 

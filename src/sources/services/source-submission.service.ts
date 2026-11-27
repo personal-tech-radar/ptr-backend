@@ -10,7 +10,7 @@ import {
   SourceDiscoveryOrigin,
 } from '../entities/source-candidate.entity';
 import { SourceStatus } from '../entities/source.entity';
-import { isGithubReleaseFeedUrl } from './source-url-policy.util';
+import { isDisallowedSourcePath, isGithubReleaseFeedUrl } from './source-url-policy.util';
 import { SourceSubmissionOutcome, SourceSubmissionResponseDto } from '../dto/submit-source.dto';
 import { DiscoveryQuotaService } from './discovery-quota.service';
 import { SourceCandidatesService } from './source-candidates.service';
@@ -31,6 +31,11 @@ export class SourceSubmissionService {
     const identity = this.identityService.resolve(url);
     if (isGithubReleaseFeedUrl(identity.normalizedUrl)) {
       throw new BadRequestException('GitHub Releases are not supported as source candidates');
+    }
+    if (isDisallowedSourcePath(identity.normalizedUrl)) {
+      throw new BadRequestException(
+        'Legal, agreement, privacy, policy, and cookie pages are not supported as source candidates',
+      );
     }
     const source = await this.identityService.findEquivalent(identity.normalizedUrl);
     if (source) {

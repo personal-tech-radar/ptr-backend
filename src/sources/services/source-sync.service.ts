@@ -6,7 +6,7 @@ import { Repository } from 'typeorm';
 import { LoggingService } from '../../common/logging/logging.service';
 import { fetchAndValidateFeed } from '../../common/util/feed-validator.util';
 import { normalizeUrl } from '../../common/util/url-normalize.util';
-import { isGithubReleaseFeedUrl } from './source-url-policy.util';
+import { isDisallowedSourcePath, isGithubReleaseFeedUrl } from './source-url-policy.util';
 import { UpdateSourceDto } from '../dto/update-source.dto';
 import { SourceCandidate, SourceCandidateStatus } from '../entities/source-candidate.entity';
 import { Source, SourceCategory, SourceType } from '../entities/source.entity';
@@ -279,6 +279,11 @@ export class SourceSyncService {
     validateManifestEntry(entry);
     if (isGithubReleaseFeedUrl(entry.seedUrl)) {
       throw new BadRequestException('GitHub Releases are not supported as manifest sources');
+    }
+    if (isDisallowedSourcePath(entry.seedUrl)) {
+      throw new BadRequestException(
+        'Legal, agreement, privacy, policy, and cookie pages are not supported as manifest sources',
+      );
     }
     const matchKey = normalizeUrl(entry.seedUrl);
     const existing = existingByNormalizedUrl.get(matchKey);

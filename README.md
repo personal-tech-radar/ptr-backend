@@ -65,9 +65,9 @@ the required local credentials. Only backend and its one-shot migration load thi
 portal receives only the server-side `API_KEY` needed by its proxy. Do not commit `.env`.
 
 ```bash
-docker compose -f docker-compose.local.yml config --quiet
-docker compose -f docker-compose.local.yml up -d --build --wait
-docker compose -f docker-compose.local.yml ps -a
+docker compose -p ptr-local -f docker-compose.local.yml config --quiet
+docker compose -p ptr-local -f docker-compose.local.yml up -d --build --wait
+docker compose -p ptr-local -f docker-compose.local.yml ps -a
 ```
 
 The stack uses the `ptr-local` project and builds all three applications from their existing
@@ -82,7 +82,7 @@ sensitive and keep it bound to loopback. The backend alone has the full `.env`; 
 service hosts, mail route, URLs, and production CORS origins are overridden for this stack.
 
 To stop without deleting database or Redis data, run
-`docker compose -f docker-compose.local.yml down` (never add `-v` unless data loss is intended).
+`docker compose -p ptr-local -f docker-compose.local.yml down` (never add `-v` unless data loss is intended).
 Ports 3300, 4300, 4301, and 3400 must be free before startup.
 
 The unified scheduler runs every five minutes. Daily digests are due every calendar day at 09:00

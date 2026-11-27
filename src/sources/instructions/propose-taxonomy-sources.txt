@@ -6,9 +6,10 @@ only candidates; deterministic validation decides whether they are fetchable.
 
 Reject legal and policy destinations: do not propose legal notices, privacy or cookie policies,
 terms of service, product agreements, acceptable-use policies, or any other terms/policies page.
-Do not propose a direct article URL, a blog-list or archive URL, an RSS or Atom feed URL, or a
-GitHub Releases page or feed URL. A source candidate must be a durable publication entry point,
-not one specific article or a feed endpoint.
+Do not propose a direct article URL or a GitHub Releases page or feed URL. RSS and Atom feed URLs,
+and stable blog, list, index, archive, or engineering-section URLs, are valid publication entry
+points when they expose recurring technical articles. A source candidate must not be one specific
+article or a legal/policy destination.
 
 Prefer official, stable engineering publications, documentation blogs, and project publication
 sections. For web sources, use the publication's stable blog or engineering section,

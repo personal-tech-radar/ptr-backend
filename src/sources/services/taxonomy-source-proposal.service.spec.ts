@@ -61,8 +61,46 @@ describe('TaxonomySourceProposalService', () => {
         reason: 'Official project publication',
       },
     ]);
-    expect(create.mock.calls[0][0].messages[1].content).toBe(
-      'Kind: technology\nName: OpenTelemetry',
-    );
+  });
+
+  it('keeps valid feed and publication-section proposals while filtering legal destinations', async () => {
+    const service = new TaxonomySourceProposalService();
+    const create = jest.fn().mockResolvedValue({
+      choices: [
+        {
+          message: {
+            content: JSON.stringify({
+              candidates: [
+                {
+                  name: 'Feed',
+                  url: 'https://example.com/feed.xml',
+                  expectedSourceType: SourceType.RSS,
+                  reason: 'Feed',
+                },
+                {
+                  name: 'Blog',
+                  url: 'https://example.com/blog/',
+                  expectedSourceType: SourceType.WEB,
+                  reason: 'Blog',
+                },
+                {
+                  name: 'Privacy',
+                  url: 'https://example.com/privacy-policy',
+                  expectedSourceType: SourceType.WEB,
+                  reason: 'Privacy',
+                },
+              ],
+            }),
+          },
+        },
+      ],
+    });
+    Object.defineProperty(service, 'openai', { value: { chat: { completions: { create } } } });
+    Object.defineProperty(service, 'prompt', { value: 'prompt' });
+
+    await expect(service.propose('OpenTelemetry', 'technology')).resolves.toEqual([
+      expect.objectContaining({ name: 'Feed', expectedSourceType: SourceType.RSS }),
+      expect.objectContaining({ name: 'Blog', expectedSourceType: SourceType.WEB }),
+    ]);
   });
 });

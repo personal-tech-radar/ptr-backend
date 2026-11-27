@@ -5,7 +5,7 @@ import { validate as uuidValidate } from 'uuid';
 import { LoggingService } from '../../common/logging/logging.service';
 import { HttpService } from '../../common/http/http.service';
 import { normalizeUrl } from '../../common/util/url-normalize.util';
-import { isGithubReleaseFeedUrl } from './source-url-policy.util';
+import { isDisallowedSourcePath, isGithubReleaseFeedUrl } from './source-url-policy.util';
 import { MetricsService } from '../../common/metrics/metrics.service';
 import {
   SourceCandidate,
@@ -151,6 +151,11 @@ export class SourceCandidatesService {
   ): Promise<VerifiedCandidateLocation> {
     if (isGithubReleaseFeedUrl(normalizedUrl)) {
       throw new BadRequestException('GitHub Releases are not supported as source candidates');
+    }
+    if (isDisallowedSourcePath(normalizedUrl)) {
+      throw new BadRequestException(
+        'Legal, agreement, privacy, policy, and cookie pages are not supported as source candidates',
+      );
     }
 
     const discoveryConfig: Partial<WebSourceConfig> = {

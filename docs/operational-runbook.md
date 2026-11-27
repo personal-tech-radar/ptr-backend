@@ -9,9 +9,9 @@ credentials in Compose files, logs, reports or commits. The backend and migratio
 services that receive the complete `.env`; portal/admin receive only their proxy configuration.
 
 ```bash
-docker compose -f docker-compose.local.yml config --quiet
-docker compose -f docker-compose.local.yml up -d --build --wait
-docker compose -f docker-compose.local.yml ps -a
+docker compose -p ptr-local -f docker-compose.local.yml config --quiet
+docker compose -p ptr-local -f docker-compose.local.yml up -d --build --wait
+docker compose -p ptr-local -f docker-compose.local.yml ps -a
 curl -fsS http://127.0.0.1:3300/health
 ```
 
@@ -19,7 +19,7 @@ Compose starts healthy PostgreSQL/Redis/mail, runs `migrate` to completion, then
 portal and admin. Stable loopback ports are backend `3300`, portal `4300`, admin `4301`, and the
 in-memory Resend-compatible mailbox `3400`. Inspect mail with
 `GET http://localhost:3400/api/messages?to=user@example.com`; it is local sensitive data only.
-Stop with `docker compose -f docker-compose.local.yml down`; never use `-v` for routine cleanup.
+Stop with `docker compose -p ptr-local -f docker-compose.local.yml down`; never use `-v` for routine cleanup.
 
 ## Digest evidence smoke
 
