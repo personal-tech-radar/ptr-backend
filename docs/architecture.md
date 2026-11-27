@@ -43,12 +43,12 @@ This document is the current backend contract for the Discover/Protect product. 
 
 ## Access model
 
-| Boundary | Contract |
-| --- | --- |
+| Boundary             | Contract                                                                                       |
+| -------------------- | ---------------------------------------------------------------------------------------------- |
 | Public/no credential | health, registration and account flows, public preview, redirects, email actions, digest pages |
-| `X-API-KEY` | public article/feed/catalog reads |
-| User JWT | profile/onboarding, taxonomy, personal feed, saved articles, feedback, source submission |
-| Administrator JWT | `/admin/**`, including dashboard, queues, source maturity, coverage and archive |
+| `X-API-KEY`          | public article/feed/catalog reads                                                              |
+| User JWT             | profile/onboarding, taxonomy, personal feed, saved articles, feedback, source submission       |
+| Administrator JWT    | `/admin/**`, including dashboard, queues, source maturity, coverage and archive                |
 
 ## Persistence invariants
 
