@@ -24,12 +24,14 @@ candidates. A verified candidate owns or reuses a normal `Source` in `candidate`
 candidates store the reachable RSS/Atom feed URL; web candidates store the validated section URL and replayable
 discovery recipe.
 
-GitHub Releases feeds and release pages are explicitly rejected during user submission, taxonomy
-candidate verification, and manifest synchronization. Existing legacy rows are not deleted; the forward migration retags legacy source rows as disabled web sources and rejects legacy candidates before the enum cleanup migration runs.
+Legacy discovery records are retained only for migration and audit history. Current discovery
+accepts validated RSS/Atom feeds and web article sections; it does not use a release-specific
+source type.
 
 Candidate sources are enabled and enter the existing scheduler, RSS/web fetchers, deduplication,
 ingestion-attempt accounting, and article-analysis queue. Successful ingestion deliberately preserves
-`candidate` status; this milestone does not implement promotion to `active`. Repeated failures remain
+`candidate` status until three distinct publications from that source appear in successfully sent
+scheduled Daily digests. Repeated failures remain
 accounted and disable a candidate source after the existing six-failure threshold.
 
 Identity precedence is repository coordinates, canonical/feed/redirect URLs, normalized URL, then
@@ -39,8 +41,8 @@ Existing equivalent sources are reused and receive only the missing taxonomy rel
 
 ## Limits, retries, and idempotency
 
-Ordinary users may select five technologies and five interests. A database-backed rolling 24-hour
-quota atomically reserves at most ten combined new-taxonomy/source-submission discovery operations.
+Selection has no five-item product cap. A database-backed rolling 24-hour quota atomically reserves
+at most ten combined new-taxonomy/source-submission discovery operations.
 Known selections and known URLs do not reserve quota. PostgreSQL advisory transaction locking makes
 concurrent reservation safe. BullMQ job IDs use taxonomy or candidate identity to prevent duplicate
 concurrent work. One taxonomy discovery request row records the logical operation and moves through

@@ -7,10 +7,9 @@ digest sweeps, and technical-history cleanup. Heavy work runs in BullMQ processo
 
 ## Ingestion
 
-Intervals belong to streams: security 1 hour, industry pulse 2 hours, releases 3 hours, and
-engineering experience plus expert opinions 12 hours. A multi-stream source produces one job using
-the shortest interval and all due streams. Priorities are security, releases, industry pulse, then
-the two long-form streams.
+Ingestion cadence belongs to enabled sources and the scheduler's five-minute sweep; it is no
+longer partitioned by the retired content-stream catalog. A source produces one deterministic job
+for its due window. Source health and the last successful attempt control whether it is scheduled.
 
 The primary ingestion queue uses deterministic source/time-bucket IDs, persisted attempts, and
 idempotent article upserts. The browser queue is only an isolated Playwright sub-step. Analysis and

@@ -12,7 +12,7 @@ versioned feed caches, and exporter-neutral internal counters.
   password rotation, logout revocation, and administrator management.
 - `taxonomy`: one `TechnologyInterest` catalog with a `technology`/`interest` discriminator and
   technology/interest catalog and the Discover/Protect digest directions.
-- `sources`: stream-independent taxonomy proposals, deterministic feed/section verification,
+- `sources`: taxonomy proposals, deterministic feed/section verification,
   fetchable candidate sources, identity resolution, coverage, health, and administration.
 - `feed-fetcher` and `ai-analysis`: global ingestion, pre-analysis, and one-time full analysis.
   The Playwright queue is an isolated slow sub-step of this same logical pipeline.
@@ -22,6 +22,18 @@ versioned feed caches, and exporter-neutral internal counters.
 - `user-actions`: saved articles, first-open tracking, and permanent email actions.
 - `common/metrics`: low-cardinality internal counters backed by Redis and structured logs. It is
   deliberately exporter-neutral; Prometheus is not part of MVP3.
+
+Architecture and operations:
+
+- [Current architecture and data boundaries](docs/architecture.md)
+- [API/developer contract](docs/api.md)
+- [Local, digest, and production runbooks](docs/operational-runbook.md)
+- [Production bootstrap and migration notes](docs/production-bootstrap.md)
+
+PlantUML source and rendered images:
+
+- [Container architecture](diagram/context/c4-context.puml) · [PNG](diagram/context/c4-context.png)
+- [Delivery and deployment workflow](diagram/workflow/feature-implementation-workflow.puml) · [PNG](diagram/workflow/feature-implementation-workflow.png)
 
 Detailed operational designs:
 
@@ -81,11 +93,11 @@ onboarding are required for normal scheduled delivery.
 
 Registration requires email, password, and display name. Onboarding requires an IANA browser
 timezone and at least one technology and one interest; GitHub URL is optional.
-Ordinary users are limited to five technologies and five interests. Administrator assignment may exceed
-those limits. Users may log in and complete onboarding before verifying their email. Personal
+Technology and interest selection has no five-item product cap. A rolling discovery quota still
+limits new taxonomy/source-discovery operations; administrators are not subject to that quota. Users may log in and complete onboarding before verifying their email. Personal
 feeds and scheduled digests require both verified email and completed onboarding. Before
 onboarding, timezone is null; onboarding persists the browser-provided IANA timezone. Onboarding
-requires at least one technology and one interest; stream IDs and experience level are no longer
+requires at least one technology and one interest; legacy stream IDs and experience level are no longer
 accepted onboarding inputs.
 
 Users update display name, timezone, and an optional HTTPS `github.com` profile URL through
@@ -113,7 +125,7 @@ exposed by any product API.
 Every publication is stored globally. Pre-analysis accepts an English article when it matches at
 least one catalog technology or interest; a stream match is not required. A rejected pre-analysis
 is retained with `skipped` status. Full LLM analysis runs globally at most once and stores quality,
-taxonomy, streams, primary stream, normalized difficulty (`beginner`, `intermediate`, `advanced`),
+taxonomy, primary direction metadata, normalized difficulty (`beginner`, `intermediate`, `advanced`),
 short and long summaries, and release/security metadata. `shortSummary` is used in feeds and
 digests; `longSummary` is a grounded three-paragraph article-page explanation. Existing analyses
 were backfilled from their short summaries by migration. Historical `architect` difficulty values
@@ -168,7 +180,7 @@ operations; they never disable a source or reorder the public feed.
 ## Feeds and caches
 
 `GET /feed` is authenticated, localized into calendar-day groups, and supports technology,
-interest, source, date, and saved filters. The current feed is flat and does not read legacy stream tables. `GET /public/feed` requires the public-content API key
+interest, source, date, and saved filters. The current feed is flat and does not read retired stream tables. `GET /public/feed` requires the public-content API key
 and remains ordered strictly by publication date. `POST /public/feed/preview` is anonymous and
 scores a pre-registration selection without creating a user.
 
