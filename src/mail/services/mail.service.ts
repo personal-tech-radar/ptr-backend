@@ -169,12 +169,23 @@ export class MailService {
   }
 
   private sender(): string {
-    const sender = process.env.DIGEST_FROM_EMAIL?.trim();
-    if (!sender) {
+    const configuredSender = process.env.DIGEST_FROM_EMAIL?.trim();
+    if (!configuredSender) {
       throw new Error('DIGEST_FROM_EMAIL is required');
     }
-    return sender;
+
+    const email =
+      configuredSender.match(/^Personal Tech Radar\s*<([^<>]+)>$/i)?.[1] ?? configuredSender;
+    if (!isEmailAddress(email)) {
+      throw new Error('DIGEST_FROM_EMAIL must be a valid email address');
+    }
+
+    return `Personal Tech Radar <${email}>`;
   }
+}
+
+function isEmailAddress(value: string): boolean {
+  return /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(value);
 }
 
 function escapeHtml(value: string): string {

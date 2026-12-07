@@ -21,7 +21,7 @@ describe('MailService', () => {
     expect(() => new MailService()).toThrow('RESEND_API_KEY is required');
   });
 
-  it('uses the configured verified sender for digest delivery', async () => {
+  it('uses the configured verified sender with the product display name for digest delivery', async () => {
     process.env.RESEND_API_KEY = 're_test';
     process.env.DIGEST_FROM_EMAIL = 'digest@personalradar.dev';
     const service = new MailService();
@@ -37,11 +37,76 @@ describe('MailService', () => {
     expect(Resend).toHaveBeenCalledWith('re_test');
     const resend = (service as any).resend as { emails: { send: jest.Mock } };
     expect(resend.emails.send).toHaveBeenCalledWith({
-      from: 'digest@personalradar.dev',
+      from: 'Personal Tech Radar <digest@personalradar.dev>',
       to: 'user@example.com',
       subject: digest.subject,
       html: digest.htmlBody,
       text: digest.textBody,
     });
   });
+
+  it.each([
+    [
+      'verification',
+      (service: MailService) =>
+        service.sendVerificationEmail('user@example.com', 'User', 'verify-token'),
+    ],
+    [
+      'password reset',
+      (service: MailService) =>
+        service.sendPasswordResetEmail('user@example.com', 'User', 'reset-token'),
+    ],
+  ])('uses the same display-name sender for %s email', async (_name, send) => {
+    process.env.RESEND_API_KEY = 're_test';
+    process.env.DIGEST_FROM_EMAIL = 'digest@personalradar.dev';
+    process.env.FRONT_APP_URL = 'http://localhost:4300';
+    const service = new MailService();
+
+    await send(service);
+
+    const resend = (service as any).resend as { emails: { send: jest.Mock } };
+    expect(resend.emails.send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        from: 'Personal Tech Radar <digest@personalradar.dev>',
+      }),
+    );
+  });
+
+  it('does not duplicate the display name when it is already configured', async () => {
+    process.env.RESEND_API_KEY = 're_test';
+    process.env.DIGEST_FROM_EMAIL = 'Personal Tech Radar <digest@personalradar.dev>';
+    const service = new MailService();
+    const digest = {
+      id: 'digest-1',
+      subject: 'Subject',
+      htmlBody: '<p>html</p>',
+      textBody: 'text',
+    } as any;
+
+    await service.sendDigest(digest, 'user@example.com');
+
+    const resend = (service as any).resend as { emails: { send: jest.Mock } };
+    expect(resend.emails.send.mock.calls[0][0].from).toBe(
+      'Personal Tech Radar <digest@personalradar.dev>',
+    );
+  });
+
+  it.each(['not-an-email', 'digest@example', 'digest@example.com\r\nBcc: attacker@example.com'])(
+    'rejects an unsafe configured sender: %s',
+    async (configuredSender) => {
+      process.env.RESEND_API_KEY = 're_test';
+      process.env.DIGEST_FROM_EMAIL = configuredSender;
+      const service = new MailService();
+      const digest = {
+        id: 'digest-1',
+        subject: 'Subject',
+        htmlBody: '<p>html</p>',
+        textBody: 'text',
+      } as any;
+
+      await expect(service.sendDigest(digest, 'user@example.com')).rejects.toThrow(
+        'DIGEST_FROM_EMAIL must be a valid email address',
+      );
+    },
+  );
 });
