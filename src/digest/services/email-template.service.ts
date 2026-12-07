@@ -3,7 +3,6 @@ import { DigestStats } from '../digest.types';
 import { DigestDirection } from '../entities/digest-item.entity';
 
 export interface DigestEmailItem {
-  position: number;
   title: string;
   sourceName: string;
   shortSummary: string;
@@ -66,15 +65,15 @@ export class EmailTemplateService {
       <div style="font-size:12px;color:${COLORS.cyan};margin-bottom:28px;">${cadence}</div>
       <div style="border-top:1px dashed ${COLORS.line};margin-bottom:28px;"></div>
 
+      <h1 style="font-size:28px;line-height:1.25;font-weight:700;color:${COLORS.text};margin:0 0 20px;">${escapeHtml(subject)}</h1>
       <p style="font-size:13.5px;line-height:1.85;color:${COLORS.muted};margin:0 0 36px;">${escapeHtml(intro)}</p>
+      ${viewAllUrl ? this.renderCallToActionHtml(viewAllUrl) : ''}
       ${renderedItems}
       ${stats ? this.renderStatsHtml(stats) : ''}
 
-      <div style="border-top:1px dashed ${COLORS.line};margin:8px 0 28px;"></div>
-      <div style="font-size:11.5px;color:${COLORS.muted};text-align:center;line-height:1.8;">
-        <span>You receive this because your radar is configured for a ${cadence.toLowerCase()}.</span><br>
-        <span>© 2026 Personal Tech Radar</span>
-      </div>
+      <footer style="border-top:1px dashed ${COLORS.line};padding-top:24px;margin-top:8px;font-size:11.5px;color:${COLORS.muted};text-align:center;line-height:1.8;">
+        <span>Personal Tech Radar · © 2026</span>
+      </footer>
     </div>
   </div>
 </body>
@@ -105,7 +104,7 @@ export class EmailTemplateService {
       if (group.items.length === 0) continue;
       if (group.heading) lines.push(group.heading);
       for (const item of group.items) {
-        lines.push(`${item.position}. ${item.title}`, item.sourceName, item.shortSummary);
+        lines.push(item.title, item.sourceName, item.shortSummary);
         if (item.whyItMatters) lines.push(item.whyItMatters);
         if (item.matchedInterests?.length)
           lines.push(`Topics: ${item.matchedInterests.join(', ')}`);
@@ -126,9 +125,6 @@ export class EmailTemplateService {
         `${stats.publicationsProcessed} articles collected`,
         `${stats.articlesAnalyzed} articles analyzed`,
         `${stats.publicationsIncluded} selected for your radar`,
-        `${stats.articlesIngested} ingested · ${stats.articlesPassedPreanalysis} passed pre-analysis · ${stats.articlesAnalyzed} fully analyzed`,
-        `DB: ${stats.totalArticlesInDb} total articles · ${stats.totalSourcesActive} active sources`,
-        `Sources: ${stats.feedSourcesActive} feed active · ${stats.webSourcesActive} web active · ${stats.degradedSources} degraded · ${stats.disabledSources} disabled · ${stats.sourceCandidatesPending} candidates pending`,
         '',
       );
     }
@@ -139,7 +135,7 @@ export class EmailTemplateService {
   private renderItemHtml(item: DigestEmailItem): string {
     return `
       <div style="margin-bottom:28px;padding-bottom:24px;border-bottom:1px dashed ${COLORS.line};">
-        <a href="${escapeAttribute(item.trackingUrl)}" style="display:block;text-decoration:none;color:${COLORS.text};font-size:16px;font-weight:600;line-height:1.5;margin-bottom:4px;">${item.position}. ${escapeHtml(item.title)}</a>
+        <a href="${escapeAttribute(item.trackingUrl)}" style="display:block;text-decoration:none;color:${COLORS.text};font-size:18px;font-weight:700;line-height:1.45;margin-bottom:6px;">${escapeHtml(item.title)}</a>
         <div style="font-size:11.5px;color:${COLORS.purple};margin-bottom:8px;">${escapeHtml(item.sourceName)}</div>
         <p style="font-size:13px;line-height:1.8;color:${COLORS.muted};margin:0 0 12px;">${escapeHtml(item.shortSummary)}</p>
         ${item.whyItMatters ? `<p style="font-size:12px;line-height:1.7;color:${COLORS.steel};margin:0 0 12px;">${escapeHtml(item.whyItMatters)}</p>` : ''}
@@ -162,9 +158,13 @@ export class EmailTemplateService {
     const section = (direction: DigestDirection, title: string) => {
       const selected = items.filter((item) => item.direction === direction);
       if (selected.length === 0) return '';
-      return `<h2 style="font-size:14px;color:${COLORS.cyan};margin:28px 0 16px;">${title}</h2>${selected.map((item) => this.renderItemHtml(item)).join('')}`;
+      return `<h2 style="font-size:19px;line-height:1.4;color:${COLORS.cyan};margin:32px 0 18px;">${title}</h2>${selected.map((item) => this.renderItemHtml(item)).join('')}`;
     };
-    return `${viewAllUrl ? `<div style="margin:0 0 28px;padding:14px 16px;background:${COLORS.surface};border:1px solid ${COLORS.line};"><a href="${escapeAttribute(viewAllUrl)}" style="color:${COLORS.blue};">View all on your radar</a></div>` : ''}${section(DigestDirection.DISCOVER, 'Discover')}${section(DigestDirection.PROTECT, 'Protect')}`;
+    return `${section(DigestDirection.DISCOVER, 'Discover')}${section(DigestDirection.PROTECT, 'Protect')}`;
+  }
+
+  private renderCallToActionHtml(viewAllUrl: string): string {
+    return `<p style="margin:0 0 32px;"><a href="${escapeAttribute(viewAllUrl)}" style="display:inline-block;background:${COLORS.purple};color:${COLORS.background};font-size:13px;font-weight:700;text-decoration:none;padding:9px 14px;border:1px solid ${COLORS.purple};">View all on your radar</a></p>`;
   }
 
   private renderStatsHtml(stats: DigestStats): string {
@@ -177,9 +177,6 @@ export class EmailTemplateService {
       ${row(stats.publicationsProcessed, 'articles collected')}
       ${row(stats.articlesAnalyzed, 'articles analyzed')}
       ${row(stats.publicationsIncluded, 'selected for your radar')}
-      <div style="font-size:11.5px;line-height:1.8;color:${COLORS.muted};margin-top:10px;">${stats.articlesIngested} ingested · ${stats.articlesPassedPreanalysis} passed pre-analysis · ${stats.articlesAnalyzed} fully analyzed</div>
-      <div style="font-size:11.5px;line-height:1.8;color:${COLORS.muted};">DB: ${stats.totalArticlesInDb} total articles · ${stats.totalSourcesActive} active sources</div>
-      <div style="font-size:11.5px;line-height:1.8;color:${COLORS.muted};">Sources: ${stats.feedSourcesActive} feed active · ${stats.webSourcesActive} web active · ${stats.degradedSources} degraded · ${stats.disabledSources} disabled · ${stats.sourceCandidatesPending} candidates pending</div>
     </div>`;
   }
 }

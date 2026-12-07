@@ -74,16 +74,19 @@ The stack uses the `ptr-local` project and builds all three applications from th
 Dockerfiles. PostgreSQL and Redis remain on the private Compose network with persistent named
 volumes. The production-mode migration must exit successfully before the backend starts; portal
 and admin wait for backend health. Host endpoints are backend `http://localhost:3300/health`,
-portal `http://localhost:4300`, admin `http://localhost:4301/nginx-health`, and the local mailbox
-`http://localhost:3400/api/messages`. The admin's `runtime-config.js` points to port 3300.
-Backend email links point to port 4300, and outbound Resend calls are routed only to the local
-mailbox. The mailbox retains message bodies and verification links in memory, so treat its API as
-sensitive and keep it bound to loopback. The backend alone has the full `.env`; its container
-service hosts, mail route, URLs, and production CORS origins are overridden for this stack.
+portal `http://localhost:4300`, and admin `http://localhost:4301/nginx-health`. The admin's
+`runtime-config.js` points to port 3300. Backend email links point to port 4300, and local
+verification sends through the configured Resend API using the credentials in the ignored backend
+`.env`; the backend alone has the full `.env`.
 
 To stop without deleting database or Redis data, run
 `docker compose -p ptr-local -f docker-compose.local.yml down` (never add `-v` unless data loss is intended).
-Ports 3300, 4300, 4301, and 3400 must be free before startup.
+Ports 3300, 4300, and 4301 must be free before startup.
+
+The `ResetLocalBusinessData1797000300000` migration is fail-closed because it is discovered by
+normal production migration loading. Keep `PTR_ALLOW_FULL_DATA_RESET` unset in `.env`; for the
+explicitly approved local reset, pass `PTR_ALLOW_FULL_DATA_RESET=yes` only to that one migration
+run and do not persist the variable in Compose configuration.
 
 The unified scheduler runs every five minutes. Daily digests are due every calendar day at 09:00
 in each user's timezone; weekly digests are due Friday at 14:00. Both verified email and completed
@@ -110,10 +113,9 @@ interpreted in the user's timezone, and limited by `FEED_MAX_DAYS`. Oversized JS
 `PAYLOAD_TOO_LARGE`, while an exhausted discovery quota uses HTTP 429 with
 `DISCOVERY_LIMIT_REACHED`.
 
-The local Docker verification stack exposes its in-memory mail-capture API at
-`http://localhost:3400/api/messages`. Filter by recipient with `?to=user@example.com`. It retains
-the Resend-compatible text and HTML payloads for live verification and password-reset tests;
-production mail delivery is unchanged, and message bodies are never written to application logs.
+The local Docker verification stack uses the real Resend route for live verification and
+password-reset tests. Set a real `RESEND_API_KEY` and verified `DIGEST_FROM_EMAIL` in the ignored
+local `.env`; message bodies and credentials are never written to application logs.
 
 The retired content-stream schema is no longer part of the live product contract. Sent digest
 history retains legacy membership details in the immutable `digest_archives` payload; the

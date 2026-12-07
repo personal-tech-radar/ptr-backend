@@ -16,7 +16,6 @@ const longSummary =
   'production system toward asynchronous, event-driven communication.';
 
 const item: DigestEmailItem = {
-  position: 1,
   title: 'Migrating to event-driven architecture with Kafka',
   sourceName: 'Engineering Blog',
   shortSummary: longSummary,
@@ -48,6 +47,22 @@ describe('EmailTemplateService', () => {
       expect(html).toContain(item.title);
       expect(html).toContain(item.sourceName);
       expect(html).toContain(item.originalUrl);
+    });
+
+    it('renders a prominent purple full-width radar CTA and visible subject heading', () => {
+      const html = service.renderHtml('Daily Digest / 2026.12.08', 'Intro text', [item], undefined, 'https://app.example.com/radar');
+
+      expect(html).toContain('<h1');
+      expect(html).toContain('Daily Digest / 2026.12.08');
+      expect(html).toContain('View all on your radar');
+      expect(html).not.toContain('item.position');
+      expect(html).not.toContain('>1.</div>');
+      expect(html).toContain('font-size:18px');
+      expect(html).toContain('display:inline-block');
+      expect(html).not.toContain('width:100%');
+      expect(html).toContain('background:#C87DBB');
+      expect(html).toContain('<footer');
+      expect(html).not.toContain('You receive this because');
     });
   });
 
@@ -112,27 +127,24 @@ describe('EmailTemplateService', () => {
     it('renders the feed/web/candidate counts in HTML alongside the existing pipeline stats block', () => {
       const html = service.renderHtml('Subject', 'Intro text', [item], stats);
 
-      // Existing pipeline block (pre-MVP3-phase-5) must still be present, not replaced.
-      expect(html).toContain('12');
-      expect(html).toContain('passed pre-analysis');
-      expect(html).toContain('500');
-
-      // New footer block, sitting alongside it.
-      expect(html).toContain('20');
-      expect(html).toContain('feed active');
-      expect(html).toContain('3');
-      expect(html).toContain('web active');
-      expect(html).toContain('7');
-      expect(html).toContain('candidates pending');
+      expect(html).toContain('23');
+      expect(html).toContain('articles collected');
+      expect(html).toContain('4');
+      expect(html).toContain('articles analyzed');
+      expect(html).toContain('selected for your radar');
+      expect(html).not.toContain('feed active');
+      expect(html).not.toContain('candidates pending');
     });
 
     it('renders the feed/web/candidate counts in the plain-text variant alongside the existing pipeline stats', () => {
       const text = service.renderText('Subject', 'Intro text', [item], stats);
 
-      expect(text).toContain('DB: 500 total articles · 23 active sources');
-      expect(text).toContain(
-        'Sources: 20 feed active · 3 web active · 2 degraded · 1 disabled · 7 candidates pending',
-      );
+      expect(text).toContain('23 active sources');
+      expect(text).toContain('12 articles collected');
+      expect(text).toContain('4 articles analyzed');
+      expect(text).toContain('4 selected for your radar');
+      expect(text).not.toContain('feed active');
+      expect(text).not.toContain('candidates pending');
     });
 
     it('omits the footer block entirely when no stats are provided', () => {
@@ -174,8 +186,8 @@ describe('EmailTemplateService', () => {
         'Daily Brief',
         'Intro text',
         [
-          { ...item, position: 1, direction: DigestDirection.DISCOVER },
-          { ...item, position: 2, title: 'Protect article', direction: DigestDirection.PROTECT },
+          { ...item, direction: DigestDirection.DISCOVER },
+          { ...item, title: 'Protect article', direction: DigestDirection.PROTECT },
         ],
         undefined,
         'https://app.example.com/radar',
@@ -189,8 +201,8 @@ describe('EmailTemplateService', () => {
         'Daily Brief',
         'Intro text',
         [
-          { ...item, position: 1, direction: DigestDirection.DISCOVER },
-          { ...item, position: 2, title: 'Protect article', direction: DigestDirection.PROTECT },
+          { ...item, direction: DigestDirection.DISCOVER },
+          { ...item, title: 'Protect article', direction: DigestDirection.PROTECT },
         ],
         undefined,
         'https://app.example.com/radar',
@@ -205,8 +217,8 @@ describe('EmailTemplateService', () => {
         'Weekly Brief',
         'Intro text',
         [
-          { ...item, position: 1, direction: DigestDirection.DISCOVER },
-          { ...item, position: 2, title: 'Protect article', direction: DigestDirection.PROTECT },
+          { ...item, direction: DigestDirection.DISCOVER },
+          { ...item, title: 'Protect article', direction: DigestDirection.PROTECT },
         ],
         undefined,
         portalRadarUrl,
@@ -215,14 +227,15 @@ describe('EmailTemplateService', () => {
         'Weekly Brief',
         'Intro text',
         [
-          { ...item, position: 1, direction: DigestDirection.DISCOVER },
-          { ...item, position: 2, title: 'Protect article', direction: DigestDirection.PROTECT },
+          { ...item, direction: DigestDirection.DISCOVER },
+          { ...item, title: 'Protect article', direction: DigestDirection.PROTECT },
         ],
         undefined,
         portalRadarUrl,
       );
 
       expect(html).toContain(`href="${portalRadarUrl}"`);
+      expect(html.match(/View all on your radar/g)?.length).toBe(1);
       expect(text).toContain(`View all: ${portalRadarUrl}`);
       expect(html).not.toContain('http://localhost:3300/radar');
       expect(text).not.toContain('http://localhost:3300/radar');

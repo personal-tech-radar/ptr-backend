@@ -202,7 +202,9 @@ describe('PersonalDigestBuilderService', () => {
       (service as any).aiDigestService.classifyDirection = jest
         .fn()
         .mockResolvedValue(DigestDirection.DISCOVER);
-      (service as any).aiDigestService.generateIntro.mockResolvedValue('Intro');
+      (service as any).aiDigestService.generateIntro.mockResolvedValue(
+        'Digest context appears first. A second sentence is not part of the subject.',
+      );
       (service as any).personalArticleLinkService.findOrCreateLinksBatch.mockResolvedValue(
         new Map([['article-1', 'link-1']]),
       );
@@ -225,16 +227,20 @@ describe('PersonalDigestBuilderService', () => {
 
       expect((service as any).emailTemplateService.renderHtml).toHaveBeenNthCalledWith(
         1,
-        expect.any(String),
-        'Intro',
+        expect.stringMatching(
+          /^Daily Digest \/ \d{4}\.\d{2}\.\d{2} Digest context appears first\.$/,
+        ),
+        'Digest context appears first. A second sentence is not part of the subject.',
         expect.any(Array),
         expect.any(Object),
         'http://localhost:4300/radar',
       );
       expect((service as any).emailTemplateService.renderText).toHaveBeenNthCalledWith(
         1,
-        expect.any(String),
-        'Intro',
+        expect.stringMatching(
+          /^Daily Digest \/ \d{4}\.\d{2}\.\d{2} Digest context appears first\.$/,
+        ),
+        'Digest context appears first. A second sentence is not part of the subject.',
         expect.any(Array),
         expect.any(Object),
         'http://localhost:4300/radar',
@@ -242,6 +248,9 @@ describe('PersonalDigestBuilderService', () => {
       expect((service as any).emailTemplateService.renderHtml.mock.calls.flat()).not.toContain(
         'http://localhost:3300/radar',
       );
+      const subject = (service as any).emailTemplateService.renderHtml.mock.calls[0][0] as string;
+      expect(subject).toContain(' Digest context appears first.');
+      expect(subject).not.toContain('A second sentence');
     } finally {
       if (previousAppUrl === undefined) delete process.env.APP_URL;
       else process.env.APP_URL = previousAppUrl;

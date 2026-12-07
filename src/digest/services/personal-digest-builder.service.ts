@@ -39,8 +39,8 @@ import { AiDigestService } from './ai-digest.service';
 import { DigestEmailItem, EmailTemplateService } from './email-template.service';
 
 const CONFIG: Record<DigestType, PersonalDigestConfig> = {
-  [DigestType.DAILY]: { periodHours: 24, articlesPerDirection: 3, subjectSuffix: 'Daily Brief' },
-  [DigestType.WEEKLY]: { periodHours: 168, articlesPerDirection: 6, subjectSuffix: 'Weekly Brief' },
+  [DigestType.DAILY]: { periodHours: 24, articlesPerDirection: 3, subjectSuffix: 'Daily Digest' },
+  [DigestType.WEEKLY]: { periodHours: 168, articlesPerDirection: 6, subjectSuffix: 'Weekly Digest' },
 };
 
 @Injectable()
@@ -154,8 +154,10 @@ export class PersonalDigestBuilderService {
     }
 
     if (selected.length === 0) {
-      const subject = `Personal Tech Radar — ${config.subjectSuffix} — ${getLocalDateString(periodEnd, user.timezone!)}`;
+      const subject = this.subjectFor(type, periodEnd, user.timezone!);
       const intro = 'No new publications were eligible for this week.';
+      const htmlBody = this.emailTemplateService.renderHtml(subject, intro, [], statistics);
+      const textBody = this.emailTemplateService.renderText(subject, intro, [], statistics);
       const digest = await this.digestRepo.save(
         this.digestRepo.create({
           userId: user.id,
@@ -165,8 +167,8 @@ export class PersonalDigestBuilderService {
           periodEnd,
           subject,
           intro,
-          htmlBody: `<h1>${subject}</h1><p>${intro}</p>`,
-          textBody: `${subject}\n\n${intro}`,
+          htmlBody,
+          textBody,
           status: DigestStatus.DRAFT,
           deliveryMode,
           triggeringAdministratorId: delivery.triggeringAdministratorId ?? null,
@@ -189,19 +191,18 @@ export class PersonalDigestBuilderService {
       this.personalArticleLinkService.findOrCreateLinksBatch(user.id, articleIds, context),
       this.permanentActionService.findOrCreateBatch(user.id, articleIds),
     ]);
-    const subject = `Personal Tech Radar — ${config.subjectSuffix} — ${getLocalDateString(periodEnd, user.timezone!)}`;
     const intro = await this.aiDigestService.generateIntro(
       type,
       selected.map((item) => item.candidate.analysis),
     );
-    const emailItems: DigestEmailItem[] = selected.map((item, index) => {
+    const subject = this.subjectFor(type, periodEnd, user.timezone!, intro);
+    const emailItems: DigestEmailItem[] = selected.map((item) => {
       const analysis = item.candidate.analysis;
       const direction =
         'direction' in item ? (item as { direction: DigestDirection }).direction : null;
       const trackingUrl = `${(process.env.APP_URL ?? '').replace(/\/$/, '')}/r/${linkMap.get(analysis.articleId)}`;
       const actions = actionMap.get(analysis.articleId)!;
       return {
-        position: index + 1,
         title: analysis.article.title,
         sourceName: analysis.article.source?.name ?? '',
         shortSummary: analysis.shortSummary ?? '',
@@ -291,6 +292,19 @@ export class PersonalDigestBuilderService {
       itemCount: selected.length,
     });
     return digest;
+  }
+
+  private subjectFor(type: DigestType, periodEnd: Date, timezone: string, intro?: string): string {
+    const date = getLocalDateString(periodEnd, timezone).replace(/-/g, '.');
+    const base = `${CONFIG[type].subjectSuffix} / ${date}`;
+    if (!intro) return base;
+
+    const normalized = intro.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!normalized) return base;
+    const firstSentence = normalized.match(/^.*?[.!?](?:\s|$)/)?.[0].trim() ?? normalized;
+    const capped =
+      firstSentence.length > 100 ? `${firstSentence.slice(0, 97).trimEnd()}…` : firstSentence;
+    return `${base} ${capped}`;
   }
 
   private fetchCandidates(periodStart: Date, periodEnd: Date): Promise<ArticleAnalysis[]> {

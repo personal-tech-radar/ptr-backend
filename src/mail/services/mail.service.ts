@@ -9,11 +9,15 @@ export class MailService {
   private readonly resend: Resend;
 
   constructor() {
-    this.resend = new Resend(process.env.RESEND_API_KEY);
+    const apiKey = process.env.RESEND_API_KEY?.trim();
+    if (!apiKey) {
+      throw new Error('RESEND_API_KEY is required');
+    }
+    this.resend = new Resend(apiKey);
   }
 
   async sendDigest(digest: Digest, to: string): Promise<void> {
-    const from = process.env.DIGEST_FROM_EMAIL ?? 'digest@example.com';
+    const from = this.sender();
 
     const { error } = await this.resend.emails.send({
       from,
@@ -39,7 +43,7 @@ export class MailService {
   // Auth emails reuse DIGEST_FROM_EMAIL as the sender — this repo has no dedicated
   // general-purpose "from" address env var yet, and adding one is out of scope for this phase.
   async sendVerificationEmail(to: string, displayName: string, token: string): Promise<void> {
-    const from = process.env.DIGEST_FROM_EMAIL ?? 'digest@example.com';
+    const from = this.sender();
     const verifyUrl = `${this.frontendUrl()}/auth/verify-email?token=${encodeURIComponent(token)}`;
 
     const { error } = await this.resend.emails.send({
@@ -74,7 +78,7 @@ export class MailService {
   }
 
   async sendPasswordResetEmail(to: string, displayName: string, token: string): Promise<void> {
-    const from = process.env.DIGEST_FROM_EMAIL ?? 'digest@example.com';
+    const from = this.sender();
     const resetUrl = `${this.frontendUrl()}/auth/password/reset?token=${encodeURIComponent(token)}`;
 
     const { error } = await this.resend.emails.send({
@@ -162,6 +166,14 @@ export class MailService {
 
   private frontendUrl(): string {
     return (process.env.FRONT_APP_URL ?? process.env.APP_URL ?? '').replace(/\/$/, '');
+  }
+
+  private sender(): string {
+    const sender = process.env.DIGEST_FROM_EMAIL?.trim();
+    if (!sender) {
+      throw new Error('DIGEST_FROM_EMAIL is required');
+    }
+    return sender;
   }
 }
 

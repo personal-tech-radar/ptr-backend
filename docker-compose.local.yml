@@ -26,20 +26,6 @@ services:
       timeout: 3s
       retries: 20
 
-  mail:
-    image: node:20-alpine
-    working_dir: /local
-    volumes:
-      - ./deploy/local/mail-capture.js:/local/mail-capture.js:ro
-    command: ['node', '/local/mail-capture.js']
-    ports:
-      - '127.0.0.1:3400:4000'
-    healthcheck:
-      test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:4000/health').then(r => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))"]
-      interval: 5s
-      timeout: 3s
-      retries: 20
-
   migrate:
     build: .
     image: ptr-local-backend
@@ -52,7 +38,6 @@ services:
       DB_PORT: '5432'
       REDIS_HOST: redis
       REDIS_PORT: '6379'
-      RESEND_BASE_URL: http://mail:4000
       APP_URL: http://localhost:3300
       FRONT_APP_URL: http://localhost:4300
       SWAGGER_SERVER_URL: http://localhost:3300
@@ -75,8 +60,6 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
-      mail:
-        condition: service_healthy
     healthcheck:
       test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:3000/health').then(r => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))"]
       interval: 5s
