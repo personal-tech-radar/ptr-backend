@@ -43,6 +43,7 @@ export class EmailTemplateService {
     viewAllUrl?: string,
   ): string {
     const cadence = /weekly/i.test(subject) ? 'Weekly digest' : 'Daily digest';
+    const displayHeading = this.displayHeading(subject);
     const renderedItems = this.renderSectionsHtml(items, viewAllUrl);
 
     return `<!DOCTYPE html>
@@ -65,7 +66,7 @@ export class EmailTemplateService {
       <div style="font-size:12px;color:${COLORS.cyan};margin-bottom:28px;">${cadence}</div>
       <div style="border-top:1px dashed ${COLORS.line};margin-bottom:28px;"></div>
 
-      <h1 style="font-size:28px;line-height:1.25;font-weight:700;color:${COLORS.text};margin:0 0 20px;">${escapeHtml(subject)}</h1>
+      <h1 style="font-size:28px;line-height:1.25;font-weight:700;color:${COLORS.text};margin:0 0 20px;">${escapeHtml(displayHeading)}</h1>
       <p style="font-size:13.5px;line-height:1.85;color:${COLORS.muted};margin:0 0 36px;">${escapeHtml(intro)}</p>
       ${viewAllUrl ? this.renderCallToActionHtml(viewAllUrl) : ''}
       ${renderedItems}
@@ -87,7 +88,7 @@ export class EmailTemplateService {
     stats?: DigestStats,
     viewAllUrl?: string,
   ): string {
-    const lines: string[] = ['Personal Tech Radar', subject, '', intro, ''];
+    const lines: string[] = ['Personal Tech Radar', this.displayHeading(subject), '', intro, ''];
     if (viewAllUrl) lines.push(`View all: ${viewAllUrl}`, '');
     const groups = items.some((item) => item.direction)
       ? (
@@ -124,6 +125,7 @@ export class EmailTemplateService {
         `${stats.totalSourcesActive} active sources`,
         `${stats.publicationsProcessed} articles collected`,
         `${stats.articlesAnalyzed} articles analyzed`,
+        `${stats.candidateSources} candidate sources`,
         `${stats.publicationsIncluded} selected for your radar`,
         '',
       );
@@ -176,8 +178,13 @@ export class EmailTemplateService {
       ${row(stats.totalSourcesActive, 'active sources')}
       ${row(stats.publicationsProcessed, 'articles collected')}
       ${row(stats.articlesAnalyzed, 'articles analyzed')}
+      ${row(stats.candidateSources, 'candidate sources')}
       ${row(stats.publicationsIncluded, 'selected for your radar')}
     </div>`;
+  }
+
+  private displayHeading(subject: string): string {
+    return subject.match(/^(?:Daily|Weekly) Digest \/ \d{4}\.\d{2}\.\d{2}/)?.[0] ?? subject;
   }
 }
 

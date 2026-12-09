@@ -58,6 +58,9 @@ export class ArticleAnalysis {
   @Column({ type: 'timestamp', nullable: true })
   fullAnalysisAt: Date | null;
 
+  @Column({ type: 'timestamp', nullable: true })
+  invalidatedAt: Date | null;
+
   @Column({ type: 'text', nullable: true })
   shortSummary: string | null;
 

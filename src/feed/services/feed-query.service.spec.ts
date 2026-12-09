@@ -1,5 +1,6 @@
 import { FeedQueryService } from './feed-query.service';
 import { ArticleStatus } from '../../articles/entities/article.entity';
+import { DigestDirection } from '../../digest/entities/digest-item.entity';
 
 describe('FeedQueryService', () => {
   it('builds a taxonomy-scored flat feed without legacy stream repositories', async () => {
@@ -33,6 +34,14 @@ describe('FeedQueryService', () => {
     );
     const result = await service.getFeed('user-1', { days: 1, beforeDate: '2026-11-23' });
     expect(result.days[0].articles[0].articleId).toBe('article-1');
+    expect(result.days[0].articles[0].direction).toBe(DigestDirection.DISCOVER);
     expect(analysisQb.andWhere).toHaveBeenCalledWith('a.status = :status', { status: ArticleStatus.ANALYZED });
+    expect(
+      analysisQb.andWhere.mock.calls.some(([sql]: [string]) =>
+        sql.includes(
+          `NOT ((COALESCE(a."contentExtractionConfig"->>'method', '') IN ('opengraph', 'json_ld')) AND COALESCE(length(a."rawContent"), 0) < 240)`,
+        ),
+      ),
+    ).toBe(true);
   });
 });

@@ -4,8 +4,8 @@ import { IsArray, IsDateString, IsOptional, IsUUID, Matches } from 'class-valida
 export class PreviewFeedDto {
   @ApiPropertyOptional({
     description:
-      'Existing technology/interest ids to preview against. Omit or leave empty for a neutral ' +
-      '(non-penalized) tech/interest overlap score.',
+      'Existing technology/interest ids to preview against. The preview is empty when no ids are ' +
+      'selected, and otherwise includes only articles linked to at least one selected id.',
     type: [String],
     example: ['123e4567-e89b-12d3-a456-426614174000'],
   })

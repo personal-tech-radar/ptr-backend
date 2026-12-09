@@ -4,6 +4,7 @@ import { ArticleAnalysis } from '../ai-analysis/entities/article-analysis.entity
 import { ArticleTechnologyInterest } from '../ai-analysis/entities/article-technology-interest.entity';
 import { Article } from '../articles/entities/article.entity';
 import { Source } from '../sources/entities/source.entity';
+import { SourceCandidate } from '../sources/entities/source-candidate.entity';
 import { ScoringModule } from '../scoring/scoring.module';
 import { TaxonomyModule } from '../taxonomy/taxonomy.module';
 import { FeedCacheModule } from '../feed/feed-cache.module';
@@ -24,6 +25,7 @@ import { ArticlesModule } from '../articles/articles.module';
       ArticleTechnologyInterest,
       Article,
       Source,
+      SourceCandidate,
     ]),
     ScoringModule,
     TaxonomyModule,

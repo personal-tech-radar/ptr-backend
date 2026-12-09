@@ -59,15 +59,17 @@ describe('PublicFeedPreviewService', () => {
   // The real, unmocked scorer — proves the service integrates with it correctly end to end.
   const relevanceScoringService = new RelevanceScoringService();
 
-  const streamId = 'stream-1';
-  const dto: PreviewFeedDto = { technologyInterestIds: [] };
+  const selectedTaxonomyId = '00000000-0000-4000-8000-000000000001';
+  const dto: PreviewFeedDto = { technologyInterestIds: [selectedTaxonomyId] };
 
   beforeEach(() => {
     jest.clearAllMocks();
     jest.useFakeTimers().setSystemTime(new Date('2026-07-25T12:00:00.000Z'));
     delete process.env.FEED_MAX_DAYS;
 
-    mockTechnologyInterestQueryService.findByIds.mockResolvedValue([]);
+    mockTechnologyInterestQueryService.findByIds.mockResolvedValue([
+      { id: selectedTaxonomyId, kind: 'technology' },
+    ]);
     mockArticleTechnologyInterestRepo.find.mockResolvedValue([]);
     mockPublicFeedCacheService.buildPreviewKey.mockReturnValue('cache-key');
     mockPublicFeedCacheService.buildVersionedPreviewKey.mockResolvedValue('cache-key');
@@ -106,50 +108,90 @@ describe('PublicFeedPreviewService', () => {
       expect(mockAnalysisRepo.createQueryBuilder).not.toHaveBeenCalled();
     });
 
-    it('accepts an empty/omitted technologyInterestIds as valid — neutral overlap, not an error', async () => {
-      const qb = buildQb([]);
-      mockAnalysisRepo.createQueryBuilder.mockReturnValue(qb);
-
+    it('returns an empty preview when no taxonomy is selected', async () => {
       await expect(service.preview({})).resolves.toMatchObject({
         data: [],
         meta: { period: 'Last 24h', selectedForRadar: 0 },
       });
+      expect(mockAnalysisRepo.createQueryBuilder).not.toHaveBeenCalled();
     });
 
     it('never resolves technology/interest or content stream ids through a create-or-reuse path', async () => {
-      const qb = buildQb([]);
-      mockAnalysisRepo.createQueryBuilder.mockReturnValue(qb);
-
+      mockAnalysisRepo.createQueryBuilder.mockReturnValue(buildQb([]));
       await service.preview(dto);
 
       // Only findByIds (read-only) is exercised — no resolver/command service is injected at all,
       // so there is no create-path to accidentally call.
-      expect(mockTechnologyInterestQueryService.findByIds).toHaveBeenCalledWith([]);
-      expect(mockTechnologyInterestQueryService.findByIds).toHaveBeenCalledWith([]);
+      expect(mockTechnologyInterestQueryService.findByIds).toHaveBeenCalledWith([
+        selectedTaxonomyId,
+      ]);
     });
   });
 
   describe('scoring integration (real RelevanceScoringService)', () => {
     it('scores a small candidate set and returns eligible items sorted by score descending', async () => {
+      const selectedId = selectedTaxonomyId;
       const matching = makeAnalysis('match-1', { qualityScore: 90 });
       const other = makeAnalysis('match-2', { qualityScore: 40 });
       const qb = buildQb([matching, other]);
       mockAnalysisRepo.createQueryBuilder.mockReturnValue(qb);
-      const result = await service.preview(dto);
+      mockTechnologyInterestQueryService.findByIds.mockResolvedValue([
+        { id: selectedId, kind: 'technology' },
+      ]);
+      mockArticleTechnologyInterestRepo.find.mockResolvedValue([
+        {
+          articleId: 'match-1',
+          technologyInterestId: selectedId,
+          technologyInterest: { kind: 'technology' },
+        },
+        {
+          articleId: 'match-2',
+          technologyInterestId: '00000000-0000-4000-8000-000000000002',
+          technologyInterest: { kind: 'technology' },
+        },
+      ]);
+      const result = await service.preview({ technologyInterestIds: [selectedId] });
 
       expect(result.data.map((d) => d.articleId)).toEqual(['match-1', 'match-2']);
       expect(result.data[0].score).toBeGreaterThan(result.data[1].score);
       expect(result.data[0]).toHaveProperty('score');
+      expect(
+        qb.andWhere.mock.calls.some(([sql]: [string]) =>
+          sql.includes('article_technology_interests'),
+        ),
+      ).toBe(true);
     });
 
-    it('does not filter candidates by retired content streams', async () => {
+    it('matches authenticated feed eligibility for invalidated and short-content analyses', async () => {
+      const qb = buildQb([]);
+      mockAnalysisRepo.createQueryBuilder.mockReturnValue(qb);
+
+      await service.preview(dto);
+
+      expect(qb.andWhere).toHaveBeenCalledWith('aa.invalidatedAt IS NULL');
+      expect(
+        qb.andWhere.mock.calls.some(([sql]: [string]) =>
+          sql.includes("a.\"contentExtractionConfig\"->>'method'") &&
+          sql.includes("COALESCE(a.\"contentExtractionConfig\"->>'method', '')") &&
+          sql.includes('COALESCE(length(a."rawContent"), 0) < 240'),
+        ),
+      ).toBe(true);
+    });
+
+    it('filters candidates by selected article taxonomy links before scoring', async () => {
+      const selectedId = '00000000-0000-4000-8000-000000000003';
       const matches = makeAnalysis('in-stream');
       const mismatched = makeAnalysis('out-of-stream');
-      const qb = buildQb([matches, mismatched]);
+      const qb = buildQb([matches]);
       mockAnalysisRepo.createQueryBuilder.mockReturnValue(qb);
-      const result = await service.preview(dto);
+      mockTechnologyInterestQueryService.findByIds.mockResolvedValue([
+        { id: selectedId, kind: 'technology' },
+      ]);
+      mockArticleTechnologyInterestRepo.find.mockResolvedValue([]);
+      const result = await service.preview({ technologyInterestIds: [selectedId] });
 
-      expect(result.data.map((d) => d.articleId)).toEqual(['in-stream', 'out-of-stream']);
+      expect(result.data.map((d) => d.articleId)).toEqual(['in-stream']);
+      expect(mismatched).toBeDefined();
     });
 
     it('does not hard-gate on quality score — a low-quality, stream-matching candidate is still included', async () => {

@@ -106,7 +106,7 @@ export class AiAnalysisService implements OnModuleInit {
     }
 
     const cutoff = new Date(Date.now() - ANALYSIS_WINDOW_HOURS * 60 * 60 * 1000);
-    if (!article.publishedAt || article.publishedAt < cutoff) {
+    if (!article.publishedAt || article.publishedAt < cutoff || article.publishedAt > new Date()) {
       this.logger.info('Article outside analysis window, skipping', {
         articleId,
         publishedAt: article.publishedAt,
@@ -118,6 +118,26 @@ export class AiAnalysisService implements OnModuleInit {
     const existing = await this.analysisRepo.findOne({ where: { articleId } });
 
     if (existing) {
+      if (existing.invalidatedAt) {
+        const preResult = await this.callOpenAIPreAnalysis(
+          article.title,
+          article.summaryFromFeed,
+          undefined,
+          article.rawContent,
+        );
+        const isRelevant = preResult.isEnglish && preResult.isPotentiallyRelevant;
+        if (!isRelevant) {
+          await this.articlesService.updateStatus(articleId, ArticleStatus.SKIPPED);
+          return;
+        }
+        const completed = await this.runFullAnalysis(article, existing);
+        if (!completed) return;
+        existing.preScreenIsRelevant = true;
+        existing.preScreenReason = preResult.shortReason;
+        existing.preScreenAt = new Date();
+        await this.analysisRepo.save(existing);
+        return;
+      }
       if (existing.preScreenIsRelevant === false) {
         await this.articlesService.updateStatus(articleId, ArticleStatus.SKIPPED);
         return;
@@ -237,7 +257,7 @@ export class AiAnalysisService implements OnModuleInit {
       rawContent?: string | null;
     },
     analysis: ArticleAnalysis,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const articleId = article.id;
 
     try {
@@ -270,19 +290,19 @@ export class AiAnalysisService implements OnModuleInit {
         analysis.shouldIncludeInDailyDigest = result.shouldIncludeInDailyDigest;
         analysis.shouldIncludeInWeeklyDigest = result.shouldIncludeInWeeklyDigest;
         analysis.fullAnalysisAt = new Date();
+        analysis.invalidatedAt = null;
 
         await manager.save(ArticleAnalysis, analysis);
+        // Replace the taxonomy snapshot only after signal resolution succeeds. Keeping this
+        // delete in the same transaction prevents stale links from surviving re-analysis while
+        // preserving the previous snapshot if any write fails.
+        await manager.delete(ArticleTechnologyInterest, { articleId });
 
         for (const technologyInterestId of technologyInterestIds) {
-          const existingLink = await manager.findOne(ArticleTechnologyInterest, {
-            where: { articleId, technologyInterestId },
-          });
-          if (!existingLink) {
-            await manager.save(
-              ArticleTechnologyInterest,
-              manager.create(ArticleTechnologyInterest, { articleId, technologyInterestId }),
-            );
-          }
+          await manager.save(
+            ArticleTechnologyInterest,
+            manager.create(ArticleTechnologyInterest, { articleId, technologyInterestId }),
+          );
         }
       });
 
@@ -295,12 +315,14 @@ export class AiAnalysisService implements OnModuleInit {
         quality: result.qualityScore,
         include: result.shouldIncludeInDailyDigest,
       });
+      return true;
     } catch (err) {
       this.logger.error('Full analysis failed', err, {
         articleId,
         ...this.providerErrorMeta(err, 'full-analysis'),
       });
       await this.articlesService.updateStatus(articleId, ArticleStatus.FAILED);
+      return false;
     }
   }
 

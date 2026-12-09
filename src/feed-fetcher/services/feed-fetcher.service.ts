@@ -11,6 +11,12 @@ import { WebSourceFetcherService } from './web-source-fetcher.service';
 import { MetricsService } from '../../common/metrics/metrics.service';
 import { parsePublicationDate } from '../../common/util/publication-date.util';
 import { isGithubReleaseFeedUrl } from '../../sources/services/source-url-policy.util';
+import { HttpService } from '../../common/http/http.service';
+import {
+  ContentExtractionService,
+  hasTrustedPublicationDate,
+  toContentExtractionMethod,
+} from '../../sources/services/content-extraction.service';
 
 type FeedItem = RssParser.Item & {
   'content:encoded'?: string;
@@ -18,6 +24,7 @@ type FeedItem = RssParser.Item & {
 };
 
 const ANALYSIS_CUTOFF_HOURS = 78;
+const MIN_SUBSTANTIVE_CONTENT_LENGTH = 400;
 
 @Injectable()
 export class FeedFetcherService {
@@ -42,6 +49,8 @@ export class FeedFetcherService {
     private readonly queueService: QueueService,
     private readonly webSourceFetcherService: WebSourceFetcherService,
     private readonly metricsService: MetricsService,
+    private readonly httpService: HttpService,
+    private readonly contentExtractionService: ContentExtractionService,
   ) {}
 
   async cleanupTechnicalHistory(): Promise<void> {
@@ -109,10 +118,47 @@ export class FeedFetcherService {
 
     const titleDuplicate = await this.articlesService.findByTitleHashInLastDays(titleHash, 7);
 
-    const publishedAt = parsePublicationDate(item.isoDate ?? item.pubDate);
+    let publishedAt = parsePublicationDate(item.isoDate ?? item.pubDate);
+    let summaryFromFeed = (item as any).summary ?? item.contentSnippet ?? null;
+    let rawContent = (item as any)['content:encoded'] ?? item.content ?? null;
+    let contentExtractionMethod: import('../../articles/entities/article.entity').ContentExtractionMethod | undefined;
 
-    const cutoff = new Date(Date.now() - ANALYSIS_CUTOFF_HOURS * 60 * 60 * 1000);
-    const isTooOldForAnalysis = !publishedAt || publishedAt < cutoff;
+    // RSS descriptions are frequently only teasers. Enrich them from the canonical article
+    // page, but keep the feed payload intact when the page is unavailable or non-substantive.
+    if (url && this.needsCanonicalEnrichment(summaryFromFeed, rawContent)) {
+      try {
+        const response = await this.httpService.request<string>({
+          method: 'GET',
+          url,
+          responseType: 'text',
+        });
+        const extraction = this.contentExtractionService.extract(response.data, url);
+        if (extraction.success && extraction.textContent) {
+          if (extraction.textContent.length > String(rawContent ?? '').length) {
+            rawContent = extraction.content ?? extraction.textContent;
+            summaryFromFeed = extraction.textContent.slice(0, 500);
+            contentExtractionMethod = toContentExtractionMethod(extraction.method!);
+          }
+          if (!publishedAt && hasTrustedPublicationDate(extraction)) {
+            publishedAt = parsePublicationDate(extraction.publishedAt);
+          }
+        } else {
+          this.logger.info('Canonical RSS article rejected during enrichment', {
+            url,
+            reason: extraction.reason ?? 'unknown',
+          });
+        }
+      } catch (err) {
+        this.logger.info('Canonical RSS article enrichment unavailable', {
+          url,
+          error: (err as Error).message,
+        });
+      }
+    }
+
+    const now = new Date();
+    const cutoff = new Date(now.getTime() - ANALYSIS_CUTOFF_HOURS * 60 * 60 * 1000);
+    const isOutsideAnalysisWindow = !publishedAt || publishedAt < cutoff || publishedAt > now;
 
     const status = titleDuplicate ? ArticleStatus.DUPLICATE : ArticleStatus.NEW;
 
@@ -124,16 +170,22 @@ export class FeedFetcherService {
       titleHash,
       author: (item as any).creator ?? (item as any).author ?? null,
       publishedAt,
-      summaryFromFeed: (item as any).summary ?? item.contentSnippet ?? null,
-      rawContent: (item as any)['content:encoded'] ?? item.content ?? null,
+      summaryFromFeed,
+      rawContent,
       status,
+      contentExtractionMethod,
     });
 
-    if (status === ArticleStatus.NEW && !isTooOldForAnalysis) {
+    if (status === ArticleStatus.NEW && !isOutsideAnalysisWindow) {
       await this.articlesService.updateStatus(article.id, ArticleStatus.PENDING_ANALYSIS);
       await this.queueService.addAnalyzeArticleJob(article.id);
     }
 
     return true;
+  }
+
+  private needsCanonicalEnrichment(summary: string | null, rawContent: string | null): boolean {
+    const length = Math.max(summary?.replace(/<[^>]+>/g, ' ').trim().length ?? 0, rawContent?.replace(/<[^>]+>/g, ' ').trim().length ?? 0);
+    return length < MIN_SUBSTANTIVE_CONTENT_LENGTH;
   }
 }

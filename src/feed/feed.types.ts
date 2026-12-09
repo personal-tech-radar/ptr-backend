@@ -1,5 +1,6 @@
 import { ArticleAnalysis } from '../ai-analysis/entities/article-analysis.entity';
 import { ScoringResult } from '../scoring/scoring.types';
+import { DigestDirection } from '../digest/entities/digest-item.entity';
 
 // Extends ScoringModule's ScorableArticle with the one extra bit the feed's capping/distribution
 // algorithm needs: whether this candidate must always be included regardless of personalization
@@ -16,4 +17,5 @@ export interface FeedCandidate {
 export interface FeedScoredCandidate {
   candidate: FeedCandidate;
   result: ScoringResult;
+  direction?: DigestDirection | null;
 }

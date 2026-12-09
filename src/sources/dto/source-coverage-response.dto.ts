@@ -23,6 +23,9 @@ export class SourceCoverageResponseDto {
   @ApiProperty({ description: 'Number of associated disabled sources' })
   disabledSources: number;
 
+  @ApiProperty({ description: 'Number of associated candidate sources not yet promoted' })
+  candidateSources: number;
+
   @ApiProperty({ description: 'Number of distinct source-taxonomy observations' })
   observationCount: number;
 

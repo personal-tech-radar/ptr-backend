@@ -4,6 +4,7 @@ import { CronJob } from 'cron';
 import { LoggingService } from '../../common/logging/logging.service';
 import { QueueService } from '../../queue/services/queue.service';
 import { IngestionScheduleService } from './ingestion-schedule.service';
+import { TaxonomySourceDiscoverySweepService } from '../../taxonomy/services/taxonomy-source-discovery-sweep.service';
 
 @Injectable()
 export class SchedulerService implements OnModuleInit {
@@ -13,9 +14,11 @@ export class SchedulerService implements OnModuleInit {
     private readonly schedulerRegistry: SchedulerRegistry,
     private readonly queueService: QueueService,
     private readonly ingestionScheduleService: IngestionScheduleService,
+    private readonly taxonomyDiscoverySweepService: TaxonomySourceDiscoverySweepService,
   ) {}
 
   onModuleInit(): void {
+    if (process.env.PTR_ARTICLE_REPAIR_MODE === '1') return;
     this.registerCronJob('mvp3-orchestrator', '*/5 * * * *', async () => {
       const bucket = Math.floor(Date.now() / 300_000);
       const dueSources = await this.ingestionScheduleService.findDue();
@@ -26,6 +29,7 @@ export class SchedulerService implements OnModuleInit {
       );
       await this.queueService.addDigestSweepJob(bucket);
       await this.queueService.addTechnicalHistoryCleanupJob(bucket);
+      await this.taxonomyDiscoverySweepService.run();
       this.logger.info('Scheduler orchestrator dispatched due work', {
         bucket,
         dueSourceCount: dueSources.length,

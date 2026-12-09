@@ -55,4 +55,5 @@ export interface DigestStats {
   publicationsIncluded: number;
   degradedSources: number;
   disabledSources: number;
+  candidateSources: number;
 }

@@ -33,6 +33,9 @@ import { DigestArchive } from './entities/digest-archive.entity';
 import { DigestArchiveController } from './controllers/digest-archive.controller';
 import { AdminDigestArchiveController } from './controllers/admin-digest-archive.controller';
 import { DigestArchiveService } from './services/digest-archive.service';
+import { UserArticleDirection } from './entities/user-article-direction.entity';
+import { ArticleDirectionBackfillService } from './services/article-direction-backfill.service';
+import { User } from '../users/entities/user.entity';
 
 @Module({
   imports: [
@@ -49,6 +52,8 @@ import { DigestArchiveService } from './services/digest-archive.service';
       SourcePromotionEvidence,
       SourceTaxonomyObservation,
       DigestArchive,
+      UserArticleDirection,
+      User,
     ]),
     MailModule,
     QueueModule,
@@ -71,6 +76,7 @@ import { DigestArchiveService } from './services/digest-archive.service';
     DigestBootstrapService,
     SourcePromotionService,
     DigestArchiveService,
+    ArticleDirectionBackfillService,
   ],
   exports: [DigestQueryService],
 })

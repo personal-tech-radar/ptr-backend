@@ -14,6 +14,18 @@ Focus on:
 - practical engineering trade-offs
 - real-world implementation details
 
+Evidence and quality rules:
+- Treat the supplied title, description, and body as the only evidence. A description-only or
+  very short source is insufficient for a confident technical summary: keep qualityScore low,
+  set both digest flags false, and explain the limitation in the summaries without inventing
+  details.
+- Reject marketing landing pages, product copy, recruiting pages, generic announcements, and
+  SEO filler as low-quality material unless the supplied text contains concrete engineering
+  implementation or operational evidence.
+- Distinguish the NestJS framework from the generic word "Nest". Emit the canonical NestJS
+  technology signal only when the article explicitly refers to NestJS or clearly describes its
+  NestJS framework APIs; do not infer NestJS from an unrelated use of "Nest".
+
 Return JSON with:
 - shortSummary: a single substantial paragraph (target 120-180 words, not a list of short sentences) that gives the reader enough to decide whether to open the article. It must: explain what the article is actually about; name its main argument, event, tool, practice, or technical idea; and explain why it may matter to someone working on backend systems, architecture, or infrastructure. Use plain, concrete language grounded only in what the article itself says — do not add numbers, claims, or details that are not present in the source material. Avoid marketing language (e.g. "game-changing", "revolutionary", "must-read") and vague filler (e.g. "in today's fast-paced world", "this is worth a look", "an interesting read")
   Start with the concrete subject, action, claim, or change rather than a generic meta-opening. Vary sentence openings and never begin with "The article discusses", "The article explores", or similar wording.

@@ -7,6 +7,7 @@ import { ArticleStatus } from '../../articles/entities/article.entity';
 import { ArticlesService } from '../../articles/services/articles.service';
 import {
   ContentExtractionService,
+  hasTrustedPublicationDate,
   ExtractionMethod,
   toContentExtractionMethod,
   toWebExtractionMethod,
@@ -152,7 +153,6 @@ export class WebSourceFetcherService {
           source,
           config,
           articleUrl,
-          result.entryDates?.[articleUrl],
         );
         if (created) newCount++;
       } catch (err) {
@@ -174,7 +174,6 @@ export class WebSourceFetcherService {
     source: Source,
     config: WebSourceConfig,
     articleUrl: string,
-    sitemapLastmod?: string,
   ): Promise<boolean> {
     const normalizedUrl = normalizeUrl(articleUrl);
     const urlHash = createHash('sha256').update(normalizedUrl).digest('hex');
@@ -202,6 +201,7 @@ export class WebSourceFetcherService {
     ) {
       this.logger.error('Web article extraction failed across the full ladder, skipping', null, {
         url: normalizedUrl,
+        reason: extraction.reason ?? 'unknown',
       });
       return false;
     }
@@ -213,7 +213,11 @@ export class WebSourceFetcherService {
       TITLE_DUPLICATE_WINDOW_DAYS,
     );
     const status = titleDuplicate ? ArticleStatus.DUPLICATE : ArticleStatus.NEW;
-    const publishedAt = this.resolvePublishedAt(sitemapLastmod, extraction.publishedAt);
+    // Sitemap lastmod describes a page change, not publication. It is never an article
+    // publication-date signal; unknown publication dates remain null.
+    const publishedAt = hasTrustedPublicationDate(extraction)
+      ? this.parseDate(extraction.publishedAt)
+      : null;
 
     const article = await this.articlesService.create({
       sourceId: source.id,
@@ -232,18 +236,14 @@ export class WebSourceFetcherService {
 
     await this.persistExtractionMethodIfChanged(source.id, config, extraction.method);
 
-    const cutoff = new Date(Date.now() - ANALYSIS_CUTOFF_HOURS * 60 * 60 * 1000);
-    if (status === ArticleStatus.NEW && publishedAt && publishedAt >= cutoff) {
+    const now = new Date();
+    const cutoff = new Date(now.getTime() - ANALYSIS_CUTOFF_HOURS * 60 * 60 * 1000);
+    if (status === ArticleStatus.NEW && publishedAt && publishedAt >= cutoff && publishedAt <= now) {
       await this.articlesService.updateStatus(article.id, ArticleStatus.PENDING_ANALYSIS);
       await this.queueService.addAnalyzeArticleJob(article.id);
     }
 
     return true;
-  }
-
-  // Prefer sitemap dates, then structured-data dates; unknown dates remain null and are not queued.
-  private resolvePublishedAt(sitemapLastmod?: string, extractedDate?: string | null): Date | null {
-    return this.parseDate(sitemapLastmod) ?? this.parseDate(extractedDate);
   }
 
   private parseDate(value?: string | null): Date | null {

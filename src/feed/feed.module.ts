@@ -16,6 +16,7 @@ import { FeedCacheService } from './services/feed-cache.service';
 import { FeedQueryService } from './services/feed-query.service';
 import { PersonalFeedStatisticsService } from './services/personal-feed-statistics.service';
 import { PublicFeedModule } from '../public-feed/public-feed.module';
+import { UserArticleDirection } from '../digest/entities/user-article-direction.entity';
 
 @Module({
   imports: [
@@ -25,6 +26,7 @@ import { PublicFeedModule } from '../public-feed/public-feed.module';
       ArticleTechnologyInterest,
       Source,
       SavedArticle,
+      UserArticleDirection,
     ]),
     ScoringModule,
     TaxonomyModule,

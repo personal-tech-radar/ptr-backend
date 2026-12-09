@@ -300,6 +300,9 @@ export class SourceCandidatesService {
     };
     const saved = await this.candidateRepo.save(candidate);
     await this.metricsService.increment('source_candidates_total', { outcome: 'verified' });
+    await this.metricsService.increment('source_discovery_diagnostics_total', {
+      outcome: 'verified_candidate',
+    });
     this.logger.info('Source candidate verified and made fetchable', {
       id: saved.id,
       sourceId: source.id,
@@ -381,6 +384,10 @@ export class SourceCandidatesService {
     candidate.lastValidatedAt = new Date();
     const saved = await this.candidateRepo.save(candidate);
     await this.metricsService.increment('source_candidates_total', { outcome: 'rejected', code });
+    await this.metricsService.increment('source_discovery_diagnostics_total', {
+      outcome: 'article_rejection',
+      code,
+    });
     return saved;
   }
 

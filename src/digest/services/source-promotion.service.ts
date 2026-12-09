@@ -58,7 +58,7 @@ export class SourcePromotionService {
           .execute();
       }
       await manager.query(
-        `UPDATE "sources" SET "maturity" = 'active' WHERE "id" = $1 AND "maturity" = 'candidate' AND (SELECT COUNT(*) FROM "source_promotion_evidence" WHERE "sourceId" = $1) >= 3`,
+        `UPDATE "sources" SET "maturity" = 'active', "status" = 'active', "enabled" = true WHERE "id" = $1 AND "maturity" = 'candidate' AND "status" = 'candidate' AND (SELECT COUNT(*) FROM "source_promotion_evidence" WHERE "sourceId" = $1) >= 3`,
         [article.sourceId],
       );
       await manager.query(

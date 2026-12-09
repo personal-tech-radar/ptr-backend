@@ -8,6 +8,9 @@
  */
 jest.mock('../../sources/services/content-extraction.service', () => ({
   ContentExtractionService: jest.fn(),
+  hasTrustedPublicationDate: jest.fn((result: { publicationDateSource?: string; publicationDateTrusted?: boolean }) =>
+    result.publicationDateSource === 'json_ld' || result.publicationDateSource === 'opengraph' ||
+    ((result.publicationDateSource === 'visible' || result.publicationDateSource === 'frontmatter') && result.publicationDateTrusted === true)),
   toContentExtractionMethod: jest.fn((method: string) => method),
   toWebExtractionMethod: jest.fn((method: string) => method),
 }));
@@ -333,6 +336,7 @@ describe('WebSourceFetcherService', () => {
         content: '<p>content</p>',
         textContent: 'content',
         publishedAt: new Date().toISOString(),
+        publicationDateSource: 'json_ld',
       });
 
       await service.fetchSource(source);
@@ -353,7 +357,36 @@ describe('WebSourceFetcherService', () => {
       expect(mockSourcesService.updateLastChecked).toHaveBeenCalledWith(source.id);
     });
 
-    it('prefers the sitemap lastmod date over the extracted content date and over ingestion time', async () => {
+    it('does not queue a web article dated in the future', async () => {
+      const source = setupSuccessfulDiscovery(['https://example.com/future-post']);
+      mockArticlesService.findByUrlHash.mockResolvedValue(null);
+      mockArticlesService.findByTitleHashInLastDays.mockResolvedValue(null);
+      mockHttpService.request.mockResolvedValue({ status: 200, data: '<html></html>', headers: {} });
+      mockContentExtractionService.extract.mockReturnValue({
+        success: true, method: 'readability', title: 'Future post', content: '<p>content</p>', textContent: 'content',
+        publishedAt: new Date(Date.now() + 86400000).toISOString(),
+        publicationDateSource: 'json_ld',
+      });
+      await service.fetchSource(source);
+      expect(mockArticlesService.updateStatus).not.toHaveBeenCalled();
+      expect(mockQueueService.addAnalyzeArticleJob).not.toHaveBeenCalled();
+    });
+
+    it('does not persist an untrusted generic visible date', async () => {
+      const source = setupSuccessfulDiscovery(['https://example.com/visible-post']);
+      mockArticlesService.findByUrlHash.mockResolvedValue(null);
+      mockArticlesService.findByTitleHashInLastDays.mockResolvedValue(null);
+      mockHttpService.request.mockResolvedValue({ status: 200, data: '<html></html>', headers: {} });
+      mockContentExtractionService.extract.mockReturnValue({
+        success: true, method: 'readability', title: 'Visible post', content: '<p>content</p>', textContent: 'content',
+        publishedAt: new Date().toISOString(), publicationDateSource: 'visible', publicationDateTrusted: false,
+      });
+      await service.fetchSource(source);
+      expect(mockArticlesService.create).toHaveBeenCalledWith(expect.objectContaining({ publishedAt: null }));
+      expect(mockQueueService.addAnalyzeArticleJob).not.toHaveBeenCalled();
+    });
+
+    it('ignores sitemap lastmod and uses only the extracted publication date', async () => {
       const source = buildSource();
       source.webConfig = buildConfig({ preferredDiscoveryMethod: WebDiscoveryMethod.SITEMAP });
       mockSourceDiscoveryService.runDiscoveryMethod.mockResolvedValue({
@@ -377,12 +410,13 @@ describe('WebSourceFetcherService', () => {
         content: 'content',
         textContent: 'content',
         publishedAt: '2026-06-20T00:00:00Z',
+        publicationDateSource: 'json_ld',
       });
 
       await service.fetchSource(source);
 
       expect(mockArticlesService.create).toHaveBeenCalledWith(
-        expect.objectContaining({ publishedAt: new Date('2026-06-15T00:00:00Z') }),
+        expect.objectContaining({ publishedAt: new Date('2026-06-20T00:00:00Z') }),
       );
     });
 
@@ -402,6 +436,7 @@ describe('WebSourceFetcherService', () => {
         content: 'content',
         textContent: 'content',
         publishedAt: '2026-06-20T00:00:00Z',
+        publicationDateSource: 'opengraph',
       });
 
       await service.fetchSource(source);

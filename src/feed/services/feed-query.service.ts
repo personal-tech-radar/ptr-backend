@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, IsNull, Repository } from 'typeorm';
 import { ArticleAnalysis } from '../../ai-analysis/entities/article-analysis.entity';
@@ -25,6 +25,8 @@ import { FeedDayGroupDto } from '../dto/feed-day-group.dto';
 import { FeedResponseDto } from '../dto/feed-response.dto';
 import { QueryFeedDto } from '../dto/query-feed.dto';
 import { FeedCandidate, FeedScoredCandidate } from '../feed.types';
+import { UserArticleDirection } from '../../digest/entities/user-article-direction.entity';
+import { DigestDirection } from '../../digest/entities/digest-item.entity';
 
 const DEFAULT_DAYS = 7;
 const DEFAULT_MAX_DAYS = 30;
@@ -53,6 +55,8 @@ export class FeedQueryService {
     private readonly userScoringProfileService: UserScoringProfileService,
     private readonly relevanceScoringService: RelevanceScoringService,
     private readonly personalArticleLinkService: PersonalArticleLinkService,
+    @Optional() @InjectRepository(UserArticleDirection)
+    private readonly directionRepo?: Repository<UserArticleDirection>,
   ) {}
 
   async getFeed(userId: string, query: QueryFeedDto): Promise<FeedResponseDto> {
@@ -188,6 +192,8 @@ export class FeedQueryService {
       .innerJoinAndSelect('a.source', 's')
       .where('aa.deletedAt IS NULL')
       .andWhere('aa.fullAnalysisAt IS NOT NULL')
+      .andWhere('aa.invalidatedAt IS NULL')
+      .andWhere(`NOT ((COALESCE(a."contentExtractionConfig"->>'method', '') IN ('opengraph', 'json_ld')) AND COALESCE(length(a."rawContent"), 0) < 240)`)
       .andWhere('aa.preScreenIsRelevant = true')
       .andWhere('a.deletedAt IS NULL')
       .andWhere('s.deletedAt IS NULL')
@@ -236,6 +242,8 @@ export class FeedQueryService {
       .innerJoinAndSelect('a.source', 's')
       .where('aa.deletedAt IS NULL')
       .andWhere('aa.fullAnalysisAt IS NOT NULL')
+      .andWhere('aa.invalidatedAt IS NULL')
+      .andWhere(`NOT ((COALESCE(a."contentExtractionConfig"->>'method', '') IN ('opengraph', 'json_ld')) AND COALESCE(length(a."rawContent"), 0) < 240)`)
       .andWhere('aa.preScreenIsRelevant = true')
       .andWhere('a.status = :status', { status: ArticleStatus.ANALYZED })
       .andWhere('aa.articleId IN (:...articleIds)', { articleIds })
@@ -359,12 +367,16 @@ export class FeedQueryService {
             PersonalArticleLinkContext.FEED,
           )
         : new Map<string, string>();
+    const directions = finalArticleIds.length && this.directionRepo
+      ? await this.directionRepo.find({ where: { userId, articleId: In(finalArticleIds) } })
+      : [];
+    const directionByArticle = new Map(directions.map((row) => [row.articleId, row.direction]));
 
     const appUrl = process.env.APP_URL ?? '';
 
     return rawDayGroups.map((group) => ({
       date: group.date,
-      articles: group.items.map((item) => this.toFeedArticleItemDto(item, linkMap, appUrl)),
+      articles: group.items.map((item) => this.toFeedArticleItemDto(item, linkMap, appUrl, directionByArticle)),
     }));
   }
 
@@ -372,6 +384,7 @@ export class FeedQueryService {
     item: FeedScoredCandidate,
     linkMap: Map<string, string>,
     appUrl: string,
+    directionByArticle: Map<string, DigestDirection>,
   ): FeedArticleItemDto {
     const { analysis } = item.candidate;
     const linkId = linkMap.get(analysis.articleId);
@@ -387,6 +400,19 @@ export class FeedQueryService {
       complexityLevel: analysis.complexityLevel,
       materialType: analysis.materialType,
       score: item.result.score,
+      direction: directionByArticle.get(analysis.articleId) ?? this.inferDirection(analysis),
     };
+  }
+
+  private inferDirection(analysis: ArticleAnalysis): DigestDirection {
+    const text = [
+      analysis.article.title,
+      analysis.shortSummary,
+      ...(analysis.tags ?? []),
+      JSON.stringify(analysis.securityData ?? {}),
+    ].join(' ').toLowerCase();
+    return /security|vulnerab|breach|exploit|cve[- ]?\d|attack|threat|outage|incident|deprecat|patch|bug|backup|disaster|hardening|compliance/.test(text)
+      ? DigestDirection.PROTECT
+      : DigestDirection.DISCOVER;
   }
 }

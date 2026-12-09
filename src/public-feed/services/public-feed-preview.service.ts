@@ -56,7 +56,7 @@ export class PublicFeedPreviewService {
       };
     }
 
-    const candidates = await this.fetchCandidates(dto);
+    const candidates = await this.fetchCandidates(dto, technologyInterestIds);
     const data = await this.scoreCandidates(candidates, technologyInterestIds);
     const result: PreviewFeedResponseDto = {
       data,
@@ -95,7 +95,15 @@ export class PublicFeedPreviewService {
   // to FEED_MAX_DAYS (default 30) against a fixed 'UTC' zone — there's no per-request timezone for
   // an anonymous caller. Deliberately NO qualityScore gate here — quality is already a scoring
   // input inside RelevanceScoringService.computeScore's formula.
-  private async fetchCandidates(dto: PreviewFeedDto): Promise<ArticleAnalysis[]> {
+  private async fetchCandidates(
+    dto: PreviewFeedDto,
+    technologyInterestIds: string[],
+  ): Promise<ArticleAnalysis[]> {
+    // A preview without a selected taxonomy is intentionally empty. The public feed itself has
+    // no such gate; this only prevents an anonymous preview from presenting an unpersonalized
+    // global list as if it matched the submitted profile.
+    if (technologyInterestIds.length === 0) return [];
+
     const maxDays = Number(process.env.FEED_MAX_DAYS) || DEFAULT_MAX_DAYS;
     const todayStr = getLocalDateString(new Date(), 'UTC');
     const floorDateStr = addDaysToDateString(todayStr, -(maxDays - 1));
@@ -107,10 +115,21 @@ export class PublicFeedPreviewService {
       .innerJoinAndSelect('a.source', 's')
       .where('aa.deletedAt IS NULL')
       .andWhere('aa.fullAnalysisAt IS NOT NULL')
+      .andWhere('aa.invalidatedAt IS NULL')
+      .andWhere(
+        `NOT ((COALESCE(a."contentExtractionConfig"->>'method', '') IN ('opengraph', 'json_ld')) ` +
+          `AND COALESCE(length(a."rawContent"), 0) < 240)`,
+      )
       .andWhere('aa.preScreenIsRelevant = true')
       .andWhere('a.deletedAt IS NULL')
       .andWhere('s.deletedAt IS NULL')
       .andWhere('a.status = :status', { status: ArticleStatus.ANALYZED })
+      .andWhere(
+        `EXISTS (SELECT 1 FROM article_technology_interests ati ` +
+          `WHERE ati."articleId" = aa."articleId" ` +
+          `AND ati."technologyInterestId" IN (:...technologyInterestIds))`,
+        { technologyInterestIds },
+      )
       .andWhere('a.publishedAt >= :fromDate', {
         fromDate: dto.dateFrom ? zonedStartOfDayUTC(dto.dateFrom, 'UTC') : fromDateInclusive,
       })
@@ -120,8 +139,8 @@ export class PublicFeedPreviewService {
       .getMany();
   }
 
-  // Flat, top-30-by-score list — deliberately not FeedQueryService's per-stream round-robin
-  // distribution/capping algorithm.
+  // Flat, top-30-by-score list for the SQL-filtered taxonomy matches — deliberately not
+  // FeedQueryService's per-stream round-robin distribution/capping algorithm.
   private async scoreCandidates(
     analyses: ArticleAnalysis[],
     technologyInterestIds: string[],

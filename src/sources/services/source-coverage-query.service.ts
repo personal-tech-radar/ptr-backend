@@ -14,6 +14,7 @@ export interface SourceCoverageRow {
   activeSources: number;
   degradedSources: number;
   disabledSources: number;
+  candidateSources: number;
   observationCount: number;
   origin: SourceDiscoveryOrigin | null;
   discoveredAt: Date | null;
@@ -46,6 +47,7 @@ export class SourceCoverageQueryService {
       .addSelect(`COUNT(source.id) FILTER (WHERE source.status = 'active')`, 'activeSources')
       .addSelect(`COUNT(source.id) FILTER (WHERE source.status = 'degraded')`, 'degradedSources')
       .addSelect(`COUNT(source.id) FILTER (WHERE source.status = 'disabled')`, 'disabledSources')
+      .addSelect(`COUNT(source.id) FILTER (WHERE source.maturity = 'candidate')`, 'candidateSources')
       .addSelect('COALESCE(SUM(observation."observationCount"), 0)', 'observationCount')
       .addSelect('MAX(coverage.origin)', 'origin')
       .addSelect('MIN(coverage."discoveredAt")', 'discoveredAt')
@@ -76,6 +78,7 @@ export class SourceCoverageQueryService {
         activeSources: Number(row.activeSources),
         degradedSources: Number(row.degradedSources),
         disabledSources: Number(row.disabledSources),
+        candidateSources: Number(row.candidateSources ?? 0),
         observationCount: Number(row.observationCount ?? 0),
         origin: (row.origin as SourceDiscoveryOrigin | null) ?? null,
         discoveredAt: row.discoveredAt ? new Date(String(row.discoveredAt)) : null,

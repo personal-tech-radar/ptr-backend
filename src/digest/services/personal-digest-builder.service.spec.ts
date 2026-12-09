@@ -83,6 +83,21 @@ describe('PersonalDigestBuilderService', () => {
     expect(digestRepo.save).not.toHaveBeenCalled();
   });
 
+  it('keeps NULL extraction-config articles while excluding short metadata-only content', async () => {
+    await (service as any).fetchCandidates(
+      new Date('2026-12-01T00:00:00Z'),
+      new Date('2026-12-02T00:00:00Z'),
+    );
+
+    expect(
+      qb.andWhere.mock.calls.some(([sql]: [string]) =>
+        sql.includes(
+          `NOT ((COALESCE(article."contentExtractionConfig"->>'method', '') IN ('opengraph', 'json_ld')) AND COALESCE(length(article."rawContent"), 0) < 240)`,
+        ),
+      ),
+    ).toBe(true);
+  });
+
   it('caps daily selections at three per direction and reserves candidate slots without boosting score', async () => {
     const ai = (service as any).aiDigestService;
     ai.classifyDirection = jest.fn();
@@ -96,7 +111,10 @@ describe('PersonalDigestBuilderService', () => {
       .mockResolvedValueOnce(DigestDirection.PROTECT);
     (service as any).technologyInterestQueryService.findSelectedByUser.mockResolvedValue([]);
     (service as any).candidateRepo.find.mockResolvedValue([
-      { activatedSourceId: 'candidate-source', status: 'active' },
+      { activatedSourceId: 'candidate-source', status: 'verified' },
+    ]);
+    (service as any).sourceRepo.find.mockResolvedValue([
+      { id: 'candidate-source', maturity: 'candidate' },
     ]);
 
     const scored = Array.from({ length: 7 }, (_, index) => ({
@@ -142,7 +160,10 @@ describe('PersonalDigestBuilderService', () => {
       breakdown: {},
     });
     (service as any).candidateRepo.find.mockResolvedValue([
-      { activatedSourceId: 'candidate-source', status: 'active' },
+      { activatedSourceId: 'candidate-source', status: 'verified' },
+    ]);
+    (service as any).sourceRepo.find.mockResolvedValue([
+      { id: 'candidate-source', maturity: 'candidate' },
     ]);
     (service as any).aiDigestService.classifyDirection = jest.fn();
     (service as any).aiDigestService.classifyDirection.mockResolvedValue(DigestDirection.DISCOVER);
@@ -264,6 +285,153 @@ describe('PersonalDigestBuilderService', () => {
 
     expect(window.periodStart.toISOString()).toBe('2026-07-24T12:00:00.000Z');
     expect(window.periodEnd.toISOString()).toBe('2026-07-31T12:00:00.000Z');
+  });
+
+  it('reserves only ingestible verified candidates and excludes promoted, degraded, or disabled sources', async () => {
+    const ai = (service as any).aiDigestService;
+    ai.classifyDirection = jest
+      .fn()
+      .mockImplementation((analysis: any) =>
+        Promise.resolve(
+          analysis.article.sourceId === 'candidate-source'
+            ? DigestDirection.DISCOVER
+            : DigestDirection.PROTECT,
+        ),
+      );
+    (service as any).technologyInterestQueryService.findSelectedByUser.mockResolvedValue([]);
+    const scored = [
+      {
+        candidate: {
+          analysis: { articleId: 'candidate-article', article: { sourceId: 'candidate-source' } },
+        },
+        result: { eligible: true, score: 100, breakdown: {} },
+      },
+      {
+        candidate: {
+          analysis: { articleId: 'active-article', article: { sourceId: 'active-source' } },
+        },
+        result: { eligible: true, score: 99, breakdown: {} },
+      },
+      {
+        candidate: {
+          analysis: { articleId: 'degraded-article', article: { sourceId: 'degraded-source' } },
+        },
+        result: { eligible: true, score: 98, breakdown: {} },
+      },
+      {
+        candidate: {
+          analysis: { articleId: 'disabled-article', article: { sourceId: 'disabled-source' } },
+        },
+        result: { eligible: true, score: 97, breakdown: {} },
+      },
+    ];
+    (service as any).candidateRepo.find.mockResolvedValue([
+      { activatedSourceId: 'candidate-source', status: 'verified' },
+      { activatedSourceId: 'active-source', status: 'active' },
+      { activatedSourceId: 'degraded-source', status: 'verified' },
+      { activatedSourceId: 'disabled-source', status: 'verified' },
+    ]);
+    (service as any).sourceRepo.find.mockResolvedValue([
+      { id: 'candidate-source', maturity: 'candidate', status: 'candidate', enabled: true },
+    ]);
+
+    const selected = await (service as any).selectDaily(scored, 3, 'user');
+
+    expect(selected[0].isCandidate).toBe(true);
+    expect(selected[1].isCandidate).toBe(false);
+    expect(selected[2].isCandidate).toBe(false);
+    expect(selected[3].isCandidate).toBe(false);
+  });
+
+  it('starts Monday Daily at Saturday local midnight and deduplicates delivered weekend articles', async () => {
+    const window = (service as any).dailyWindow('America/New_York', 'daily:2026-11-02', 24);
+
+    expect(window.periodStart.toISOString()).toBe('2026-10-31T04:00:00.000Z');
+    expect(window.periodEnd).toBeInstanceOf(Date);
+
+    (service as any).deliveryFactRepo.find.mockResolvedValue([
+      { digestId: 'saturday-digest' },
+      { digestId: 'sunday-digest' },
+    ]);
+    (service as any).digestItemRepo.find.mockResolvedValue([
+      { articleId: 'already-delivered' },
+      { articleId: 'already-delivered' },
+      { articleId: 'keep' },
+    ]);
+
+    await expect(
+      (service as any).fetchDeliveredDailyArticleIds(
+        'user',
+        new Date('2026-10-31T04:00:00.000Z'),
+        new Date('2026-11-02T14:00:00.000Z'),
+      ),
+    ).resolves.toEqual(new Set(['already-delivered', 'keep']));
+  });
+
+  it('builds Monday Daily from Saturday and removes articles delivered on the weekend', async () => {
+    jest.useFakeTimers().setSystemTime(new Date('2026-11-02T14:00:00.000Z'));
+    try {
+      const delivered = {
+        articleId: 'delivered-weekend',
+        article: { sourceId: 'source-1' },
+      };
+      const fresh = { articleId: 'fresh-monday', article: { sourceId: 'source-1' } };
+      const fetchCandidates = jest
+        .spyOn(service as any, 'fetchCandidates')
+        .mockResolvedValue([delivered, fresh]);
+      jest
+        .spyOn(service as any, 'scoreForUser')
+        .mockImplementation(async (_userId: string, analyses: any[]) =>
+          analyses.map((analysis) => ({
+            candidate: { analysis },
+            result: { eligible: true, score: 100, breakdown: {} },
+          })),
+        );
+      const selectDaily = jest.spyOn(service as any, 'selectDaily').mockResolvedValue([]);
+      (service as any).deliveryFactRepo.find.mockResolvedValue([{ digestId: 'sunday-digest' }]);
+      (service as any).digestItemRepo.find.mockResolvedValue([{ articleId: 'delivered-weekend' }]);
+
+      await expect(
+        service.buildForUser(
+          { id: 'user', timezone: 'America/New_York' } as any,
+          DigestType.DAILY,
+          'daily:2026-11-02',
+        ),
+      ).resolves.toEqual(expect.objectContaining({ status: DigestStatus.SKIPPED_EMPTY }));
+
+      expect(fetchCandidates).toHaveBeenCalledWith(
+        new Date('2026-10-31T04:00:00.000Z'),
+        new Date('2026-11-02T14:00:00.000Z'),
+      );
+      expect(
+        selectDaily.mock.calls[0][0].map((item: any) => item.candidate.analysis.articleId),
+      ).toEqual(['fresh-monday']);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('keeps Tuesday Daily on the regular rolling 24-hour window', async () => {
+    jest.useFakeTimers().setSystemTime(new Date('2026-11-03T14:00:00.000Z'));
+    try {
+      const fetchCandidates = jest.spyOn(service as any, 'fetchCandidates').mockResolvedValue([]);
+      jest.spyOn(service as any, 'scoreForUser').mockResolvedValue([]);
+      jest.spyOn(service as any, 'selectDaily').mockResolvedValue([]);
+
+      await service.buildForUser(
+        { id: 'user', timezone: 'America/New_York' } as any,
+        DigestType.DAILY,
+        'daily:2026-11-03',
+      );
+
+      expect(fetchCandidates).toHaveBeenCalledWith(
+        new Date('2026-11-02T14:00:00.000Z'),
+        new Date('2026-11-03T14:00:00.000Z'),
+      );
+      expect((service as any).deliveryFactRepo.find).not.toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('deduplicates stored daily articles and caps each retained direction at six', () => {

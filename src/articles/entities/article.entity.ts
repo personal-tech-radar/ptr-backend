@@ -57,7 +57,8 @@ export class Article {
   @Column({ type: 'text', nullable: true })
   author: string | null;
 
-  @Column({ type: 'timestamp', nullable: true })
+  // Publication dates are absolute instants from trusted feed/page metadata.
+  @Column({ type: 'timestamptz', nullable: true })
   publishedAt: Date | null;
 
   @Column({ type: 'text', nullable: true })

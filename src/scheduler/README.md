@@ -5,6 +5,14 @@
 `SchedulerService` is the only cron orchestrator. Every five minutes it schedules due ingestion,
 digest sweeps, and technical-history cleanup. Heavy work runs in BullMQ processors.
 
+The same five-minute sweep checks taxonomy discovery. A taxonomy with no active source is a
+coverage gap and is eligible for discovery; otherwise a completed or failed request is eligible
+again after the seven-day discovery cooldown. The durable per-taxonomy request row and BullMQ
+job ID make the sweep idempotent, so an in-flight or recently scheduled request is reported as
+not scheduled rather than duplicated. Discovery diagnostics are emitted as
+`source_discovery_diagnostics_total` outcomes: `not_scheduled`, `scheduled`,
+`verified_candidate`, `ingestion_success`, and `article_rejection` (with a rejection code).
+
 ## Ingestion
 
 Ingestion cadence belongs to enabled sources and the scheduler's five-minute sweep; it is no

@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { And, Between, In, LessThan, MoreThanOrEqual, Repository } from 'typeorm';
 import { ArticleAnalysis } from '../../ai-analysis/entities/article-analysis.entity';
@@ -9,6 +9,7 @@ import { MetricsService } from '../../common/metrics/metrics.service';
 import {
   addDaysToDateString,
   getLocalDateString,
+  getLocalTimeParts,
   zonedStartOfDayUTC,
 } from '../../common/util/timezone.util';
 import { RelevanceScoringService } from '../../scoring/services/relevance-scoring.service';
@@ -18,7 +19,12 @@ import {
   SourceCandidateStatus,
 } from '../../sources/entities/source-candidate.entity';
 import { SourceIngestionAttempt } from '../../sources/entities/source-ingestion-attempt.entity';
-import { Source, SourceStatus, SourceType } from '../../sources/entities/source.entity';
+import {
+  Source,
+  SourceMaturity,
+  SourceStatus,
+  SourceType,
+} from '../../sources/entities/source.entity';
 import { TechnologyInterestKind } from '../../taxonomy/entities/technology-interest.entity';
 import { TechnologyInterestQueryService } from '../../taxonomy/services/technology-interest-query.service';
 import { PersonalArticleLinkContext } from '../../user-actions/entities/personal-article-link.entity';
@@ -35,12 +41,17 @@ import {
 import { DigestDirection, DigestItem } from '../entities/digest-item.entity';
 import { Digest, DigestDeliveryMode, DigestStatus, DigestType } from '../entities/digest.entity';
 import { DigestDeliveryFact } from '../entities/digest-delivery-fact.entity';
+import { UserArticleDirection } from '../entities/user-article-direction.entity';
 import { AiDigestService } from './ai-digest.service';
 import { DigestEmailItem, EmailTemplateService } from './email-template.service';
 
 const CONFIG: Record<DigestType, PersonalDigestConfig> = {
   [DigestType.DAILY]: { periodHours: 24, articlesPerDirection: 3, subjectSuffix: 'Daily Digest' },
-  [DigestType.WEEKLY]: { periodHours: 168, articlesPerDirection: 6, subjectSuffix: 'Weekly Digest' },
+  [DigestType.WEEKLY]: {
+    periodHours: 168,
+    articlesPerDirection: 6,
+    subjectSuffix: 'Weekly Digest',
+  },
 };
 
 @Injectable()
@@ -68,6 +79,9 @@ export class PersonalDigestBuilderService {
     private readonly technologyInterestQueryService: TechnologyInterestQueryService,
     @InjectRepository(DigestDeliveryFact)
     private readonly deliveryFactRepo: Repository<DigestDeliveryFact>,
+    @Optional()
+    @InjectRepository(UserArticleDirection)
+    private readonly directionRepo?: Repository<UserArticleDirection>,
   ) {}
 
   async buildForUser(
@@ -90,11 +104,7 @@ export class PersonalDigestBuilderService {
     const { periodStart, periodEnd } =
       type === DigestType.WEEKLY
         ? this.weeklyWindow(user.timezone!, periodKey)
-        : (() => {
-            const end = new Date();
-            const capStart = new Date(end.getTime() - config.periodHours * 3_600_000);
-            return { periodStart: capStart, periodEnd: end };
-          })();
+        : this.dailyWindow(user.timezone!, periodKey, config.periodHours);
     const previous =
       type === DigestType.DAILY
         ? await this.digestRepo.findOne({
@@ -108,14 +118,26 @@ export class PersonalDigestBuilderService {
           })
         : null;
     const dailyStart =
-      previous?.sentAt && previous.sentAt > periodStart ? previous.sentAt : periodStart;
+      !this.isMondayWindow(user.timezone!, periodKey) &&
+      previous?.sentAt &&
+      previous.sentAt > periodStart
+        ? previous.sentAt
+        : periodStart;
     const history =
       type === DigestType.WEEKLY
         ? await this.fetchWeeklyHistory(user.id, periodStart, periodEnd)
         : null;
-    const candidates = history
+    let candidates = history
       ? history.map((item) => item.analysis)
       : await this.fetchCandidates(dailyStart, periodEnd);
+    if (type === DigestType.DAILY && this.isMondayWindow(user.timezone!, periodKey)) {
+      const deliveredArticleIds = await this.fetchDeliveredDailyArticleIds(
+        user.id,
+        periodStart,
+        periodEnd,
+      );
+      candidates = candidates.filter((candidate) => !deliveredArticleIds.has(candidate.articleId));
+    }
     const scored = (await this.scoreForUser(user.id, candidates))
       .filter((item) => item.result.eligible)
       .sort((a, b) => b.result.score - a.result.score);
@@ -299,7 +321,10 @@ export class PersonalDigestBuilderService {
     const base = `${CONFIG[type].subjectSuffix} / ${date}`;
     if (!intro) return base;
 
-    const normalized = intro.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+    const normalized = intro
+      .replace(/<[^>]*>/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
     if (!normalized) return base;
     const firstSentence = normalized.match(/^.*?[.!?](?:\s|$)/)?.[0].trim() ?? normalized;
     const capped =
@@ -313,6 +338,10 @@ export class PersonalDigestBuilderService {
       .innerJoinAndSelect('analysis.article', 'article')
       .innerJoinAndSelect('article.source', 'source')
       .where('analysis.fullAnalysisAt IS NOT NULL')
+      .andWhere('analysis.invalidatedAt IS NULL')
+      .andWhere(
+        `NOT ((COALESCE(article."contentExtractionConfig"->>'method', '') IN ('opengraph', 'json_ld')) AND COALESCE(length(article."rawContent"), 0) < 240)`,
+      )
       .andWhere('analysis.preScreenIsRelevant = true')
       .andWhere('article.status = :status', { status: ArticleStatus.ANALYZED })
       .andWhere('article.publishedAt >= :periodStart AND article.publishedAt < :periodEnd', {
@@ -377,21 +406,43 @@ export class PersonalDigestBuilderService {
       .filter((item) => item.kind === TechnologyInterestKind.TECHNOLOGY)
       .map((item) => item.name);
     const sourceIds = [...new Set(scored.map((item) => item.candidate.analysis.article.sourceId))];
-    const activeCandidates = await this.candidateRepo.find({
-      where: { activatedSourceId: In(sourceIds), status: SourceCandidateStatus.ACTIVE },
+    const verifiedCandidates = await this.candidateRepo.find({
+      where: { activatedSourceId: In(sourceIds), status: SourceCandidateStatus.VERIFIED },
     });
-    const candidateSourceIds = new Set(
-      activeCandidates.map((candidate) => candidate.activatedSourceId).filter(Boolean),
-    );
+    const pendingPromotionSources = await this.sourceRepo.find({
+      where: {
+        id: In(verifiedCandidates.map((candidate) => candidate.activatedSourceId).filter(Boolean)),
+        maturity: SourceMaturity.CANDIDATE,
+        status: In([SourceStatus.CANDIDATE, SourceStatus.ACTIVE]),
+        enabled: true,
+      },
+    });
+    const candidateSourceIds = new Set(pendingPromotionSources.map((source) => source.id));
     const classified: Array<
       PersonalDigestScoredCandidate & { direction: DigestDirection; isCandidate: boolean }
     > = [];
     for (const item of scored) {
-      const direction = await this.aiDigestService.classifyDirection(
-        item.candidate.analysis,
-        interests,
-        technologies,
-      );
+      const existing = this.directionRepo
+        ? await this.directionRepo.findOne({
+            where: { userId, articleId: item.candidate.analysis.articleId },
+          })
+        : null;
+      const direction =
+        existing?.direction ??
+        (await this.aiDigestService.classifyDirection(
+          item.candidate.analysis,
+          interests,
+          technologies,
+        ));
+      if (!existing && this.directionRepo) {
+        await this.directionRepo.save(
+          this.directionRepo.create({
+            userId,
+            articleId: item.candidate.analysis.articleId,
+            direction,
+          }),
+        );
+      }
       classified.push({
         ...item,
         direction,
@@ -458,6 +509,54 @@ export class PersonalDigestBuilderService {
     const startDate = addDaysToDateString(date, -7);
     const start = new Date(zonedStartOfDayUTC(startDate, timezone).getTime() + 14 * 3_600_000);
     return { periodStart: start, periodEnd: end };
+  }
+
+  private dailyWindow(
+    timezone: string,
+    periodKey: string | undefined,
+    periodHours: number,
+  ): { periodStart: Date; periodEnd: Date } {
+    const end = new Date();
+    const date = periodKey?.startsWith('daily:')
+      ? periodKey.slice('daily:'.length)
+      : getLocalDateString(end, timezone);
+    if (this.isMondayWindow(timezone, periodKey, date)) {
+      return {
+        periodStart: zonedStartOfDayUTC(addDaysToDateString(date, -2), timezone),
+        periodEnd: end,
+      };
+    }
+    return {
+      periodStart: new Date(end.getTime() - periodHours * 3_600_000),
+      periodEnd: end,
+    };
+  }
+
+  private isMondayWindow(timezone: string, periodKey?: string, date?: string): boolean {
+    const localDate =
+      date ??
+      (periodKey?.startsWith('daily:') ? periodKey.slice('daily:'.length) : undefined) ??
+      getLocalDateString(new Date(), timezone);
+    return getLocalTimeParts(zonedStartOfDayUTC(localDate, timezone), timezone).weekday === 'Mon';
+  }
+
+  private async fetchDeliveredDailyArticleIds(
+    userId: string,
+    periodStart: Date,
+    periodEnd: Date,
+  ): Promise<Set<string>> {
+    const facts = await this.deliveryFactRepo.find({
+      where: {
+        userId,
+        type: DigestType.DAILY,
+        firstSucceededAt: And(MoreThanOrEqual(periodStart), LessThan(periodEnd)),
+      },
+    });
+    if (facts.length === 0) return new Set();
+    const items = await this.digestItemRepo.find({
+      where: { digestId: In(facts.map((fact) => fact.digestId)) },
+    });
+    return new Set(items.map((item) => item.articleId));
   }
 
   private async fetchWeeklyHistory(
@@ -533,6 +632,7 @@ export class PersonalDigestBuilderService {
       webSourcesActive,
       degradedSources,
       disabledSources,
+      candidateSources,
       sourceCandidatesPending,
     ] = await Promise.all([
       sourceCountQuery.getRawOne<{ sources: string }>(),
@@ -549,6 +649,7 @@ export class PersonalDigestBuilderService {
       this.sourceRepo.count({ where: { status: SourceStatus.ACTIVE, type: SourceType.WEB } }),
       this.sourceRepo.count({ where: { status: SourceStatus.DEGRADED } }),
       this.sourceRepo.count({ where: { status: SourceStatus.DISABLED } }),
+      this.countCandidateSourcesAwaitingPromotion(),
       this.candidateRepo.count({ where: { status: SourceCandidateStatus.PENDING } }),
     ]);
     return {
@@ -566,6 +667,25 @@ export class PersonalDigestBuilderService {
       publicationsIncluded: included,
       degradedSources,
       disabledSources,
+      candidateSources,
     };
+  }
+
+  private async countCandidateSourcesAwaitingPromotion(): Promise<number> {
+    const queryBuilder = (
+      this.candidateRepo as Repository<SourceCandidate> & { createQueryBuilder?: Function }
+    ).createQueryBuilder;
+    if (typeof queryBuilder !== 'function') {
+      return this.sourceRepo.count({ where: { maturity: 'candidate' as never } });
+    }
+    const row = await this.candidateRepo
+      .createQueryBuilder('candidate')
+      .innerJoin(Source, 'source', 'source.id = candidate."activatedSourceId"')
+      .where('candidate.status = :status', { status: SourceCandidateStatus.VERIFIED })
+      .andWhere('source.maturity = :maturity', { maturity: 'candidate' })
+      .andWhere('source."deletedAt" IS NULL')
+      .select('COUNT(DISTINCT source.id)', 'count')
+      .getRawOne<{ count: string }>();
+    return Number(row?.count ?? 0);
   }
 }

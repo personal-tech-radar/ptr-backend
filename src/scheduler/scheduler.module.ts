@@ -6,6 +6,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { SourceCoverage } from '../sources/entities/source-coverage.entity';
 import { Source } from '../sources/entities/source.entity';
 import { IngestionScheduleService } from './services/ingestion-schedule.service';
+import { TaxonomyModule } from '../taxonomy/taxonomy.module';
 
 // Schedule ingestion and digest work without legacy stream-specific cadence rules.
 @Module({
@@ -13,6 +14,7 @@ import { IngestionScheduleService } from './services/ingestion-schedule.service'
     ScheduleModule.forRoot(),
     QueueModule,
     TypeOrmModule.forFeature([SourceCoverage, Source]),
+    TaxonomyModule,
   ],
   providers: [SchedulerService, IngestionScheduleService],
 })

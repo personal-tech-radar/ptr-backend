@@ -122,6 +122,7 @@ describe('EmailTemplateService', () => {
       publicationsIncluded: 4,
       degradedSources: 2,
       disabledSources: 1,
+      candidateSources: 14,
     };
 
     it('renders the feed/web/candidate counts in HTML alongside the existing pipeline stats block', () => {
@@ -154,6 +155,17 @@ describe('EmailTemplateService', () => {
       expect(html).not.toContain('candidates pending');
       expect(text).not.toContain('candidates pending');
     });
+  });
+
+  it('keeps the full subject in the document title but uses the base digest heading in HTML and text', () => {
+    const subject = 'Daily Digest / 2026.12.08 A useful first sentence.';
+    const html = service.renderHtml(subject, 'A useful first sentence.', [item]);
+    const text = service.renderText(subject, 'A useful first sentence.', [item]);
+
+    expect(html).toContain(`<title>${subject}</title>`);
+    expect(html).toContain('<h1 style="font-size:28px;line-height:1.25;font-weight:700;color:#BCBEC3;margin:0 0 20px;">Daily Digest / 2026.12.08</h1>');
+    expect(text).toContain('Personal Tech Radar\nDaily Digest / 2026.12.08\n\nA useful first sentence.');
+    expect(text).not.toContain(subject);
   });
 
   describe('saveUrl rendering (personal digests)', () => {

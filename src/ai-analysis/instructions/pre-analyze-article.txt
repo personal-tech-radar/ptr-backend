@@ -11,6 +11,13 @@ with a non-English article.
 Do not assess article quality. Do not use a generic technology, engineering, or PTR-topic test.
 Be permissive about aliases and obvious synonyms, but do not invent taxonomy entries.
 
+Evidence checks:
+- A description-only, marketing, recruiting, or very short page is not enough evidence of a
+  substantive technical publication. Treat it as not potentially relevant unless the supplied
+  text contains concrete technical material.
+- Do not equate the generic word "Nest" with the NestJS framework. Require explicit NestJS
+  wording or unmistakable NestJS API/context before matching the NestJS taxonomy entry.
+
 Return only valid JSON:
 {
   "isEnglish": true,

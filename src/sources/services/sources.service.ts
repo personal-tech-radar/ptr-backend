@@ -415,6 +415,9 @@ export class SourcesService {
       });
     });
     await this.metricsService.increment('ingestion_jobs_total', { outcome: 'success' });
+    await this.metricsService.increment('source_discovery_diagnostics_total', {
+      outcome: 'ingestion_success',
+    });
     if (publicationsProcessed > 0) {
       await this.metricsService.increment('publications_fetched_total');
     }

@@ -43,6 +43,7 @@ describe('AiAnalysisService', () => {
     findOne: jest.fn().mockResolvedValue(null),
     create: jest.fn((_entity: unknown, data: unknown) => data),
     save: jest.fn((_entity: unknown, data: unknown) => Promise.resolve(data)),
+    delete: jest.fn().mockResolvedValue(undefined),
     update: jest.fn().mockResolvedValue(undefined),
   };
 
@@ -103,6 +104,18 @@ describe('AiAnalysisService', () => {
   }
 
   describe('analyzeArticle — Stage 1 (pre-screen)', () => {
+    it('skips a future-dated article before calling OpenAI', async () => {
+      mockArticlesService.findOne.mockResolvedValue({
+        ...article,
+        publishedAt: new Date(Date.now() + 86400000),
+      });
+
+      await service.analyzeArticle(articleId);
+
+      expect(mockOpenAi.chat.completions.create).not.toHaveBeenCalled();
+      expect(mockArticlesService.updateStatus).toHaveBeenCalledWith(articleId, ArticleStatus.SKIPPED);
+    });
+
     it('skips a non-English article before full analysis', async () => {
       mockAnalysisRepo.findOne.mockResolvedValue(null);
       mockOpenAi.chat.completions.create.mockResolvedValueOnce(
@@ -385,6 +398,29 @@ describe('AiAnalysisService', () => {
         ArticleTechnologyInterest,
         expect.objectContaining({ articleId, technologyInterestId: 'ti-1' }),
       );
+    });
+
+    it('replaces obsolete taxonomy links transactionally on successful re-analysis', async () => {
+      mockFullAnalysis({ technologySignals: ['NewSignal'], interestSignals: [] });
+      mockResolverService.resolveExisting.mockResolvedValueOnce({ id: 'ti-new' });
+
+      await service.analyzeArticle(articleId);
+
+      expect(mockManager.delete).toHaveBeenCalledWith(ArticleTechnologyInterest, { articleId });
+      expect(mockManager.save).toHaveBeenCalledWith(
+        ArticleTechnologyInterest,
+        expect.objectContaining({ articleId, technologyInterestId: 'ti-new' }),
+      );
+    });
+
+    it('keeps existing taxonomy links untouched when re-analysis fails before the transaction', async () => {
+      mockFullAnalysis({ technologySignals: ['NewSignal'], interestSignals: [] });
+      mockResolverService.resolveExisting.mockRejectedValueOnce(new Error('resolver unavailable'));
+
+      await service.analyzeArticle(articleId);
+
+      expect(mockManager.delete).not.toHaveBeenCalled();
+      expect(mockArticlesService.updateStatus).toHaveBeenCalledWith(articleId, ArticleStatus.FAILED);
     });
 
     it('drops an unmatched signal silently, never calling resolve()/create', async () => {

@@ -50,6 +50,8 @@ describe('FeedFetcherService', () => {
   };
   const mockQueueService = { addAnalyzeArticleJob: jest.fn() };
   const mockWebSourceFetcherService = { fetchSource: jest.fn() };
+  const mockHttpService = { request: jest.fn() };
+  const mockContentExtractionService = { extract: jest.fn() };
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -61,6 +63,8 @@ describe('FeedFetcherService', () => {
       mockQueueService as any,
       mockWebSourceFetcherService as any,
       { increment: jest.fn() } as any,
+      mockHttpService as any,
+      mockContentExtractionService as any,
     );
   });
 
@@ -140,6 +144,33 @@ describe('FeedFetcherService', () => {
       expect(mockQueueService.addAnalyzeArticleJob).not.toHaveBeenCalled();
     });
 
+    it('does not queue an item dated in the future', async () => {
+      const source = buildRssSource();
+      mockSourcesService.findOne.mockResolvedValue(source);
+      mockParseURL.mockResolvedValue({ items: [{ title: 'Future post', link: 'https://example.com/future', isoDate: new Date(Date.now() + 86400000).toISOString() }] });
+      mockArticlesService.findByUrlHash.mockResolvedValue(null);
+      mockArticlesService.findByTitleHashInLastDays.mockResolvedValue(null);
+      await service.fetchSource(source.id);
+      expect(mockArticlesService.updateStatus).not.toHaveBeenCalled();
+      expect(mockQueueService.addAnalyzeArticleJob).not.toHaveBeenCalled();
+    });
+
+    it('does not use an untrusted generic visible canonical date', async () => {
+      const source = buildRssSource();
+      mockSourcesService.findOne.mockResolvedValue(source);
+      mockParseURL.mockResolvedValue({ items: [{ title: 'Visible date', link: 'https://example.com/visible', contentSnippet: 'short' }] });
+      mockArticlesService.findByUrlHash.mockResolvedValue(null);
+      mockArticlesService.findByTitleHashInLastDays.mockResolvedValue(null);
+      mockHttpService.request.mockResolvedValue({ data: '<html></html>' });
+      mockContentExtractionService.extract.mockReturnValue({
+        success: true, method: 'readability', title: 'Visible date', content: '<p>long content</p>', textContent: 'long content',
+        publishedAt: new Date().toISOString(), publicationDateSource: 'visible', publicationDateTrusted: false,
+      });
+      await service.fetchSource(source.id);
+      expect(mockArticlesService.create).toHaveBeenCalledWith(expect.objectContaining({ publishedAt: null }));
+      expect(mockQueueService.addAnalyzeArticleJob).not.toHaveBeenCalled();
+    });
+
     it('skips an item with neither link nor guid, and one with no title, without throwing', async () => {
       const source = buildRssSource();
       mockSourcesService.findOne.mockResolvedValue(source);
@@ -188,3 +219,5 @@ describe('FeedFetcherService', () => {
     expect(mockParseURL).not.toHaveBeenCalled();
   });
 });
+jest.mock('jsdom', () => ({ JSDOM: jest.fn() }));
+jest.mock('@mozilla/readability', () => ({ Readability: jest.fn() }));

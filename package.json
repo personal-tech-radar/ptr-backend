@@ -16,6 +16,7 @@
     "test": "jest",
     "test:watch": "jest --watch",
     "test:cov": "jest --coverage",
+    "test:e2e:isolated": "./scripts/test-e2e-isolated.sh",
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
     "test:e2e": "jest --config ./test/jest-e2e.json",
     "migration:generate": "typeorm-ts-node-commonjs migration:generate -d src/common/database/data-source.ts",
@@ -28,7 +29,9 @@
     "seed:sources:sync": "ts-node -r tsconfig-paths/register src/seeds/sync-sources.ts",
     "seed:sources:sync:prod": "node dist/seeds/sync-sources.js",
     "seed:legacy-user:sync": "ts-node -r tsconfig-paths/register src/seeds/sync-legacy-user.ts",
-    "seed:legacy-user:sync:prod": "node dist/seeds/sync-legacy-user.js"
+    "seed:legacy-user:sync:prod": "node dist/seeds/sync-legacy-user.js",
+    "repair:articles": "ts-node -r tsconfig-paths/register src/maintenance/repair-article-data.ts",
+    "backfill:article-directions": "ts-node -r tsconfig-paths/register src/maintenance/backfill-article-directions.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.955.0",

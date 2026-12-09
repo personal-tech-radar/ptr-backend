@@ -37,6 +37,7 @@ export class DigestProcessor extends WorkerHost {
   }
 
   async process(job: Job): Promise<void> {
+    if (process.env.PTR_ARTICLE_REPAIR_MODE === '1') return;
     await this.metricsService.observeQueueLag(
       QUEUE_DIGEST,
       Math.max(0, Date.now() - job.timestamp),

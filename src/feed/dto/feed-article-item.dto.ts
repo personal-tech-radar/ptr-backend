@@ -3,6 +3,7 @@ import {
   ArticleComplexityLevel,
   ArticleMaterialType,
 } from '../../ai-analysis/entities/article-analysis.entity';
+import { DigestDirection } from '../../digest/entities/digest-item.entity';
 
 export class FeedArticleItemDto {
   @ApiProperty({ description: 'Article id', example: '123e4567-e89b-12d3-a456-426614174000' })
@@ -46,4 +47,7 @@ export class FeedArticleItemDto {
 
   @ApiProperty({ description: 'Computed relevance score used for ranking', example: 78.5 })
   score: number;
+
+  @ApiProperty({ enum: DigestDirection, nullable: true, description: 'Stored personal direction; null until classified.' })
+  direction: DigestDirection | null;
 }
