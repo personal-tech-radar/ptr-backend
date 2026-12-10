@@ -16,8 +16,10 @@ Reject non-publication destinations. The desired destination is an English edito
 engineering, research, or company-technology publication section with recurring substantive
 reporting—not a generic corporate page or marketing funnel. Never select links or entry URLs for legal notices, privacy or
 cookie policies, terms of service, product agreements, acceptable-use policies, or other legal or
-terms/policy pages. Never return an entry URL that is a direct article URL, a blog-list or archive
-URL, an RSS or Atom feed URL, or a GitHub Releases page or feed URL. These exclusions apply even
+terms/policy pages. Never return an entry URL that is a direct article URL, an RSS or Atom feed URL,
+or a GitHub Releases page or feed URL. A stable blog-list or archive URL is allowed as an alternative
+entry URL when the snapshot clearly shows that the real recurring article listing lives there rather
+than at the existing entry URL; otherwise reuse the existing entry URL. These exclusions apply even
 when the page title or anchor text mentions the requested technology.
 
 Decide between:
@@ -39,5 +41,6 @@ Return ONLY valid JSON with no markdown or explanation:
   "reasoning": "One sentence explaining the choice."
 }
 
-"entryUrls" should normally be an empty array (the existing entry URL is reused); only include an
-alternative entry URL if the snapshot clearly shows the real article listing lives elsewhere.
+"entryUrls" should normally be an empty array (the existing entry URL is reused); only include a
+stable blog-list or archive alternative if the snapshot clearly shows the real article listing lives
+elsewhere. Do not include a direct article, RSS/Atom feed, or GitHub Releases URL.
