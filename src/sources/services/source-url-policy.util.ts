@@ -15,9 +15,11 @@ export function isGithubReleaseFeedUrl(value: string): boolean {
 const LEGAL_PATH_PREFIXES = new Set([
   'term',
   'terms',
+  'terms-and-conditions',
   'agreement',
   'agreements',
   'legal',
+  'legal-notice',
   'privacy',
   'policy',
   'policies',
