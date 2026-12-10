@@ -17,7 +17,7 @@ jest.mock('../../sources/services/content-extraction.service', () => ({
 
 import { WebSourceFetcherService } from './web-source-fetcher.service';
 import { ArticleStatus } from '../../articles/entities/article.entity';
-import { Source, SourceCategory, SourceType } from '../../sources/entities/source.entity';
+import { Source, SourceType } from '../../sources/entities/source.entity';
 import {
   WebDiscoveryMethod,
   WebExtractionMethod,
@@ -32,7 +32,6 @@ const buildSource = (): SourceWithWebConfig =>
     name: 'Example Blog',
     url: 'https://example.com',
     type: SourceType.WEB,
-    category: SourceCategory.ENGINEERING_DEEP_DIVES,
     enabled: true,
     trustScore: 50,
     lastCheckedAt: null,

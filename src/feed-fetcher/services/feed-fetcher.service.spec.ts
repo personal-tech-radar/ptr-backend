@@ -11,14 +11,13 @@ jest.mock('rss-parser', () => jest.fn().mockImplementation(() => ({ parseURL: mo
 
 import { FeedFetcherService } from './feed-fetcher.service';
 import { ArticleStatus } from '../../articles/entities/article.entity';
-import { SourceCategory, SourceType } from '../../sources/entities/source.entity';
+import { SourceType } from '../../sources/entities/source.entity';
 
 const buildRssSource = () => ({
   id: 'src-rss',
   name: 'RSS Blog',
   url: 'https://example.com/feed.xml',
   type: SourceType.RSS,
-  category: SourceCategory.ENGINEERING_DEEP_DIVES,
   enabled: true,
 });
 
@@ -27,7 +26,6 @@ const buildWebSource = () => ({
   name: 'Web Blog',
   url: 'https://example.com',
   type: SourceType.WEB,
-  category: SourceCategory.ENGINEERING_DEEP_DIVES,
   enabled: true,
   webConfig: { id: 'cfg-1' },
 });
