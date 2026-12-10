@@ -1,12 +1,19 @@
 import { DigestDirection } from '../../digest/entities/digest-item.entity';
-import { SourceCandidateStatus } from '../../sources/entities/source-candidate.entity';
 import { SourceMaturity, SourceStatus } from '../../sources/entities/source.entity';
 import { AdminDashboardService } from './admin-dashboard.service';
 
 describe('AdminDashboardService', () => {
-  const count = jest.fn();
-  const digestRows = jest.fn();
-  const repo = () => ({ count });
+  const repository = (total: number, byStatus: Record<string, number> = {}) => ({
+    count: jest.fn(async (options?: { where?: Record<string, string> }) => {
+      if (!options?.where) return total;
+      const value = Object.values(options.where)[0];
+      return byStatus[value] ?? 0;
+    }),
+  });
+  const digestRows = jest.fn().mockResolvedValue([
+    { direction: DigestDirection.DISCOVER, count: '12' },
+    { direction: DigestDirection.PROTECT, count: '5' },
+  ]);
   const digestItems = {
     createQueryBuilder: jest.fn(() => ({
       innerJoin: jest.fn().mockReturnThis(),
@@ -18,40 +25,62 @@ describe('AdminDashboardService', () => {
       getRawMany: digestRows,
     })),
   };
+  const sqlCalls: string[] = [];
+  const metrics = {
+    registered: 4,
+    verified: 3,
+    onboarded: 2,
+    dau: 1,
+    wau: 2,
+    mau: 3,
+    sources: 10,
+    active_sources: 7,
+    candidate_sources: 2,
+    degraded_sources: 1,
+    disabled_sources: 0,
+    rss_sources: 5,
+    atom_sources: 3,
+    web_sources: 2,
+    candidates: 6,
+    pending_candidates: 2,
+    verified_candidates: 2,
+    rejected_candidates: 1,
+    active_candidates: 1,
+    discovered_articles: 100,
+    analyzed_articles: 80,
+    failed_articles: 2,
+    pending_articles: 18,
+    sent_digests: 8,
+    failed_digests: 1,
+    skipped_digests: 0,
+    discover_items: 12,
+    protect_items: 5,
+    opens: 4,
+    saves: 2,
+    useful: 1,
+    not_useful: 1,
+  };
 
-  beforeEach(() => {
-    jest.clearAllMocks();
-    count
-      .mockResolvedValueOnce(4) // users
-      .mockResolvedValueOnce(10) // source total
-      .mockResolvedValueOnce(6) // candidate total
-      .mockResolvedValueOnce(100) // articles
-      .mockResolvedValueOnce(8) // sent digests
-      .mockResolvedValueOnce(7) // active sources
-      .mockResolvedValueOnce(2) // candidate maturity
-      .mockResolvedValueOnce(1) // degraded
-      .mockResolvedValueOnce(0) // disabled
-      .mockResolvedValueOnce(2) // pending candidates
-      .mockResolvedValueOnce(2) // verified candidates
-      .mockResolvedValueOnce(1) // rejected candidates
-      .mockResolvedValueOnce(1); // active candidates
-    digestRows.mockResolvedValue([
-      { direction: DigestDirection.DISCOVER, count: '12' },
-      { direction: DigestDirection.PROTECT, count: '5' },
-    ]);
-  });
-
-  it('returns separate source/candidate metrics and Discover/Protect aggregates', async () => {
+  it('returns inventory, separate source/candidate metrics, periods and directions', async () => {
     const service = new AdminDashboardService(
-      repo() as any,
-      repo() as any,
-      repo() as any,
-      repo() as any,
-      repo() as any,
+      repository(4) as any,
+      repository(10, {
+        [SourceStatus.ACTIVE]: 7,
+        [SourceStatus.DEGRADED]: 1,
+        [SourceStatus.DISABLED]: 0,
+        [SourceMaturity.CANDIDATE]: 2,
+      }) as any,
+      repository(6, { pending: 2, verified: 2, rejected: 1, active: 1 }) as any,
+      repository(8) as any,
       digestItems as any,
+      {
+        query: jest.fn(async (sql: string) => {
+          sqlCalls.push(sql);
+          return sql.includes('FROM articles WHERE') ? [metrics] : [{ count: '100' }];
+        }),
+      } as any,
       { summarizeQueues: jest.fn().mockResolvedValue({ digest: { failed: 2 } }) } as any,
     );
-
     await expect(service.overview()).resolves.toMatchObject({
       users: 4,
       sources: 10,
@@ -60,18 +89,15 @@ describe('AdminDashboardService', () => {
       digests: 8,
       failedJobs: 2,
       directions: { discover: 12, protect: 5 },
-      sourceMetrics: { total: 7, active: 2, candidate: 1, degraded: 0, disabled: 2 },
-      candidateMetrics: {
-        total: 2,
-        pending: 1,
-        verified: 1,
-        rejected: undefined,
-        active: undefined,
-      },
+      sourceMetrics: { total: 10, active: 7, candidate: 2, degraded: 1, disabled: 0 },
+      candidateMetrics: { total: 6, pending: 2, verified: 2, rejected: 1, active: 1 },
+      last24h: { users: { registered: 4 }, articles: { discovered: 100 } },
     });
-    expect(digestItems.createQueryBuilder).toHaveBeenCalled();
-    expect(count).toHaveBeenCalledWith({ where: { status: SourceStatus.ACTIVE } });
-    expect(count).toHaveBeenCalledWith({ where: { maturity: SourceMaturity.CANDIDATE } });
-    expect(count).toHaveBeenCalledWith({ where: { status: SourceCandidateStatus.PENDING } });
+    expect(
+      sqlCalls.some((sql) => sql.includes('\"createdAt\"') && sql.includes('\"emailVerifiedAt\"')),
+    ).toBe(true);
+    expect(sqlCalls.join('\n')).not.toMatch(
+      /created_at|email_verified_at|user_id|opened_at|full_analysis_at|digest_id/,
+    );
   });
 });

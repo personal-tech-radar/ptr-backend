@@ -60,3 +60,19 @@ known data fixtures. Frontend/admin browser suites must target the same `ptr-loc
 backend, not a mocked API. Read M0–M7 reports before final acceptance; mark any claim not freshly
 replayed as unverified, especially candidate 0→1→2→3, digest exclusions/resend/preview and admin
 queue/status evidence.
+
+## Local business-data reset
+
+`ResetLocalBusinessData1797000300000` is intentionally a no-op in the standard TypeORM migration
+chain. To erase the configured non-production local database, use the explicit operator command:
+
+```bash
+PTR_ALLOW_FULL_DATA_RESET=yes npm run reset:local-business-data
+```
+
+The command refuses production and is never run by application startup or migration execution.
+
+The dashboard contract accepts an optional `period` query (`allTime`, `24h`, `7d`, or `30d`) and
+returns all four named metric blocks plus `selectedPeriod`; clients should render the selected block.
+`queueHealth` and `backendHealth.uptimeSeconds` are live runtime values, not historical period values.
+Historical per-period queue counts are intentionally not fabricated.

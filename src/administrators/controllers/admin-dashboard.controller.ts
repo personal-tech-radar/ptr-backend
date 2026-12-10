@@ -1,4 +1,4 @@
-import { Controller, Get, UseGuards } from '@nestjs/common';
+import { Controller, Get, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { AdministratorAuthGuard } from '../guards/administrator-auth.guard';
 import { AdminDashboardOverviewDto } from '../dto/admin-dashboard.dto';
@@ -14,7 +14,9 @@ export class AdminDashboardController {
   @Get('overview')
   @ApiOperation({ summary: 'Get the administrator dashboard overview' })
   @ApiResponse({ status: 200, type: AdminDashboardOverviewDto })
-  overview(): Promise<AdminDashboardOverviewDto> {
-    return this.dashboard.overview();
+  overview(
+    @Query('period') period?: 'allTime' | '24h' | '7d' | '30d',
+  ): Promise<AdminDashboardOverviewDto> {
+    return this.dashboard.overview(period);
   }
 }
