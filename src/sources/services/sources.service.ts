@@ -201,8 +201,8 @@ export class SourcesService {
   }
 
   private toSourceFields(dto: CreateSourceDto): Omit<CreateSourceDto, 'webConfig'> {
-    const { name, url, type, category, enabled, trustScore } = dto;
-    return { name, url, type, category, enabled, trustScore };
+    const { name, url, type, enabled, trustScore } = dto;
+    return { name, url, type, enabled, trustScore };
   }
 
   private async validateFeedUrl(url: string): Promise<void> {
@@ -242,9 +242,6 @@ export class SourcesService {
     }
     if (query.type) {
       qb.andWhere('source.type = :type', { type: query.type });
-    }
-    if (query.category) {
-      qb.andWhere('source.category = :category', { category: query.category });
     }
     if (query.enabled !== undefined) {
       qb.andWhere('source.enabled = :enabled', { enabled: query.enabled });

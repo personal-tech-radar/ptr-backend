@@ -14,13 +14,7 @@ import {
   SourceCandidateStatus,
   SourceDiscoveryOrigin,
 } from '../entities/source-candidate.entity';
-import {
-  Source,
-  SourceCategory,
-  SourceMaturity,
-  SourceStatus,
-  SourceType,
-} from '../entities/source.entity';
+import { Source, SourceMaturity, SourceStatus, SourceType } from '../entities/source.entity';
 import { SourceCoverage } from '../entities/source-coverage.entity';
 import { WebDiscoveryMethod, WebSourceConfig } from '../entities/web-source-config.entity';
 import { ContentExtractionService } from './content-extraction.service';
@@ -28,7 +22,6 @@ import { DiscoveryResult, SourceDiscoveryService } from './source-discovery.serv
 import { SourceIdentityService } from './source-identity.service';
 
 const CANDIDATE_SAMPLE_SIZE = 5;
-const DEFAULT_CANDIDATE_CATEGORY = SourceCategory.ENGINEERING_DEEP_DIVES;
 
 export interface CreateSourceCandidateInput {
   url: string;
@@ -316,9 +309,6 @@ export class SourceCandidatesService {
     verified: VerifiedCandidateLocation,
   ): Promise<{ source: Source; created: boolean }> {
     const name = candidate.proposedName ?? candidate.domain;
-    const category =
-      (candidate.proposedConfig?.['category'] as SourceCategory | undefined) ??
-      DEFAULT_CANDIDATE_CATEGORY;
     const isFeed =
       (verified.detectedType === SourceCandidateDetectedType.RSS ||
         verified.detectedType === SourceCandidateDetectedType.ATOM) &&
@@ -338,7 +328,6 @@ export class SourceCandidatesService {
                 ? SourceType.ATOM
                 : SourceType.RSS
               : SourceType.WEB,
-            category,
             enabled: true,
             status: SourceStatus.CANDIDATE,
             maturity: SourceMaturity.CANDIDATE,

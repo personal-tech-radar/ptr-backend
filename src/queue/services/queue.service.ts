@@ -351,6 +351,9 @@ export class QueueService {
       user: data.userId,
     }).find(([, id]) => typeof id === 'string');
     const state = await job.getState();
+    const attemptErrors = Array.isArray(job.stacktrace)
+      ? job.stacktrace.filter((entry): entry is string => typeof entry === 'string')
+      : [];
     return {
       queue: queue as AdminQueueName,
       id: String(job.id),
@@ -362,7 +365,9 @@ export class QueueService {
       finishedOn: job.finishedOn ?? null,
       attemptsMade: job.attemptsMade,
       attempts: job.opts.attempts ?? 1,
-      failedReason: job.failedReason ?? null,
+      // A retry that eventually completes is a success; stacktrace remains available as diagnostics.
+      failedReason: state === 'completed' ? null : (job.failedReason ?? null),
+      attemptErrors,
       reference: reference
         ? {
             type: reference[0] as NonNullable<AdminJobDto['reference']>['type'],

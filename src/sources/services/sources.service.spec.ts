@@ -2,12 +2,7 @@ import { BadRequestException } from '@nestjs/common';
 import { fetchAndValidateFeed } from '../../common/util/feed-validator.util';
 import { SourcesService } from './sources.service';
 import { CreateSourceDto } from '../dto/create-source.dto';
-import {
-  SourceCategory,
-  SourceMaturity,
-  SourceStatus,
-  SourceType,
-} from '../entities/source.entity';
+import { SourceMaturity, SourceStatus, SourceType } from '../entities/source.entity';
 import { WebDiscoveryMethod } from '../entities/web-source-config.entity';
 
 jest.mock('../../common/util/feed-validator.util', () => ({
@@ -74,7 +69,6 @@ describe('SourcesService', () => {
     name: 'Example Blog',
     url: 'https://example.com',
     type: SourceType.WEB,
-    category: SourceCategory.ENGINEERING_DEEP_DIVES,
   };
 
   beforeEach(() => {
@@ -185,7 +179,6 @@ describe('SourcesService', () => {
       name: 'NestJS Releases',
       url: 'https://github.com/nestjs/nest/releases.atom',
       type: SourceType.ATOM,
-      category: SourceCategory.NODE_TYPESCRIPT_NESTJS,
     } as CreateSourceDto;
 
     it.each(['create', 'createOrReuse'] as const)(
@@ -264,20 +257,16 @@ describe('SourcesService', () => {
       ]);
     });
 
-    it('applies type, category, and enabled filters', async () => {
+    it('applies type and enabled filters', async () => {
       mockQueryBuilder.getManyAndCount.mockResolvedValue([[], 0]);
 
       await service.findAll({
         type: SourceType.RSS,
-        category: SourceCategory.AI_ENGINEERING,
         enabled: true,
       });
 
       expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith('source.type = :type', {
         type: SourceType.RSS,
-      });
-      expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith('source.category = :category', {
-        category: SourceCategory.AI_ENGINEERING,
       });
       expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith('source.enabled = :enabled', {
         enabled: true,

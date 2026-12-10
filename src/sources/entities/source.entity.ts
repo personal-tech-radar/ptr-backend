@@ -13,13 +13,6 @@ export enum SourceType {
   WEB = 'web',
 }
 
-export enum SourceCategory {
-  BACKEND_ARCHITECTURE_INFRA = 'backend_architecture_infra',
-  ENGINEERING_DEEP_DIVES = 'engineering_deep_dives',
-  NODE_TYPESCRIPT_NESTJS = 'node_typescript_nestjs',
-  AI_ENGINEERING = 'ai_engineering',
-}
-
 export enum SourceStatus {
   CANDIDATE = 'candidate',
   ACTIVE = 'active',
@@ -45,9 +38,6 @@ export class Source {
 
   @Column({ type: 'enum', enum: SourceType })
   type: SourceType;
-
-  @Column({ type: 'enum', enum: SourceCategory })
-  category: SourceCategory;
 
   @Column({ default: true })
   enabled: boolean;

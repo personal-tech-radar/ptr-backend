@@ -11,7 +11,7 @@ import {
   Min,
   ValidateNested,
 } from 'class-validator';
-import { SourceCategory, SourceType } from '../entities/source.entity';
+import { SourceType } from '../entities/source.entity';
 import { WebConfigDto } from './web-config.dto';
 
 export class CreateSourceDto {
@@ -26,10 +26,6 @@ export class CreateSourceDto {
   @ApiProperty({ enum: SourceType })
   @IsEnum(SourceType)
   type: SourceType;
-
-  @ApiProperty({ enum: SourceCategory })
-  @IsEnum(SourceCategory)
-  category: SourceCategory;
 
   @ApiPropertyOptional({ default: true })
   @IsBoolean()

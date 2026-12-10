@@ -17,6 +17,8 @@ import { User } from '../users/entities/user.entity';
 import { Source } from '../sources/entities/source.entity';
 import { Article } from '../articles/entities/article.entity';
 import { Digest } from '../digest/entities/digest.entity';
+import { DigestItem } from '../digest/entities/digest-item.entity';
+import { SourceCandidate } from '../sources/entities/source-candidate.entity';
 import { QueueModule } from '../queue/queue.module';
 
 // Wire administrator authentication and read-only operational dashboard endpoints.
@@ -29,6 +31,8 @@ import { QueueModule } from '../queue/queue.module';
       Source,
       Article,
       Digest,
+      DigestItem,
+      SourceCandidate,
     ]),
     QueueModule,
     PassportModule,

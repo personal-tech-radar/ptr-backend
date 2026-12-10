@@ -317,4 +317,28 @@ describe('QueueService', () => {
     expect(remove).toHaveBeenCalledTimes(1);
     expect(mockDigestQueue.add).toHaveBeenCalledTimes(1);
   });
+
+  it('reports eventual retry success while retaining previous attempt diagnostics', async () => {
+    const job = {
+      id: 'article-1',
+      name: 'analyze-article',
+      data: { articleId: 'article-1' },
+      timestamp: 2,
+      processedOn: 3,
+      finishedOn: 4,
+      attemptsMade: 2,
+      opts: { attempts: 3 },
+      failedReason: 'stale first-attempt error',
+      stacktrace: ['first-attempt error'],
+      getState: jest.fn().mockResolvedValue('completed'),
+    };
+    mockArticleAnalysisQueue.getJob.mockResolvedValue(job);
+
+    await expect(service.getJob(QUEUE_ARTICLE_ANALYSIS, 'article-1')).resolves.toMatchObject({
+      state: 'completed',
+      failedReason: null,
+      attemptsMade: 2,
+      attemptErrors: ['first-attempt error'],
+    });
+  });
 });

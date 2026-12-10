@@ -63,6 +63,8 @@ export class AdminJobDto {
   @ApiProperty({ example: 1 }) attemptsMade: number;
   @ApiProperty({ example: 3 }) attempts: number;
   @ApiProperty({ nullable: true }) failedReason: string | null;
+  @ApiProperty({ type: [String], description: 'Diagnostics retained from previous attempts' })
+  attemptErrors: string[];
   @ApiProperty({ type: AdminJobReferenceDto, nullable: true })
   reference: AdminJobReferenceDto | null;
 }

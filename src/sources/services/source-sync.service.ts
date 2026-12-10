@@ -9,7 +9,7 @@ import { normalizeUrl } from '../../common/util/url-normalize.util';
 import { isDisallowedSourcePath, isGithubReleaseFeedUrl } from './source-url-policy.util';
 import { UpdateSourceDto } from '../dto/update-source.dto';
 import { SourceCandidate, SourceCandidateStatus } from '../entities/source-candidate.entity';
-import { Source, SourceCategory, SourceType } from '../entities/source.entity';
+import { Source, SourceType } from '../entities/source.entity';
 import { CreateSourceCandidateInput, SourceCandidatesService } from './source-candidates.service';
 import { SourcesService } from './sources.service';
 
@@ -31,7 +31,6 @@ export interface ManifestEntryV2 {
   seedUrl: string;
   // Optional, and only meaningful for discovery.mode === 'rss': disambiguates RSS from Atom.
   sourceType?: SourceType;
-  category: SourceCategory;
   trustScore: number;
   enabled: boolean;
   discovery: ManifestDiscoveryConfig;
@@ -46,7 +45,6 @@ export interface LegacySeedEntry {
   name: string;
   url: string;
   type: SourceType;
-  category: SourceCategory;
   enabled?: boolean;
   trustScore?: number;
 }
@@ -131,7 +129,6 @@ function fromLegacyEntry(entry: LegacySeedEntry): ManifestEntryV2 {
     name: entry.name,
     seedUrl: entry.url,
     sourceType: entry.type,
-    category: entry.category,
     trustScore: entry.trustScore ?? 50,
     enabled: entry.enabled ?? true,
     discovery: { mode: 'rss', entryUrls: [entry.url], allowAiFallback: false },
@@ -154,7 +151,7 @@ const DISCOVERY_MODES: ManifestDiscoveryMode[] = ['auto', 'rss', 'web'];
 
 // isV2ManifestShape only confirms the top-level { version, sources: [...] } envelope — it says
 // nothing about whether each entry actually has the fields SourceSyncService assumes. Without this
-// check, a malformed entry (missing discovery, an out-of-range trustScore, an invalid category)
+// check, a malformed entry (missing discovery or an out-of-range trustScore)
 // would either throw a cryptic TypeError deep in resolveAndCreate or — worse, for fields
 // CreateSourceDto normally validates via the global ValidationPipe — sail straight through, since
 // this sync path builds the DTO by hand and calls SourcesService.create() directly, never through
@@ -173,9 +170,6 @@ export function validateManifestEntry(entry: ManifestEntryV2): void {
   if (!entry.name || typeof entry.name !== 'string') fail('name is required and must be a string');
   if (!entry.seedUrl || typeof entry.seedUrl !== 'string')
     fail('seedUrl is required and must be a string');
-  if (!Object.values(SourceCategory).includes(entry.category)) {
-    fail(`category "${String(entry.category)}" is not a valid SourceCategory`);
-  }
   if (
     typeof entry.trustScore !== 'number' ||
     !Number.isFinite(entry.trustScore) ||
@@ -304,7 +298,7 @@ export class SourceSyncService {
     summary.candidatesCreated.push(entry.seedKey);
   }
 
-  // Declarative fields (name, category, url) always sync. Operational fields (enabled,
+  // Declarative fields (name, url) always sync. Operational fields (enabled,
   // trustScore) only sync with --force — omitting them from the update DTO entirely (rather than
   // passing them as `undefined`) relies on SourcesService.update's Object.assign(source, dto),
   // which only overwrites keys actually present on `dto`. This is how a re-run leaves an
@@ -316,7 +310,6 @@ export class SourceSyncService {
   ): Promise<void> {
     const updateDto: UpdateSourceDto = {
       name: entry.name,
-      category: entry.category,
       url: entry.seedUrl,
     };
     if (force) {
@@ -348,7 +341,6 @@ export class SourceSyncService {
       name: entry.name,
       url: entry.seedUrl,
       type: entry.sourceType ?? this.sniffFeedType(validation.rawText),
-      category: entry.category,
       enabled: entry.enabled,
       trustScore: entry.trustScore,
     });
@@ -367,7 +359,6 @@ export class SourceSyncService {
         name: entry.name,
         url: entry.seedUrl,
         type: entry.sourceType ?? this.sniffFeedType(feedValidation.rawText),
-        category: entry.category,
         enabled: entry.enabled,
         trustScore: entry.trustScore,
       });
@@ -391,7 +382,6 @@ export class SourceSyncService {
         name: entry.name,
         url: entry.seedUrl,
         type: SourceType.WEB,
-        category: entry.category,
         enabled: entry.enabled,
         trustScore: entry.trustScore,
         webConfig: {
@@ -428,7 +418,6 @@ export class SourceSyncService {
       seedKey: entry.seedKey,
       proposedConfig: {
         name: entry.name,
-        category: entry.category,
         discoveryMode: entry.discovery.mode,
       },
     };
