@@ -36,13 +36,16 @@ describe('SourceCandidatesService', () => {
     discoveryService.discoverEntryPoints.mockResolvedValue({
       success: true,
       method: WebDiscoveryMethod.CHEERIO,
-      entryUrls: ['https://example.com/engineering/article-one'],
+      entryUrls: [
+        'https://example.com/engineering/article-one',
+        'https://example.com/engineering/article-two',
+      ],
       articleLinkSelector: 'article a',
     });
     httpService.request.mockResolvedValue({ data: '<article>technical article</article>' });
     extractionService.extract.mockImplementation((_html: string, url: string) => ({
       success: true,
-      isArticle: url.endsWith('/article-one'),
+      isArticle: url.includes('/article-'),
       title: 'Technical article',
     }));
     sourceIdentityService.resolveOrCreate.mockImplementation(
@@ -111,10 +114,32 @@ describe('SourceCandidatesService', () => {
   });
 
   it('rejects a web homepage before persisting a candidate', async () => {
+    discoveryService.discoverEntryPoints.mockResolvedValue({
+      success: true,
+      method: WebDiscoveryMethod.CHEERIO,
+      entryUrls: ['https://example.com/article-one'],
+    });
     await expect(service.verifyAndPersist({ url: 'https://example.com/' })).rejects.toThrow(
-      'article-section listing, not a homepage',
+      'at least two reachable technical article links',
     );
     expect(candidateRepo.create).not.toHaveBeenCalled();
+  });
+
+  it('accepts a web homepage only after two distinct article samples are verified', async () => {
+    discoveryService.discoverEntryPoints.mockResolvedValue({
+      success: true,
+      method: WebDiscoveryMethod.CHEERIO,
+      entryUrls: [
+        'https://example.com/article-one',
+        'https://example.com/article-one',
+        'https://example.com/article-two',
+      ],
+    });
+
+    await expect(service.verifyAndPersist({ url: 'https://example.com/' })).resolves.toMatchObject({
+      status: SourceCandidateStatus.VERIFIED,
+      detectedType: SourceCandidateDetectedType.WEB,
+    });
   });
 
   it('rejects a GitHub Releases URL before discovery or article probes', async () => {
@@ -153,15 +178,23 @@ describe('SourceCandidatesService', () => {
     expect(candidateRepo.create).not.toHaveBeenCalled();
   });
 
-  it('rejects a verified candidate when the detected type differs from the expected type', async () => {
-    await expect(
-      service.verifyAndPersist({
-        url: 'https://example.com/engineering',
-        expectedSourceType: SourceType.RSS,
-      }),
-    ).rejects.toThrow('expected source type: expected rss, detected web');
-    expect(candidateRepo.create).not.toHaveBeenCalled();
-    expect(sourceIdentityService.resolveOrCreate).not.toHaveBeenCalled();
+  it('uses the detected source type when the proposal expected type is stale', async () => {
+    const result = await service.verifyAndPersist({
+      url: 'https://example.com/engineering',
+      expectedSourceType: SourceType.RSS,
+    });
+
+    expect(result.detectedType).toBe(SourceCandidateDetectedType.WEB);
+    const createCallback = sourceIdentityService.resolveOrCreate.mock.calls[0][1];
+    const manager = {
+      create: jest.fn((_entity, value) => value),
+      save: jest.fn((_entity, value) => Promise.resolve({ id: 'source-1', ...value })),
+    };
+    await createCallback(manager, 'https://example.com/engineering');
+    expect(manager.create).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ type: SourceType.WEB }),
+    );
   });
 
   it('accepts an RSS feed and creates an RSS source', async () => {

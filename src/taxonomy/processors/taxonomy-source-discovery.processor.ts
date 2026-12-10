@@ -1,3 +1,4 @@
+import { BadRequestException } from '@nestjs/common';
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Job } from 'bullmq';
@@ -69,6 +70,7 @@ export class TaxonomySourceDiscoveryProcessor extends WorkerHost {
       await this.metricsService.increment('discovery_jobs_total', { kind: taxonomy.kind });
 
       const proposals = await this.proposalService.propose(taxonomy.name, taxonomy.kind);
+      let rejectedProposalCount = 0;
       for (const proposal of proposals) {
         try {
           await this.candidateService.verifyAndPersist({
@@ -83,7 +85,11 @@ export class TaxonomySourceDiscoveryProcessor extends WorkerHost {
             relevanceReason: proposal.reason,
           });
         } catch (error) {
-          if (!this.isFinalAttempt(job)) throw error;
+          if (!(error instanceof BadRequestException)) throw error;
+          rejectedProposalCount += 1;
+          await this.metricsService.increment('source_discovery_diagnostics_total', {
+            outcome: 'taxonomy_proposal_rejected',
+          });
           this.logger.warn('Taxonomy source proposal rejected during verification', {
             technologyInterestId,
             url: proposal.url,
@@ -105,6 +111,7 @@ export class TaxonomySourceDiscoveryProcessor extends WorkerHost {
         technologyInterestId,
         requestId: request.id,
         proposalCount: proposals.length,
+        rejectedProposalCount,
       });
     } catch (error) {
       const safeError = this.safeWorkerError(error, technologyInterestId);

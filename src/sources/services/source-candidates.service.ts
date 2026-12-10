@@ -103,7 +103,6 @@ export class SourceCandidatesService {
     const verified = await this.verifyLocation(
       normalizedUrl,
       input.proposedConfig ?? null,
-      input.expectedSourceType ?? null,
     );
     const candidate = await this.prepareCandidate(input);
     return this.persistVerified(candidate, verified);
@@ -115,7 +114,6 @@ export class SourceCandidatesService {
       const verified = await this.verifyLocation(
         candidate.normalizedUrl,
         candidate.proposedConfig,
-        candidate.expectedSourceType ?? null,
       );
       return await this.persistVerified(candidate, verified);
     } catch (error) {
@@ -140,7 +138,6 @@ export class SourceCandidatesService {
   private async verifyLocation(
     normalizedUrl: string,
     proposedConfig: Record<string, unknown> | null,
-    expectedSourceType: SourceType | null,
   ): Promise<VerifiedCandidateLocation> {
     if (isGithubReleaseFeedUrl(normalizedUrl)) {
       throw new BadRequestException('GitHub Releases are not supported as source candidates');
@@ -172,21 +169,9 @@ export class SourceCandidatesService {
     }
 
     const detectedType = this.mapDetectedType(discovery.method);
-    if (expectedSourceType !== null && String(expectedSourceType) !== String(detectedType)) {
-      throw new BadRequestException(
-        `Candidate source type does not match expected source type: expected ${expectedSourceType}, detected ${detectedType}`,
-      );
-    }
-    if (detectedType === SourceCandidateDetectedType.WEB) {
-      const path = new URL(normalizedUrl).pathname.replace(/\/+$/, '') || '/';
-      if (path === '/') {
-        throw new BadRequestException(
-          'Candidate web URL must be an article-section listing, not a homepage',
-        );
-      }
-    }
 
     const articleUrls: string[] = [];
+    const articleUrlSet = new Set<string>();
     for (const entryUrl of discovery.entryUrls.slice(0, CANDIDATE_SAMPLE_SIZE)) {
       const normalizedEntryUrl = normalizeUrl(entryUrl);
       if (normalizedEntryUrl === normalizedUrl) continue;
@@ -201,7 +186,13 @@ export class SourceCandidatesService {
           normalizedEntryUrl,
           null,
         );
-        if (extraction.success && extraction.isArticle !== false && extraction.title) {
+        if (
+          extraction.success &&
+          extraction.isArticle !== false &&
+          extraction.title &&
+          !articleUrlSet.has(normalizedEntryUrl)
+        ) {
+          articleUrlSet.add(normalizedEntryUrl);
           articleUrls.push(normalizedEntryUrl);
         }
       } catch (error) {
@@ -215,6 +206,15 @@ export class SourceCandidatesService {
       throw new BadRequestException(
         'Candidate URL must expose at least one reachable technical article link; homepages and individual articles are not accepted',
       );
+    }
+
+    if (detectedType === SourceCandidateDetectedType.WEB) {
+      const path = new URL(normalizedUrl).pathname.replace(/\/+$/, '') || '/';
+      if (path === '/' && articleUrls.length < 2) {
+        throw new BadRequestException(
+          'Candidate homepage must expose at least two reachable technical article links',
+        );
+      }
     }
 
     return { discovery, detectedType, articleUrls };

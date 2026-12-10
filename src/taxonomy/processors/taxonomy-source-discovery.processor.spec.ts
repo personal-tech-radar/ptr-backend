@@ -2,6 +2,7 @@ jest.mock('jsdom', () => ({ JSDOM: jest.fn() }));
 jest.mock('@mozilla/readability', () => ({ Readability: jest.fn() }));
 
 import { SanitizedProviderError } from '../../common/error/sanitized-provider.error';
+import { BadRequestException } from '@nestjs/common';
 import { TaxonomySourceDiscoveryStatus } from '../entities/taxonomy-source-discovery-request.entity';
 import { TechnologyInterestKind } from '../entities/technology-interest.entity';
 import { TaxonomySourceDiscoveryProcessor } from './taxonomy-source-discovery.processor';
@@ -112,6 +113,35 @@ describe('TaxonomySourceDiscoveryProcessor', () => {
       expectedSourceType: 'web',
       relevanceReason: 'Official project publication',
     });
+  });
+
+  it('counts and skips deterministic proposal rejections without consuming the job retry', async () => {
+    proposalService.propose.mockResolvedValue([
+      { name: 'Rejected', url: 'https://example.com/', expectedSourceType: 'web' },
+      { name: 'Accepted', url: 'https://example.com/blog/', expectedSourceType: 'web' },
+    ]);
+    candidateService.verifyAndPersist
+      .mockRejectedValueOnce(new BadRequestException('homepage is not a publication'))
+      .mockResolvedValueOnce({ status: 'verified' });
+
+    await processor.process(thisJob(0));
+
+    expect(candidateService.verifyAndPersist).toHaveBeenCalledTimes(2);
+    expect(request.status).toBe(TaxonomySourceDiscoveryStatus.COMPLETED);
+    expect(metrics.increment).toHaveBeenCalledWith('source_discovery_diagnostics_total', {
+      outcome: 'taxonomy_proposal_rejected',
+    });
+  });
+
+  it('rethrows non-deterministic proposal failures so BullMQ can retry them', async () => {
+    proposalService.propose.mockResolvedValue([
+      { name: 'Unavailable', url: 'https://example.com/blog/', expectedSourceType: 'web' },
+    ]);
+    candidateService.verifyAndPersist.mockRejectedValue(new Error('network unavailable'));
+
+    await expect(processor.process(thisJob(0))).rejects.toThrow('network unavailable');
+    expect(request.status).toBe(TaxonomySourceDiscoveryStatus.QUEUED);
+    expect(request.retryCount).toBe(1);
   });
 
   it('reuses the same request across retries and marks only the exhausted attempt failed', async () => {
