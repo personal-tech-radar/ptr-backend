@@ -148,7 +148,7 @@ export class WebSourceFetcherService {
 
     let newCount = 0;
     const eligibleEntryUrls = result.entryUrls.filter((url) =>
-      this.isAllowedByConfiguredPath(url, config),
+      this.isAllowedArticleUrl(url, source.url, config),
     );
     for (const articleUrl of eligibleEntryUrls) {
       try {
@@ -169,10 +169,18 @@ export class WebSourceFetcherService {
     return newCount;
   }
 
-  private isAllowedByConfiguredPath(url: string, config: WebSourceConfig): boolean {
+  private isAllowedArticleUrl(url: string, sourceUrl: string, config: WebSourceConfig): boolean {
     let pathname: string;
     try {
-      pathname = new URL(url).pathname;
+      const article = new URL(url);
+      const source = new URL(sourceUrl);
+      if (
+        article.protocol !== source.protocol ||
+        article.hostname.toLowerCase() !== source.hostname.toLowerCase()
+      ) {
+        return false;
+      }
+      pathname = article.pathname;
     } catch {
       return false;
     }

@@ -8,9 +8,14 @@
  */
 jest.mock('../../sources/services/content-extraction.service', () => ({
   ContentExtractionService: jest.fn(),
-  hasTrustedPublicationDate: jest.fn((result: { publicationDateSource?: string; publicationDateTrusted?: boolean }) =>
-    result.publicationDateSource === 'json_ld' || result.publicationDateSource === 'opengraph' ||
-    ((result.publicationDateSource === 'visible' || result.publicationDateSource === 'frontmatter') && result.publicationDateTrusted === true)),
+  hasTrustedPublicationDate: jest.fn(
+    (result: { publicationDateSource?: string; publicationDateTrusted?: boolean }) =>
+      result.publicationDateSource === 'json_ld' ||
+      result.publicationDateSource === 'opengraph' ||
+      ((result.publicationDateSource === 'visible' ||
+        result.publicationDateSource === 'frontmatter') &&
+        result.publicationDateTrusted === true),
+  ),
   toContentExtractionMethod: jest.fn((method: string) => method),
   toWebExtractionMethod: jest.fn((method: string) => method),
 }));
@@ -319,6 +324,19 @@ describe('WebSourceFetcherService', () => {
       expect(mockArticlesService.create).not.toHaveBeenCalled();
     });
 
+    it('does not request an external article URL returned by discovery', async () => {
+      const source = setupSuccessfulDiscovery([
+        'https://evil.example/external-article-title',
+        'https://example.com/owned-article-title',
+      ]);
+      mockArticlesService.findByUrlHash.mockResolvedValue({ id: 'already-there' });
+
+      await service.fetchSource(source);
+
+      expect(mockArticlesService.findByUrlHash).toHaveBeenCalledTimes(1);
+      expect(mockHttpService.request).not.toHaveBeenCalled();
+    });
+
     it('ingests a new article, queues it for analysis, and updates lastCheckedAt', async () => {
       const source = setupSuccessfulDiscovery(['https://example.com/new-post']);
       mockArticlesService.findByUrlHash.mockResolvedValue(null);
@@ -360,9 +378,17 @@ describe('WebSourceFetcherService', () => {
       const source = setupSuccessfulDiscovery(['https://example.com/future-post']);
       mockArticlesService.findByUrlHash.mockResolvedValue(null);
       mockArticlesService.findByTitleHashInLastDays.mockResolvedValue(null);
-      mockHttpService.request.mockResolvedValue({ status: 200, data: '<html></html>', headers: {} });
+      mockHttpService.request.mockResolvedValue({
+        status: 200,
+        data: '<html></html>',
+        headers: {},
+      });
       mockContentExtractionService.extract.mockReturnValue({
-        success: true, method: 'readability', title: 'Future post', content: '<p>content</p>', textContent: 'content',
+        success: true,
+        method: 'readability',
+        title: 'Future post',
+        content: '<p>content</p>',
+        textContent: 'content',
         publishedAt: new Date(Date.now() + 86400000).toISOString(),
         publicationDateSource: 'json_ld',
       });
@@ -375,13 +401,25 @@ describe('WebSourceFetcherService', () => {
       const source = setupSuccessfulDiscovery(['https://example.com/visible-post']);
       mockArticlesService.findByUrlHash.mockResolvedValue(null);
       mockArticlesService.findByTitleHashInLastDays.mockResolvedValue(null);
-      mockHttpService.request.mockResolvedValue({ status: 200, data: '<html></html>', headers: {} });
+      mockHttpService.request.mockResolvedValue({
+        status: 200,
+        data: '<html></html>',
+        headers: {},
+      });
       mockContentExtractionService.extract.mockReturnValue({
-        success: true, method: 'readability', title: 'Visible post', content: '<p>content</p>', textContent: 'content',
-        publishedAt: new Date().toISOString(), publicationDateSource: 'visible', publicationDateTrusted: false,
+        success: true,
+        method: 'readability',
+        title: 'Visible post',
+        content: '<p>content</p>',
+        textContent: 'content',
+        publishedAt: new Date().toISOString(),
+        publicationDateSource: 'visible',
+        publicationDateTrusted: false,
       });
       await service.fetchSource(source);
-      expect(mockArticlesService.create).toHaveBeenCalledWith(expect.objectContaining({ publishedAt: null }));
+      expect(mockArticlesService.create).toHaveBeenCalledWith(
+        expect.objectContaining({ publishedAt: null }),
+      );
       expect(mockQueueService.addAnalyzeArticleJob).not.toHaveBeenCalled();
     });
 

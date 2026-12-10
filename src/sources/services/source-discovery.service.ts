@@ -344,17 +344,25 @@ export class SourceDiscoveryService {
 
     if (parsed.sitemapindex?.sitemap) {
       const nested = this.toArray(parsed.sitemapindex.sitemap)
-        .map((entry) => entry.loc)
-        .filter((loc): loc is string => typeof loc === 'string')
-        .filter((url) => this.isAllowedHost(url, allowedHost))
-        .slice(0, MAX_NESTED_SITEMAPS);
+        .map((entry) => ({
+          url: entry.loc,
+          lastmod: typeof entry.lastmod === 'string' ? entry.lastmod : undefined,
+        }))
+        .filter(
+          (entry): entry is { url: string; lastmod: string | undefined } =>
+            typeof entry.url === 'string',
+        )
+        .filter((entry) => this.isAllowedHost(entry.url, allowedHost))
+        .sort((left, right) => this.parseLastmod(right.lastmod) - this.parseLastmod(left.lastmod))
+        .slice(0, MAX_NESTED_SITEMAPS)
+        .map((entry) => entry.url);
 
       const collected: SitemapUrlItem[] = [];
       for (const nestedUrl of nested) {
         const items = await this.parseSitemap(nestedUrl, depth + 1, allowedHost, config);
         collected.push(...items);
       }
-      return this.selectSitemapSample(this.filterArticleUrls(collected, config));
+      return this.selectSitemapSample(this.filterArticleUrls(collected, allowedHost, config));
     }
 
     if (parsed.urlset?.url) {
@@ -364,7 +372,7 @@ export class SourceDiscoveryService {
           url: entry.loc,
           lastmod: typeof entry.lastmod === 'string' ? entry.lastmod : undefined,
         }));
-      return this.selectSitemapSample(this.filterArticleUrls(items, config));
+      return this.selectSitemapSample(this.filterArticleUrls(items, allowedHost, config));
     }
 
     return [];
@@ -376,6 +384,7 @@ export class SourceDiscoveryService {
 
   private filterArticleUrls(
     items: SitemapUrlItem[],
+    allowedHost: string,
     config?: Partial<WebSourceConfig> | null,
   ): SitemapUrlItem[] {
     const seen = new Set<string>();
@@ -383,6 +392,7 @@ export class SourceDiscoveryService {
     for (const item of items) {
       if (
         this.isLikelyArticleUrl(item.url) &&
+        this.isAllowedHost(item.url, allowedHost) &&
         this.isAllowedByConfiguredPath(item.url, config) &&
         !seen.has(item.url)
       ) {

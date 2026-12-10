@@ -242,6 +242,58 @@ describe('SourceDiscoveryService', () => {
       expect(mockHttpService.getText).not.toHaveBeenCalledWith('https://other.example/evil.xml');
     });
 
+    it('filters cross-host article locs from a same-host sitemap before returning them', async () => {
+      mockHttpService.getText.mockImplementation((url: string) => {
+        if (url === 'https://example.com/robots.txt') return textResponse(404, '');
+        if (url === 'https://example.com/sitemap.xml') {
+          return textResponse(
+            200,
+            '<urlset><url><loc>https://evil.example/external-article-title</loc></url><url><loc>https://example.com/blog/owned-article-title</loc></url></urlset>',
+          );
+        }
+        return textResponse(404, '');
+      });
+
+      const result = await service.runDiscoveryMethod(
+        WebDiscoveryMethod.SITEMAP,
+        'https://example.com',
+      );
+
+      expect(result.entryUrls).toEqual(['https://example.com/blog/owned-article-title']);
+    });
+
+    it('ranks nested sitemap children by lastmod before the 50-child bound', async () => {
+      const children = Array.from(
+        { length: 51 },
+        (_, index) =>
+          `<sitemap><loc>https://example.com/section-${index}.xml</loc><lastmod>2020-01-${String((index % 28) + 1).padStart(2, '0')}</lastmod></sitemap>`,
+      );
+      children[50] =
+        '<sitemap><loc>https://example.com/newest.xml</loc><lastmod>2026-12-01</lastmod></sitemap>';
+
+      mockHttpService.getText.mockImplementation((url: string) => {
+        if (url === 'https://example.com/robots.txt') return textResponse(404, '');
+        if (url === 'https://example.com/sitemap.xml') {
+          return textResponse(200, `<sitemapindex>${children.join('')}</sitemapindex>`);
+        }
+        if (url === 'https://example.com/newest.xml') {
+          return textResponse(
+            200,
+            '<urlset><url><loc>https://example.com/blog/newest-child-article-title</loc></url></urlset>',
+          );
+        }
+        return textResponse(404, '');
+      });
+
+      const result = await service.runDiscoveryMethod(
+        WebDiscoveryMethod.SITEMAP,
+        'https://example.com',
+      );
+
+      expect(result.entryUrls).toContain('https://example.com/blog/newest-child-article-title');
+      expect(mockHttpService.getText).toHaveBeenCalledWith('https://example.com/newest.xml');
+    });
+
     it('reports failure when no sitemap can be found at all', async () => {
       mockHttpService.getText.mockResolvedValue(textResponse(404, ''));
 
