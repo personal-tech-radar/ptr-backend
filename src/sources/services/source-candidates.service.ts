@@ -189,7 +189,10 @@ export class SourceCandidatesService {
     const exact = await this.probeEntryPoint(normalizedUrl);
     const discoveryConfig: Partial<WebSourceConfig> = {
       entryUrls: [normalizedUrl],
+      sitemapUrl: this.stringConfigValue(proposedConfig, 'sitemapUrl'),
       articleLinkSelector: (proposedConfig?.['articleLinkSelector'] as string | undefined) ?? null,
+      allowedPathPatterns: this.stringArrayConfigValue(proposedConfig, 'allowedPathPatterns'),
+      excludedPathPatterns: this.stringArrayConfigValue(proposedConfig, 'excludedPathPatterns'),
     };
     const discovery = await this.sourceDiscoveryService.discoverEntryPoints(
       normalizedUrl,
@@ -658,6 +661,14 @@ export class SourceCandidatesService {
               sitemapUrl: verified.discovery.sitemapUrl ?? null,
               preferredDiscoveryMethod: verified.discovery.method,
               articleLinkSelector: verified.discovery.articleLinkSelector ?? null,
+              allowedPathPatterns: this.stringArrayConfigValue(
+                candidate.proposedConfig,
+                'allowedPathPatterns',
+              ),
+              excludedPathPatterns: this.stringArrayConfigValue(
+                candidate.proposedConfig,
+                'excludedPathPatterns',
+              ),
               lastValidatedAt: new Date(),
             }),
           );
@@ -676,6 +687,20 @@ export class SourceCandidatesService {
       );
     }
     return { source: resolution.source, created: resolution.created };
+  }
+
+  private stringConfigValue(config: Record<string, unknown> | null, key: string): string | null {
+    return typeof config?.[key] === 'string' ? (config[key] as string) : null;
+  }
+
+  private stringArrayConfigValue(
+    config: Record<string, unknown> | null,
+    key: string,
+  ): string[] | null {
+    const value = config?.[key];
+    return Array.isArray(value) && value.every((item) => typeof item === 'string')
+      ? (value as string[])
+      : null;
   }
 
   private async markRejected(

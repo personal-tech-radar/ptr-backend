@@ -147,13 +147,12 @@ export class WebSourceFetcherService {
     }
 
     let newCount = 0;
-    for (const articleUrl of result.entryUrls) {
+    const eligibleEntryUrls = result.entryUrls.filter((url) =>
+      this.isAllowedByConfiguredPath(url, config),
+    );
+    for (const articleUrl of eligibleEntryUrls) {
       try {
-        const created = await this.tryIngestArticle(
-          source,
-          config,
-          articleUrl,
-        );
+        const created = await this.tryIngestArticle(source, config, articleUrl);
         if (created) newCount++;
       } catch (err) {
         this.logger.error(`Failed to process web article from ${source.name}`, err, {
@@ -168,6 +167,26 @@ export class WebSourceFetcherService {
       method: result.method,
     });
     return newCount;
+  }
+
+  private isAllowedByConfiguredPath(url: string, config: WebSourceConfig): boolean {
+    let pathname: string;
+    try {
+      pathname = new URL(url).pathname;
+    } catch {
+      return false;
+    }
+    const excluded = config.excludedPathPatterns?.filter(Boolean) ?? [];
+    const allowed = config.allowedPathPatterns?.filter(Boolean) ?? [];
+    if (excluded.some((pattern) => this.matchesPathPattern(pathname, pattern))) return false;
+    return (
+      allowed.length === 0 || allowed.some((pattern) => this.matchesPathPattern(pathname, pattern))
+    );
+  }
+
+  private matchesPathPattern(pathname: string, pattern: string): boolean {
+    const escaped = pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*');
+    return new RegExp(`^${escaped}$`, 'i').test(pathname);
   }
 
   private async tryIngestArticle(
@@ -238,7 +257,12 @@ export class WebSourceFetcherService {
 
     const now = new Date();
     const cutoff = new Date(now.getTime() - ANALYSIS_CUTOFF_HOURS * 60 * 60 * 1000);
-    if (status === ArticleStatus.NEW && publishedAt && publishedAt >= cutoff && publishedAt <= now) {
+    if (
+      status === ArticleStatus.NEW &&
+      publishedAt &&
+      publishedAt >= cutoff &&
+      publishedAt <= now
+    ) {
       await this.articlesService.updateStatus(article.id, ArticleStatus.PENDING_ANALYSIS);
       await this.queueService.addAnalyzeArticleJob(article.id);
     }

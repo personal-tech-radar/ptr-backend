@@ -163,6 +163,85 @@ describe('SourceDiscoveryService', () => {
       expect(result.entryUrls).toHaveLength(20);
     });
 
+    it('uses the configured sitemap, filters paths before the 20-item cap, and keeps newest entries', async () => {
+      const urls = Array.from(
+        { length: 24 },
+        (_, index) =>
+          `<url><loc>https://example.com/blog/post-${index}-with-a-long-slug</loc><lastmod>2020-01-${String(index + 1).padStart(2, '0')}</lastmod></url>`,
+      ).join('');
+      mockHttpService.getText.mockImplementation((url: string) => {
+        if (url === 'https://example.com/robots.txt') return textResponse(404, '');
+        if (url === 'https://example.com/custom.xml') {
+          return textResponse(
+            200,
+            `<?xml version="1.0"?><urlset>${urls}<url><loc>https://example.com/docs/old-archive-page</loc><lastmod>2026-01-01</lastmod></url></urlset>`,
+          );
+        }
+        if (url === 'https://example.com/sitemap.xml') {
+          throw new Error('fallback sitemap must not be fetched when configured sitemap works');
+        }
+        return textResponse(404, '');
+      });
+
+      const result = await service.runDiscoveryMethod(
+        WebDiscoveryMethod.SITEMAP,
+        'https://example.com',
+        {
+          sitemapUrl: 'https://example.com/custom.xml',
+          allowedPathPatterns: ['/blog/*'],
+        },
+      );
+
+      expect(result.entryUrls).toHaveLength(20);
+      expect(result.entryUrls).not.toContain('https://example.com/docs/old-archive-page');
+      expect(result.entryUrls).toContain('https://example.com/blog/post-23-with-a-long-slug');
+      expect(result.entryUrls).not.toContain('https://example.com/blog/post-0-with-a-long-slug');
+      expect(mockHttpService.getText).toHaveBeenCalledWith('https://example.com/custom.xml');
+    });
+
+    it('rejects a cross-host configured sitemap before fetching it and reaches later nested sections', async () => {
+      const laterSection = Array.from(
+        { length: 2 },
+        (_, index) =>
+          `<url><loc>https://example.com/blog/later-section-${index}-article</loc><lastmod>2026-01-0${index + 1}</lastmod></url>`,
+      ).join('');
+      mockHttpService.getText.mockImplementation((url: string) => {
+        if (url === 'https://example.com/robots.txt') return textResponse(404, '');
+        if (url === 'https://example.com/sitemap-index.xml') {
+          return textResponse(
+            200,
+            `<sitemapindex><sitemap><loc>https://example.com/first.xml</loc></sitemap><sitemap><loc>https://example.com/second.xml</loc></sitemap><sitemap><loc>https://other.example/evil.xml</loc></sitemap></sitemapindex>`,
+          );
+        }
+        if (url === 'https://example.com/first.xml') {
+          return textResponse(
+            200,
+            `<urlset>${Array.from({ length: 21 }, (_, index) => `<url><loc>https://example.com/blog/first-section-${index}-article</loc></url>`).join('')}</urlset>`,
+          );
+        }
+        if (url === 'https://example.com/second.xml')
+          return textResponse(200, `<urlset>${laterSection}</urlset>`);
+        if (url === 'https://other.example/evil.xml')
+          throw new Error('cross-host sitemap must not be fetched');
+        return textResponse(404, '');
+      });
+
+      const result = await service.runDiscoveryMethod(
+        WebDiscoveryMethod.SITEMAP,
+        'https://example.com',
+        { sitemapUrl: 'https://example.com/sitemap-index.xml' },
+      );
+
+      expect(result.success).toBe(true);
+      expect(result.entryUrls).toEqual(
+        expect.arrayContaining([
+          'https://example.com/blog/later-section-0-article',
+          'https://example.com/blog/later-section-1-article',
+        ]),
+      );
+      expect(mockHttpService.getText).not.toHaveBeenCalledWith('https://other.example/evil.xml');
+    });
+
     it('reports failure when no sitemap can be found at all', async () => {
       mockHttpService.getText.mockResolvedValue(textResponse(404, ''));
 
