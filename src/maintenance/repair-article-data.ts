@@ -9,6 +9,7 @@ import {
   ArticleStatus,
   ContentExtractionMethod,
 } from '../articles/entities/article.entity';
+import { getArticleSkipReason } from '../articles/article-date-policy';
 import { ArticleAnalysis } from '../ai-analysis/entities/article-analysis.entity';
 import { ContentExtractionService } from '../sources/services/content-extraction.service';
 import { WebSourceConfig } from '../sources/entities/web-source-config.entity';
@@ -127,7 +128,8 @@ async function main(): Promise<void> {
     // A null date is itself unresolved evidence. Keep it in later repair audits even
     // after a body repair changes the extraction method and clears contamination.
     const candidates = scopedArticles.filter((article) =>
-      contaminated(article) || staleNew(article) || !article.publishedAt,
+      contaminated(article) || staleNew(article) || !article.publishedAt ||
+      (article.status === ArticleStatus.SKIPPED && article.skipReason !== null),
     );
     const bySource = new Map<string, number>();
     for (const article of articles.filter(contaminated)) {
@@ -322,7 +324,8 @@ async function main(): Promise<void> {
             });
           }
           if (repairStatus === ArticleStatus.SKIPPED) {
-            if (article.status === ArticleStatus.NEW || article.status === ArticleStatus.PENDING_ANALYSIS) {
+            update.skipReason = getArticleSkipReason(nextDate, new Date(now));
+            if (article.status === ArticleStatus.NEW || article.status === ArticleStatus.PENDING_ANALYSIS || article.status === ArticleStatus.SKIPPED) {
               if (article.status === ArticleStatus.PENDING_ANALYSIS) {
                 // Cancel only safely cancellable queued work. An active worker will re-check
                 // the same date gate and converge to skipped without invalidating old analysis.
@@ -333,6 +336,7 @@ async function main(): Promise<void> {
             }
           } else if (requeueable &&
             (!analysis?.fullAnalysisAt || analysisMustBeRebuilt)) {
+            update.skipReason = null;
             update.status = repairStatus;
             recordChange(article, update, dateOnly ? 'date-provenance-recheck' : 'canonical-page-repair');
             try {

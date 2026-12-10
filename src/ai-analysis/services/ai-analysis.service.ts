@@ -7,6 +7,7 @@ import { DataSource, Repository } from 'typeorm';
 import { LoggingService } from '../../common/logging/logging.service';
 import { ArticlesService } from '../../articles/services/articles.service';
 import { ArticleStatus } from '../../articles/entities/article.entity';
+import { getArticleSkipReason } from '../../articles/article-date-policy';
 import { TechnologyInterestResolverService } from '../../taxonomy/services/technology-interest-resolver.service';
 import { TechnologyInterestKind } from '../../taxonomy/entities/technology-interest.entity';
 import { TechnologyInterestQueryService } from '../../taxonomy/services/technology-interest-query.service';
@@ -18,8 +19,6 @@ import {
   ArticleMaterialType,
 } from '../entities/article-analysis.entity';
 import { ArticleTechnologyInterest } from '../entities/article-technology-interest.entity';
-
-const ANALYSIS_WINDOW_HOURS = 78;
 
 interface PreAnalysisResult {
   isEnglish: boolean;
@@ -105,13 +104,17 @@ export class AiAnalysisService implements OnModuleInit {
       return;
     }
 
-    const cutoff = new Date(Date.now() - ANALYSIS_WINDOW_HOURS * 60 * 60 * 1000);
-    if (!article.publishedAt || article.publishedAt < cutoff || article.publishedAt > new Date()) {
+    const skipReason = getArticleSkipReason(article.publishedAt);
+    if (skipReason) {
       this.logger.info('Article outside analysis window, skipping', {
         articleId,
         publishedAt: article.publishedAt,
       });
-      await this.articlesService.updateStatus(articleId, ArticleStatus.SKIPPED);
+      await this.articlesService.updateStatus(
+        articleId,
+        ArticleStatus.SKIPPED,
+        skipReason,
+      );
       return;
     }
 

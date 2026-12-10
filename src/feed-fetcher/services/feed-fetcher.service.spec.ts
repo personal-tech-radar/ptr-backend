@@ -10,7 +10,7 @@ const mockParseURL = jest.fn();
 jest.mock('rss-parser', () => jest.fn().mockImplementation(() => ({ parseURL: mockParseURL })));
 
 import { FeedFetcherService } from './feed-fetcher.service';
-import { ArticleStatus } from '../../articles/entities/article.entity';
+import { ArticleSkipReason, ArticleStatus } from '../../articles/entities/article.entity';
 import { SourceType } from '../../sources/entities/source.entity';
 
 const buildRssSource = () => ({
@@ -135,9 +135,10 @@ describe('FeedFetcherService', () => {
 
       await service.fetchSource(source.id);
 
-      expect(mockArticlesService.create).toHaveBeenCalledWith(
-        expect.objectContaining({ status: ArticleStatus.NEW }),
-      );
+      expect(mockArticlesService.create).toHaveBeenCalledWith(expect.objectContaining({
+        status: ArticleStatus.SKIPPED,
+        skipReason: ArticleSkipReason.PUBLICATION_DATE_TOO_OLD,
+      }));
       expect(mockArticlesService.updateStatus).not.toHaveBeenCalled();
       expect(mockQueueService.addAnalyzeArticleJob).not.toHaveBeenCalled();
     });
@@ -149,6 +150,10 @@ describe('FeedFetcherService', () => {
       mockArticlesService.findByUrlHash.mockResolvedValue(null);
       mockArticlesService.findByTitleHashInLastDays.mockResolvedValue(null);
       await service.fetchSource(source.id);
+      expect(mockArticlesService.create).toHaveBeenCalledWith(expect.objectContaining({
+        status: ArticleStatus.SKIPPED,
+        skipReason: ArticleSkipReason.PUBLICATION_DATE_IN_FUTURE,
+      }));
       expect(mockArticlesService.updateStatus).not.toHaveBeenCalled();
       expect(mockQueueService.addAnalyzeArticleJob).not.toHaveBeenCalled();
     });
@@ -165,7 +170,11 @@ describe('FeedFetcherService', () => {
         publishedAt: new Date().toISOString(), publicationDateSource: 'visible', publicationDateTrusted: false,
       });
       await service.fetchSource(source.id);
-      expect(mockArticlesService.create).toHaveBeenCalledWith(expect.objectContaining({ publishedAt: null }));
+      expect(mockArticlesService.create).toHaveBeenCalledWith(expect.objectContaining({
+        publishedAt: null,
+        status: ArticleStatus.SKIPPED,
+        skipReason: ArticleSkipReason.MISSING_PUBLICATION_DATE,
+      }));
       expect(mockQueueService.addAnalyzeArticleJob).not.toHaveBeenCalled();
     });
 

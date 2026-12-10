@@ -1,4 +1,4 @@
-import { ArticleStatus } from '../../articles/entities/article.entity';
+import { ArticleSkipReason, ArticleStatus } from '../../articles/entities/article.entity';
 import { Logger } from '@nestjs/common';
 import { TechnologyInterestKind } from '../../taxonomy/entities/technology-interest.entity';
 import { AiAnalysisService } from './ai-analysis.service';
@@ -116,6 +116,7 @@ describe('AiAnalysisService', () => {
       expect(mockArticlesService.updateStatus).toHaveBeenCalledWith(
         articleId,
         ArticleStatus.SKIPPED,
+        ArticleSkipReason.PUBLICATION_DATE_IN_FUTURE,
       );
     });
 

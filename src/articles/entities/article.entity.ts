@@ -21,6 +21,12 @@ export enum ArticleStatus {
   SKIPPED = 'skipped',
 }
 
+export enum ArticleSkipReason {
+  MISSING_PUBLICATION_DATE = 'missing_publication_date',
+  PUBLICATION_DATE_TOO_OLD = 'publication_date_too_old',
+  PUBLICATION_DATE_IN_FUTURE = 'publication_date_in_future',
+}
+
 export enum ContentExtractionMethod {
   RSS = 'rss',
   READABILITY = 'readability',
@@ -69,6 +75,9 @@ export class Article {
 
   @Column({ type: 'enum', enum: ArticleStatus, default: ArticleStatus.NEW })
   status: ArticleStatus;
+
+  @Column({ type: 'varchar', nullable: true })
+  skipReason: ArticleSkipReason | null;
 
   @Column({
     type: 'enum',

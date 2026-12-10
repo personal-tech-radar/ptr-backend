@@ -6,7 +6,7 @@ import {
   ArticleComplexityLevel,
   ArticleMaterialType,
 } from '../../ai-analysis/entities/article-analysis.entity';
-import { ContentExtractionMethod } from '../entities/article.entity';
+import { ArticleSkipReason, ContentExtractionMethod } from '../entities/article.entity';
 import { PaginatedResponseDto } from '../../common/dto/paginated-response.dto';
 
 export class ArticleSourceResponseDto {
@@ -91,6 +91,8 @@ export function toAdminAnalysisDto(
 }
 
 export class AdminArticleListItemDto extends ArticleResponseDto {
+  @ApiProperty({ enum: ArticleSkipReason, nullable: true })
+  skipReason: ArticleSkipReason | null;
   @ApiProperty({ type: ArticleSourceResponseDto, nullable: true })
   source: ArticleSourceResponseDto | null;
   @ApiProperty({ enum: ContentExtractionMethod }) contentExtractionMethod: ContentExtractionMethod;

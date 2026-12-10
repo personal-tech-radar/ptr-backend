@@ -3,7 +3,12 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { FindManyOptions, Repository } from 'typeorm';
 import { LoggingService } from '../../common/logging/logging.service';
 import { ArticleListQueryDto } from '../dto/article-list-query.dto';
-import { Article, ArticleStatus, ContentExtractionMethod } from '../entities/article.entity';
+import {
+  Article,
+  ArticleSkipReason,
+  ArticleStatus,
+  ContentExtractionMethod,
+} from '../entities/article.entity';
 import { PaginatedResponseDto } from '../../common/dto/paginated-response.dto';
 import { ArticleAnalysis } from '../../ai-analysis/entities/article-analysis.entity';
 import { ArticleTechnologyInterest } from '../../ai-analysis/entities/article-technology-interest.entity';
@@ -25,6 +30,7 @@ export interface CreateArticleData {
   summaryFromFeed?: string | null;
   rawContent?: string | null;
   status?: ArticleStatus;
+  skipReason?: ArticleSkipReason | null;
   contentExtractionMethod?: ContentExtractionMethod;
   contentExtractionConfig?: Record<string, unknown> | null;
   contentFetchedAt?: Date | null;
@@ -116,6 +122,7 @@ export class ArticlesService {
       urlHash: article.urlHash,
       author: article.author,
       publishedAt: article.publishedAt,
+      skipReason: article.skipReason,
       summaryFromFeed: article.summaryFromFeed,
       status: article.status,
       createdAt: article.createdAt,
@@ -192,8 +199,15 @@ export class ArticlesService {
     return saved;
   }
 
-  async updateStatus(id: string, status: ArticleStatus): Promise<void> {
-    await this.articleRepo.update(id, { status });
+  async updateStatus(
+    id: string,
+    status: ArticleStatus,
+    skipReason?: ArticleSkipReason | null,
+  ): Promise<void> {
+    await this.articleRepo.update(id, {
+      status,
+      ...(skipReason !== undefined ? { skipReason } : {}),
+    });
   }
 
   async findPendingAnalysis(): Promise<Article[]> {

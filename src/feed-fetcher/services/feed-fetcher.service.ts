@@ -3,6 +3,7 @@ import { createHash } from 'crypto';
 import RssParser = require('rss-parser');
 import { LoggingService } from '../../common/logging/logging.service';
 import { ArticleStatus } from '../../articles/entities/article.entity';
+import { getArticleSkipReason } from '../../articles/article-date-policy';
 import { ArticlesService } from '../../articles/services/articles.service';
 import { SourceType } from '../../sources/entities/source.entity';
 import { SourcesService } from '../../sources/services/sources.service';
@@ -23,7 +24,6 @@ type FeedItem = RssParser.Item & {
   summary?: string;
 };
 
-const ANALYSIS_CUTOFF_HOURS = 78;
 const MIN_SUBSTANTIVE_CONTENT_LENGTH = 400;
 
 @Injectable()
@@ -156,11 +156,12 @@ export class FeedFetcherService {
       }
     }
 
-    const now = new Date();
-    const cutoff = new Date(now.getTime() - ANALYSIS_CUTOFF_HOURS * 60 * 60 * 1000);
-    const isOutsideAnalysisWindow = !publishedAt || publishedAt < cutoff || publishedAt > now;
-
-    const status = titleDuplicate ? ArticleStatus.DUPLICATE : ArticleStatus.NEW;
+    const skipReason = getArticleSkipReason(publishedAt);
+    const status = titleDuplicate
+      ? ArticleStatus.DUPLICATE
+      : skipReason
+        ? ArticleStatus.SKIPPED
+        : ArticleStatus.NEW;
 
     const article = await this.articlesService.create({
       sourceId,
@@ -170,13 +171,14 @@ export class FeedFetcherService {
       titleHash,
       author: (item as any).creator ?? (item as any).author ?? null,
       publishedAt,
+      skipReason: titleDuplicate ? null : skipReason,
       summaryFromFeed,
       rawContent,
       status,
       contentExtractionMethod,
     });
 
-    if (status === ArticleStatus.NEW && !isOutsideAnalysisWindow) {
+    if (status === ArticleStatus.NEW) {
       await this.articlesService.updateStatus(article.id, ArticleStatus.PENDING_ANALYSIS);
       await this.queueService.addAnalyzeArticleJob(article.id);
     }

@@ -2,7 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { QueueService } from '../../queue/services/queue.service';
-import { Article, ArticleStatus } from '../entities/article.entity';
+import { Article, ArticleSkipReason, ArticleStatus } from '../entities/article.entity';
 
 @Injectable()
 export class ArticleAnalysisRetryService {
@@ -15,6 +15,7 @@ export class ArticleAnalysisRetryService {
     let preparedJobId: string | null = null;
     let created = false;
     let previousStatus: ArticleStatus | null = null;
+    let previousSkipReason: ArticleSkipReason | null = null;
 
     try {
       await this.dataSource.transaction(async (manager) => {
@@ -24,6 +25,7 @@ export class ArticleAnalysisRetryService {
         });
         if (!article) throw new NotFoundException(`Article ${articleId} not found`);
         previousStatus = article.status;
+        previousSkipReason = article.skipReason;
 
         const prepared = await this.queueService.prepareAnalyzeArticleRetry(articleId);
         preparedJobId = prepared.jobId;
@@ -32,6 +34,7 @@ export class ArticleAnalysisRetryService {
         // This transition is committed only after BullMQ confirms a retained executable job or
         // creates a delayed recoverable job. A transaction rollback preserves the prior status.
         article.status = ArticleStatus.PENDING_ANALYSIS;
+        article.skipReason = null;
         await manager.save(Article, article);
       });
     } catch (error) {
@@ -55,6 +58,7 @@ export class ArticleAnalysisRetryService {
           });
           if (article && article.status === ArticleStatus.PENDING_ANALYSIS && previousStatus) {
             article.status = previousStatus;
+            article.skipReason = previousSkipReason;
             await manager.save(Article, article);
           }
         });

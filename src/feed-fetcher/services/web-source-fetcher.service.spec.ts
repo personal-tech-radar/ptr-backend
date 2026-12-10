@@ -21,7 +21,7 @@ jest.mock('../../sources/services/content-extraction.service', () => ({
 }));
 
 import { WebSourceFetcherService } from './web-source-fetcher.service';
-import { ArticleStatus } from '../../articles/entities/article.entity';
+import { ArticleSkipReason, ArticleStatus } from '../../articles/entities/article.entity';
 import { Source, SourceType } from '../../sources/entities/source.entity';
 import {
   WebDiscoveryMethod,
@@ -404,6 +404,10 @@ describe('WebSourceFetcherService', () => {
         publicationDateSource: 'json_ld',
       });
       await service.fetchSource(source);
+      expect(mockArticlesService.create).toHaveBeenCalledWith(expect.objectContaining({
+        status: ArticleStatus.SKIPPED,
+        skipReason: ArticleSkipReason.PUBLICATION_DATE_IN_FUTURE,
+      }));
       expect(mockArticlesService.updateStatus).not.toHaveBeenCalled();
       expect(mockQueueService.addAnalyzeArticleJob).not.toHaveBeenCalled();
     });
@@ -429,7 +433,11 @@ describe('WebSourceFetcherService', () => {
       });
       await service.fetchSource(source);
       expect(mockArticlesService.create).toHaveBeenCalledWith(
-        expect.objectContaining({ publishedAt: null }),
+        expect.objectContaining({
+          publishedAt: null,
+          status: ArticleStatus.SKIPPED,
+          skipReason: ArticleSkipReason.MISSING_PUBLICATION_DATE,
+        }),
       );
       expect(mockQueueService.addAnalyzeArticleJob).not.toHaveBeenCalled();
     });

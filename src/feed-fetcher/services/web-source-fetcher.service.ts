@@ -4,6 +4,7 @@ import { LoggingService } from '../../common/logging/logging.service';
 import { HttpService } from '../../common/http/http.service';
 import { normalizeUrl } from '../../common/util/url-normalize.util';
 import { ArticleStatus } from '../../articles/entities/article.entity';
+import { getArticleSkipReason } from '../../articles/article-date-policy';
 import { ArticlesService } from '../../articles/services/articles.service';
 import {
   ContentExtractionService,
@@ -26,7 +27,6 @@ type SourceWithWebConfig = Source & { webConfig?: WebSourceConfig };
 
 const TITLE_DUPLICATE_WINDOW_DAYS = 7;
 const SUMMARY_PREVIEW_LENGTH = 500;
-const ANALYSIS_CUTOFF_HOURS = 78;
 
 /**
  * Fetches and ingests articles for a `Source` of type `web`. Tries the stored
@@ -254,12 +254,17 @@ export class WebSourceFetcherService {
       titleHash,
       TITLE_DUPLICATE_WINDOW_DAYS,
     );
-    const status = titleDuplicate ? ArticleStatus.DUPLICATE : ArticleStatus.NEW;
     // Sitemap lastmod describes a page change, not publication. It is never an article
     // publication-date signal; unknown publication dates remain null.
     const publishedAt = hasTrustedPublicationDate(extraction)
       ? this.parseDate(extraction.publishedAt)
       : null;
+    const skipReason = getArticleSkipReason(publishedAt);
+    const status = titleDuplicate
+      ? ArticleStatus.DUPLICATE
+      : skipReason
+        ? ArticleStatus.SKIPPED
+        : ArticleStatus.NEW;
 
     const article = await this.articlesService.create({
       sourceId: source.id,
@@ -270,6 +275,7 @@ export class WebSourceFetcherService {
       rawContent: extraction.content,
       summaryFromFeed: extraction.textContent?.slice(0, SUMMARY_PREVIEW_LENGTH) ?? null,
       publishedAt,
+      skipReason: titleDuplicate ? null : skipReason,
       status,
       contentExtractionMethod: toContentExtractionMethod(extraction.method),
       contentExtractionConfig: { method: extraction.method },
@@ -278,14 +284,7 @@ export class WebSourceFetcherService {
 
     await this.persistExtractionMethodIfChanged(source.id, config, extraction.method);
 
-    const now = new Date();
-    const cutoff = new Date(now.getTime() - ANALYSIS_CUTOFF_HOURS * 60 * 60 * 1000);
-    if (
-      status === ArticleStatus.NEW &&
-      publishedAt &&
-      publishedAt >= cutoff &&
-      publishedAt <= now
-    ) {
+    if (status === ArticleStatus.NEW) {
       await this.articlesService.updateStatus(article.id, ArticleStatus.PENDING_ANALYSIS);
       await this.queueService.addAnalyzeArticleJob(article.id);
     }
