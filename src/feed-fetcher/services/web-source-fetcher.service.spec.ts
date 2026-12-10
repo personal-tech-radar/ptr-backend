@@ -337,6 +337,17 @@ describe('WebSourceFetcherService', () => {
       expect(mockHttpService.request).not.toHaveBeenCalled();
     });
 
+    it('allows an HTTPS article when the stored source URL is HTTP on the same standard host', async () => {
+      const source = setupSuccessfulDiscovery(['https://example.com/secure-article-title']);
+      source.url = 'http://example.com';
+      mockArticlesService.findByUrlHash.mockResolvedValue({ id: 'already-there' });
+
+      await service.fetchSource(source);
+
+      expect(mockArticlesService.findByUrlHash).toHaveBeenCalledTimes(1);
+      expect(mockHttpService.request).not.toHaveBeenCalled();
+    });
+
     it('ingests a new article, queues it for analysis, and updates lastCheckedAt', async () => {
       const source = setupSuccessfulDiscovery(['https://example.com/new-post']);
       mockArticlesService.findByUrlHash.mockResolvedValue(null);

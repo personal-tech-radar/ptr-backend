@@ -174,10 +174,7 @@ export class WebSourceFetcherService {
     try {
       const article = new URL(url);
       const source = new URL(sourceUrl);
-      if (
-        article.protocol !== source.protocol ||
-        article.hostname.toLowerCase() !== source.hostname.toLowerCase()
-      ) {
+      if (!this.isSamePublicationHost(article, source)) {
         return false;
       }
       pathname = article.pathname;
@@ -189,6 +186,24 @@ export class WebSourceFetcherService {
     if (excluded.some((pattern) => this.matchesPathPattern(pathname, pattern))) return false;
     return (
       allowed.length === 0 || allowed.some((pattern) => this.matchesPathPattern(pathname, pattern))
+    );
+  }
+
+  private isSamePublicationHost(article: URL, source: URL): boolean {
+    if (article.hostname.toLowerCase() !== source.hostname.toLowerCase()) return false;
+
+    const defaultPort = (protocol: string): string =>
+      protocol === 'https:' ? '443' : protocol === 'http:' ? '80' : '';
+    const articlePort = article.port || defaultPort(article.protocol);
+    const sourcePort = source.port || defaultPort(source.protocol);
+    if (article.protocol === source.protocol) return articlePort === sourcePort;
+
+    // A canonical source may be stored as HTTP while the publication upgrades article links to
+    // HTTPS. Allow only the standard-port upgrade; never relax the host/port boundary.
+    return (
+      source.protocol === 'http:' &&
+      article.protocol === 'https:' &&
+      (articlePort === sourcePort || (sourcePort === '80' && articlePort === '443'))
     );
   }
 
