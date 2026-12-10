@@ -23,6 +23,8 @@ const LEGAL_PATH_PREFIXES = new Set([
   'policies',
   'cookie',
   'cookies',
+  'cookie-settings',
+  'cookie-preferences',
 ]);
 
 const EDITORIAL_POLICY_PATHS = new Set([
