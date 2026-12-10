@@ -136,9 +136,7 @@ export class AdminDashboardService {
 
   private metricsSql(interval: string | null): string {
     const since = interval ? `"createdAt" >= NOW() - $1::interval` : 'TRUE';
-    const activity = interval
-      ? `"openedAt" >= NOW() - $1::interval`
-      : `"openedAt" >= NOW() - INTERVAL '30 days'`;
+    const activity = interval ? `"openedAt" >= NOW() - $1::interval` : 'TRUE';
     const analysis = interval ? `aa."createdAt" >= NOW() - $1::interval` : 'TRUE';
     const digest = interval ? `d."createdAt" >= NOW() - $1::interval` : 'TRUE';
     return `SELECT

@@ -99,5 +99,11 @@ describe('AdminDashboardService', () => {
     expect(sqlCalls.join('\n')).not.toMatch(
       /created_at|email_verified_at|user_id|opened_at|full_analysis_at|digest_id/,
     );
+    expect(sqlCalls).toContainEqual(
+      expect.stringContaining('COUNT(*) FROM user_article_openings WHERE TRUE'),
+    );
+    expect(sqlCalls.join('\n')).not.toContain(
+      '(SELECT COUNT(*) FROM user_article_openings WHERE "openedAt" >= NOW() - INTERVAL \'30 days\')',
+    );
   });
 });

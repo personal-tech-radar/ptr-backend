@@ -193,6 +193,25 @@ describe('SourcesService', () => {
       },
     );
 
+    it.each(['create', 'createOrReuse'] as const)(
+      '%s rejects legal and policy page URLs before lookup or fetch',
+      async (method) => {
+        const dto = {
+          name: 'Terms page',
+          url: 'https://example.com/terms-of-service',
+          type: SourceType.WEB,
+        } as CreateSourceDto;
+
+        await expect(service[method](dto)).rejects.toThrow(
+          'Legal and policy pages are not supported as sources',
+        );
+        expect(mockSourceRepo.findOne).not.toHaveBeenCalled();
+        expect(mockSourceIdentityService.findEquivalent).not.toHaveBeenCalled();
+        expect(mockSourceDiscoveryService.discoverEntryPoints).not.toHaveBeenCalled();
+        expect(mockDataSource.transaction).not.toHaveBeenCalled();
+      },
+    );
+
     it('rejects GitHub Release URLs during retry validation before fetching', async () => {
       mockSourceRepo.findOne.mockResolvedValue({
         id: 'source-1',
