@@ -103,4 +103,54 @@ describe('TaxonomySourceProposalService', () => {
       expect.objectContaining({ name: 'Blog', expectedSourceType: SourceType.WEB }),
     ]);
   });
+
+  it('caps a large provider response at five validated candidates', async () => {
+    const service = new TaxonomySourceProposalService();
+    const create = jest.fn().mockResolvedValue({
+      choices: [
+        {
+          message: {
+            content: JSON.stringify({
+              candidates: Array.from({ length: 7 }, (_, i) => ({
+                name: `Source ${i}`,
+                url: `https://example.com/blog/${i}`,
+                expectedSourceType: SourceType.WEB,
+                reason: 'Recurring technical publication',
+              })),
+            }),
+          },
+        },
+      ],
+    });
+    Object.defineProperty(service, 'openai', { value: { chat: { completions: { create } } } });
+    Object.defineProperty(service, 'prompt', { value: 'prompt' });
+
+    await expect(service.propose('Security', 'interest')).resolves.toHaveLength(5);
+  });
+
+  it('does not falsely reject editorial policy-engineering sections', async () => {
+    const service = new TaxonomySourceProposalService();
+    const create = jest.fn().mockResolvedValue({
+      choices: [
+        {
+          message: {
+            content: JSON.stringify({
+              candidates: [
+                {
+                  name: 'Policy Engineering',
+                  url: 'https://example.com/blog/policy-engineering/',
+                  expectedSourceType: SourceType.WEB,
+                  reason: 'Technical policy engineering publication',
+                },
+              ],
+            }),
+          },
+        },
+      ],
+    });
+    Object.defineProperty(service, 'openai', { value: { chat: { completions: { create } } } });
+    Object.defineProperty(service, 'prompt', { value: 'prompt' });
+
+    await expect(service.propose('Policy', 'technology')).resolves.toHaveLength(1);
+  });
 });

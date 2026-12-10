@@ -126,12 +126,19 @@ describe('TaxonomySourceDiscoveryProcessor', () => {
 
     await expect(processor.process(thisJob(0))).rejects.toThrow('provider=openai');
     expect(request.status).toBe(TaxonomySourceDiscoveryStatus.QUEUED);
+    expect(request.retryCount).toBe(1);
+    expect(metrics.increment).toHaveBeenCalledWith('source_discovery_diagnostics_total', {
+      outcome: 'taxonomy_discovery_retry',
+    });
     await expect(processor.process(thisJob(2))).rejects.toThrow('provider=openai');
 
     expect(request.attemptCount).toBe(2);
     expect(request.status).toBe(TaxonomySourceDiscoveryStatus.FAILED);
     expect(request.failedAt).toBeInstanceOf(Date);
     expect(request.lastError).toContain('taxonomy=taxonomy-1');
+    expect(metrics.increment).toHaveBeenCalledWith('source_discovery_diagnostics_total', {
+      outcome: 'taxonomy_discovery_failed',
+    });
     expect(manager.create).not.toHaveBeenCalled();
   });
 

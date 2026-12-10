@@ -113,7 +113,10 @@ describe('AiAnalysisService', () => {
       await service.analyzeArticle(articleId);
 
       expect(mockOpenAi.chat.completions.create).not.toHaveBeenCalled();
-      expect(mockArticlesService.updateStatus).toHaveBeenCalledWith(articleId, ArticleStatus.SKIPPED);
+      expect(mockArticlesService.updateStatus).toHaveBeenCalledWith(
+        articleId,
+        ArticleStatus.SKIPPED,
+      );
     });
 
     it('skips a non-English article before full analysis', async () => {
@@ -241,6 +244,52 @@ describe('AiAnalysisService', () => {
         ArticleStatus.ANALYZED,
       );
     });
+  });
+
+  it('allows substantive English security news without a global taxonomy match', async () => {
+    mockAnalysisRepo.findOne.mockResolvedValue(null);
+    mockAnalysisRepo.save.mockResolvedValue({
+      id: 'aa-security',
+      articleId,
+      preScreenIsRelevant: true,
+      fullAnalysisAt: null,
+    });
+    mockPreScreen(true, 'Reports a newly disclosed vulnerability and patch');
+    mockFullAnalysis({ securityData: { severity: 'high' } });
+
+    Reflect.set(
+      service,
+      'preAnalysisPromptTemplate',
+      'Accept substantive English security news without a taxonomy match; reject generic claims.',
+    );
+    await service.analyzeArticle(articleId);
+
+    const firstRequest = mockOpenAi.chat.completions.create.mock.calls[0]?.[0] as unknown as {
+      messages: Array<{ content: string }>;
+    };
+    expect(firstRequest.messages[0].content).toContain('without a taxonomy match');
+    expect(firstRequest.messages[1].content).toContain('Technologies:');
+    expect(mockArticlesService.updateStatus).toHaveBeenCalledWith(
+      articleId,
+      ArticleStatus.ANALYZED,
+    );
+  });
+
+  it('keeps an English but non-substantive security mention out of full analysis', async () => {
+    mockAnalysisRepo.findOne.mockResolvedValue(null);
+    mockAnalysisRepo.save.mockResolvedValue({
+      id: 'aa-marketing',
+      articleId,
+      preScreenIsRelevant: false,
+      fullAnalysisAt: null,
+    });
+    mockPreScreen(false, 'Generic security marketing claim without technical evidence');
+
+    await service.analyzeArticle(articleId);
+
+    expect(mockOpenAi.chat.completions.create).toHaveBeenCalledTimes(1);
+    expect(mockDataSource.transaction).not.toHaveBeenCalled();
+    expect(mockArticlesService.updateStatus).toHaveBeenCalledWith(articleId, ArticleStatus.SKIPPED);
   });
 
   describe('analyzeArticle — idempotent resume', () => {
@@ -420,7 +469,10 @@ describe('AiAnalysisService', () => {
       await service.analyzeArticle(articleId);
 
       expect(mockManager.delete).not.toHaveBeenCalled();
-      expect(mockArticlesService.updateStatus).toHaveBeenCalledWith(articleId, ArticleStatus.FAILED);
+      expect(mockArticlesService.updateStatus).toHaveBeenCalledWith(
+        articleId,
+        ArticleStatus.FAILED,
+      );
     });
 
     it('drops an unmatched signal silently, never calling resolve()/create', async () => {

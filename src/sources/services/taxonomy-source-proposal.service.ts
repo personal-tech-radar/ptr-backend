@@ -13,6 +13,8 @@ export interface TaxonomySourceProposal {
   reason: string;
 }
 
+const MAX_PROPOSALS = 5;
+
 const stringValue = (value: unknown, fallback = ''): string =>
   typeof value === 'string' ? value.trim() : fallback;
 
@@ -72,7 +74,7 @@ export class TaxonomySourceProposalService implements OnModuleInit {
           !isDisallowedSourcePath(item.url) &&
           Object.values(SourceType).includes(item.expectedSourceType),
       )
-      .slice(0, 3);
+      .slice(0, MAX_PROPOSALS);
   }
 
   private providerStatus(error: unknown): number | null {

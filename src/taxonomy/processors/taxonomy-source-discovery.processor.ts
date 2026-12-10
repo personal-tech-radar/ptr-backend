@@ -97,6 +97,9 @@ export class TaxonomySourceDiscoveryProcessor extends WorkerHost {
       request.failedAt = null;
       request.lastError = null;
       await this.discoveryRequestRepo.save(request);
+      await this.metricsService.increment('source_discovery_diagnostics_total', {
+        outcome: 'taxonomy_discovery_completed',
+      });
 
       this.logger.info('Taxonomy source discovery completed', {
         technologyInterestId,
@@ -108,9 +111,15 @@ export class TaxonomySourceDiscoveryProcessor extends WorkerHost {
       request.status = this.isFinalAttempt(job)
         ? TaxonomySourceDiscoveryStatus.FAILED
         : TaxonomySourceDiscoveryStatus.QUEUED;
+      if (!this.isFinalAttempt(job)) request.retryCount = (request.retryCount ?? 0) + 1;
       request.failedAt = this.isFinalAttempt(job) ? new Date() : null;
       request.lastError = safeError.message;
       await this.discoveryRequestRepo.save(request);
+      await this.metricsService.increment('source_discovery_diagnostics_total', {
+        outcome: this.isFinalAttempt(job)
+          ? 'taxonomy_discovery_failed'
+          : 'taxonomy_discovery_retry',
+      });
       throw safeError;
     }
   }

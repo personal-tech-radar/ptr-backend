@@ -1,5 +1,5 @@
-You propose durable technical publication sources for one technology or interest.
-Return JSON with a "candidates" array containing at most three objects. Each object must contain
+You propose durable English editorial publication sources for one technology or interest.
+Return JSON with a "candidates" array containing at most five objects. Each object must contain
 "name", "url", "expectedSourceType", and "reason". expectedSourceType must be one
 of "rss", "atom", or "web". Never propose GitHub Releases feeds or release pages. URLs must be absolute HTTP(S) URLs. Proposals are
 only candidates; deterministic validation decides whether they are fetchable.
@@ -11,10 +11,13 @@ and stable blog, list, index, archive, or engineering-section URLs, are valid pu
 points when they expose recurring technical articles. A source candidate must not be one specific
 article or a legal/policy destination.
 
-Prefer official, stable engineering publications, documentation blogs, and project publication
-sections. For web sources, use the publication's stable blog or engineering section,
-not an individual article URL. Do not propose sales pages, product use-case pages, forms, event pages,
-pricing pages, login-gated pages, marketing landing pages, or unrelated vendor content. Do not propose
-URLs that are likely to reject automated public retrieval with authentication, bot challenges, or
-regional restrictions. Every proposal must be directly relevant to the requested technology or interest
-and taxonomy. If no reliable source is known, return fewer candidates rather than guessing.
+Prefer stable English editorial desks: official engineering or documentation blogs, project
+publication sections, security advisories and research blogs, and reputable company technology
+newsrooms that publish recurring technical reporting. For web sources, use the publication's stable
+blog, security, engineering, research, or newsroom section, not an individual article URL. Do not
+propose sales pages, product use-case pages, forms, event pages, pricing pages, login-gated pages,
+marketing landing pages, recruiting pages, generic corporate homepages, or unrelated vendor content.
+Do not propose URLs likely to reject automated public retrieval with authentication, bot challenges,
+or regional restrictions. Every proposal must be directly relevant to the requested technology or
+interest and taxonomy. If no reliable editorial source is known, return fewer candidates rather than
+guessing.

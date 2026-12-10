@@ -25,6 +25,13 @@ const LEGAL_PATH_PREFIXES = new Set([
   'cookies',
 ]);
 
+const EDITORIAL_POLICY_PATHS = new Set([
+  'policy-engineering',
+  'policy-as-code',
+  'policy-management',
+  'policy-design',
+]);
+
 /** Reject policy/legal destinations without excluding ordinary publication sections. */
 export function isDisallowedSourcePath(value: string): boolean {
   try {
@@ -32,8 +39,14 @@ export function isDisallowedSourcePath(value: string): boolean {
       .toLowerCase()
       .split('/')
       .filter(Boolean)
-      .map((segment) => segment.split(/[-_]/u)[0]);
-    return segments.some((segment) => LEGAL_PATH_PREFIXES.has(segment));
+      .map((segment) => segment.replace(/\/+$/u, ''));
+    return segments.some((segment) => {
+      if (EDITORIAL_POLICY_PATHS.has(segment)) return false;
+      if (LEGAL_PATH_PREFIXES.has(segment)) return true;
+      return /^(?:term|terms|agreement|agreements|privacy|cookie|cookies)[-_](?:of[-_]service|service|policy|policies|notice|notices)$/u.test(
+        segment,
+      );
+    });
   } catch {
     return false;
   }
