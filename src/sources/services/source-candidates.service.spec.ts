@@ -142,6 +142,302 @@ describe('SourceCandidatesService', () => {
     });
   });
 
+  it('rechecks a replacement publication root after the proposed URL returns 410', async () => {
+    discoveryService.discoverEntryPoints.mockResolvedValue({
+      success: true,
+      method: WebDiscoveryMethod.SITEMAP,
+      entryUrls: [
+        'https://blogs.microsoft.com/ai/how-we-built-it',
+        'https://blogs.microsoft.com/ai/new-models-arrive',
+      ],
+    });
+    httpService.request.mockImplementation(async ({ url }: { url: string }) => {
+      if (url === 'https://blogs.microsoft.com/ai') {
+        throw Object.assign(new Error('HTTP 410'), { status: 410 });
+      }
+      return { status: 200, data: '<article>technical article</article>', url };
+    });
+    extractionService.extract.mockImplementation((_html: string, url: string) => ({
+      success: true,
+      isArticle: url.includes('/ai/'),
+      title: 'Microsoft AI article',
+    }));
+
+    const result = await service.verifyAndPersist({
+      url: 'https://blogs.microsoft.com/ai',
+      proposedName: 'Microsoft AI',
+    });
+
+    expect(result.normalizedUrl).toBe('https://blogs.microsoft.com/');
+    expect(result.proposedConfig).toMatchObject({
+      originalProposedUrl: 'https://blogs.microsoft.com/ai',
+      canonicalUrl: 'https://blogs.microsoft.com/',
+      replacementReason: expect.any(String),
+    });
+  });
+
+  it('does not save a deep URL that serves unrelated generic/root content', async () => {
+    discoveryService.discoverEntryPoints.mockResolvedValue({
+      success: true,
+      method: WebDiscoveryMethod.SITEMAP,
+      entryUrls: [
+        'https://cloud.google.com/docs/ruby-guide',
+        'https://cloud.google.com/docs/cpp-guide',
+      ],
+    });
+    httpService.request.mockResolvedValue({
+      status: 200,
+      data: '<html><title>Google Cloud</title></html>',
+      url: 'https://cloud.google.com/blog/topics/backend-infrastructure',
+    });
+    extractionService.extract.mockImplementation((_html: string, url: string) => ({
+      success: true,
+      isArticle: url.includes('/docs/'),
+      title: 'Unrelated article',
+    }));
+
+    await expect(
+      service.verifyAndPersist({
+        url: 'https://cloud.google.com/blog/topics/backend-infrastructure',
+      }),
+    ).rejects.toThrow('verified publication entry point');
+    expect(candidateRepo.create).not.toHaveBeenCalled();
+  });
+
+  it('does not fetch cross-host sitemap entries before ownership filtering', async () => {
+    discoveryService.discoverEntryPoints.mockResolvedValue({
+      success: true,
+      method: WebDiscoveryMethod.SITEMAP,
+      entryUrls: [
+        'https://evil.example/steal-article-title',
+        'https://example.com/blog/owned-article-title',
+      ],
+    });
+    const requestedUrls: string[] = [];
+    httpService.request.mockImplementation(async ({ url }: { url: string }) => {
+      requestedUrls.push(url);
+      return { status: 200, data: '<article>technical article</article>', url };
+    });
+    extractionService.extract.mockReturnValue({
+      success: true,
+      isArticle: true,
+      title: 'Owned article',
+    });
+
+    await service.verifyAndPersist({ url: 'https://example.com/blog' });
+
+    expect(requestedUrls).not.toContain('https://evil.example/steal-article-title');
+  });
+
+  it('preserves the original proposal and replacement history on repeated verification', async () => {
+    const candidate = {
+      id: '00000000-0000-4000-8000-000000000001',
+      normalizedUrl: 'https://blogs.microsoft.com/ai',
+      domain: 'blogs.microsoft.com',
+      proposedConfig: { originalProposedUrl: 'https://blogs.microsoft.com/ai' },
+      status: SourceCandidateStatus.PENDING,
+      rejectionCode: null,
+      validationError: null,
+      activatedSourceId: null,
+      lastValidatedAt: null,
+    };
+    candidateRepo.findOne.mockResolvedValue(candidate);
+    discoveryService.discoverEntryPoints.mockResolvedValue({
+      success: true,
+      method: WebDiscoveryMethod.SITEMAP,
+      entryUrls: [
+        'https://blogs.microsoft.com/ai/how-we-built-it',
+        'https://blogs.microsoft.com/ai/new-models-arrive',
+      ],
+    });
+    httpService.request.mockImplementation(async ({ url }: { url: string }) => {
+      if (url === 'https://blogs.microsoft.com/ai') {
+        throw Object.assign(new Error('HTTP 410'), { status: 410 });
+      }
+      return { status: 200, data: '<article>technical article</article>', url };
+    });
+    extractionService.extract.mockImplementation((_html: string, url: string) => ({
+      success: true,
+      isArticle: url.includes('/ai/'),
+      title: 'Microsoft AI article',
+    }));
+
+    await service.verify('00000000-0000-4000-8000-000000000001');
+    await service.verify('00000000-0000-4000-8000-000000000001');
+
+    expect(candidate.proposedConfig).toMatchObject({
+      originalProposedUrl: 'https://blogs.microsoft.com/ai',
+      canonicalUrl: 'https://blogs.microsoft.com/',
+      replacementHistory: [
+        expect.objectContaining({
+          from: 'https://blogs.microsoft.com/ai',
+          to: 'https://blogs.microsoft.com/',
+        }),
+      ],
+    });
+  });
+
+  it('reuses the canonical candidate when two pending URLs converge on one root', async () => {
+    const owner = {
+      id: '00000000-0000-4000-8000-000000000011',
+      normalizedUrl: 'https://blogs.microsoft.com/',
+      domain: 'blogs.microsoft.com',
+      proposedConfig: {
+        originalProposedUrl: 'https://blogs.microsoft.com/ai',
+        canonicalUrl: 'https://blogs.microsoft.com/',
+        replacementHistory: [
+          {
+            from: 'https://blogs.microsoft.com/ai',
+            to: 'https://blogs.microsoft.com/',
+            reason: 'old',
+          },
+        ],
+      },
+      status: SourceCandidateStatus.VERIFIED,
+      rejectionCode: null,
+      validationError: null,
+      activatedSourceId: 'source-1',
+      lastValidatedAt: null,
+    };
+    const duplicate = {
+      id: '00000000-0000-4000-8000-000000000012',
+      normalizedUrl: 'https://blogs.microsoft.com/ai/research',
+      domain: 'blogs.microsoft.com',
+      proposedConfig: { originalProposedUrl: 'https://blogs.microsoft.com/ai/research' },
+      status: SourceCandidateStatus.PENDING,
+      rejectionCode: null,
+      validationError: null,
+      activatedSourceId: null,
+      lastValidatedAt: null,
+    };
+    candidateRepo.findOne.mockImplementation(
+      ({ where }: { where: { id?: string; normalizedUrl?: string } }) => {
+        if (where.id === owner.id) return Promise.resolve(owner);
+        if (where.id === duplicate.id) return Promise.resolve(duplicate);
+        if (where.normalizedUrl === owner.normalizedUrl) return Promise.resolve(owner);
+        return Promise.resolve(null);
+      },
+    );
+    discoveryService.discoverEntryPoints.mockResolvedValue({
+      success: true,
+      method: WebDiscoveryMethod.SITEMAP,
+      entryUrls: [
+        'https://blogs.microsoft.com/ai/article-one-title',
+        'https://blogs.microsoft.com/ai/article-two-title',
+      ],
+    });
+    httpService.request.mockImplementation(async ({ url }: { url: string }) => {
+      if (url.endsWith('/ai') || url.endsWith('/ai/research')) {
+        throw Object.assign(new Error('HTTP 410'), { status: 410 });
+      }
+      return { status: 200, data: '<article>technical article</article>', url };
+    });
+    extractionService.extract.mockImplementation((_html: string, url: string) => ({
+      success: true,
+      isArticle: url.includes('/ai/'),
+      title: 'Microsoft AI article',
+    }));
+
+    await service.verify(owner.id);
+    candidateRepo.save.mockClear();
+    await service.verify(duplicate.id);
+    const duplicateSave = candidateRepo.save.mock.calls.find(
+      ([value]) => value.id === duplicate.id,
+    );
+    expect(duplicateSave?.[0]).toMatchObject({
+      status: SourceCandidateStatus.REJECTED,
+      rejectionCode: 'duplicate',
+      activatedSourceId: 'source-1',
+      proposedConfig: { canonicalCandidateId: owner.id },
+    });
+    const requestsBeforeRetry = httpService.request.mock.calls.length;
+    await service.verify(duplicate.id);
+
+    expect(candidateRepo.save).toHaveBeenCalled();
+    expect(candidateRepo.save).toHaveBeenCalledWith(expect.objectContaining({ id: owner.id }));
+    expect(owner.proposedConfig).toMatchObject({
+      mergedOriginalProposedUrls: expect.arrayContaining([
+        'https://blogs.microsoft.com/ai',
+        'https://blogs.microsoft.com/ai/research',
+      ]),
+      replacementHistory: expect.arrayContaining([
+        expect.objectContaining({
+          from: 'https://blogs.microsoft.com/ai',
+          to: 'https://blogs.microsoft.com/',
+        }),
+        expect.objectContaining({
+          from: 'https://blogs.microsoft.com/ai/research',
+          to: 'https://blogs.microsoft.com/',
+        }),
+      ]),
+    });
+    expect(httpService.request).toHaveBeenCalledTimes(requestsBeforeRetry);
+  });
+
+  it('leaves a duplicate retryable when canonical owner persistence fails', async () => {
+    const owner = {
+      id: '00000000-0000-4000-8000-000000000021',
+      normalizedUrl: 'https://blogs.microsoft.com/',
+      domain: 'blogs.microsoft.com',
+      proposedConfig: { originalProposedUrl: 'https://blogs.microsoft.com/ai' },
+      status: SourceCandidateStatus.PENDING,
+      rejectionCode: null,
+      validationError: null,
+      activatedSourceId: null,
+    };
+    const duplicate = {
+      id: '00000000-0000-4000-8000-000000000022',
+      normalizedUrl: 'https://blogs.microsoft.com/ai/research',
+      domain: 'blogs.microsoft.com',
+      proposedConfig: { originalProposedUrl: 'https://blogs.microsoft.com/ai/research' },
+      status: SourceCandidateStatus.PENDING,
+      rejectionCode: null,
+      validationError: null,
+      activatedSourceId: null,
+    };
+    candidateRepo.findOne.mockImplementation(
+      ({ where }: { where: { id?: string; normalizedUrl?: string } }) => {
+        if (where.id === owner.id) return Promise.resolve(owner);
+        if (where.id === duplicate.id) return Promise.resolve(duplicate);
+        if (where.normalizedUrl === owner.normalizedUrl) return Promise.resolve(owner);
+        return Promise.resolve(null);
+      },
+    );
+    discoveryService.discoverEntryPoints.mockResolvedValue({
+      success: true,
+      method: WebDiscoveryMethod.SITEMAP,
+      entryUrls: [
+        'https://blogs.microsoft.com/ai/article-one-title',
+        'https://blogs.microsoft.com/ai/article-two-title',
+      ],
+    });
+    httpService.request.mockImplementation(async ({ url }: { url: string }) => {
+      if (url.endsWith('/ai/research')) {
+        throw Object.assign(new Error('HTTP 410'), { status: 410 });
+      }
+      return { status: 200, data: '<article>technical article</article>', url };
+    });
+    extractionService.extract.mockImplementation((_html: string, url: string) => ({
+      success: true,
+      isArticle: url.includes('/ai/'),
+      title: 'Microsoft AI article',
+    }));
+    sourceIdentityService.resolveOrCreate.mockRejectedValueOnce(
+      new Error('owner persistence failed'),
+    );
+
+    await expect(service.verify(duplicate.id)).rejects.toThrow('owner persistence failed');
+
+    expect(duplicate).toMatchObject({
+      status: SourceCandidateStatus.PENDING,
+      rejectionCode: null,
+      activatedSourceId: null,
+    });
+    expect(candidateRepo.save).not.toHaveBeenCalledWith(
+      expect.objectContaining({ id: duplicate.id }),
+    );
+  });
+
   it('rejects a GitHub Releases URL before discovery or article probes', async () => {
     await expect(
       service.verifyAndPersist({ url: 'https://github.com/nestjs/nest/releases.atom' }),

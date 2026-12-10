@@ -12,7 +12,7 @@ and the isolated Playwright fallback.
   existing, already rejected, invalid, or terminal rejection outcomes.
 - A genuinely new technology or interest queues one taxonomy-level proposal job. Source proposal no
   longer depends on legacy content-stream keys.
-- The proposal LLM returns up to three `{ name, url, expectedSourceType, reason }` candidates.
+- The proposal LLM returns up to five `{ name, url, expectedSourceType, reason, breadth }` candidates; `breadth` is `broad` or `specialist`, and the taxonomy only guides relevance.
   Selecting an existing taxonomy row creates no discovery job and consumes no quota.
 
 ## Candidate lifecycle

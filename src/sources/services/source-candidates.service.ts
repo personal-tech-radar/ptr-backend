@@ -39,6 +39,8 @@ interface VerifiedCandidateLocation {
   discovery: DiscoveryResult;
   detectedType: SourceCandidateDetectedType;
   articleUrls: string[];
+  canonicalUrl: string;
+  diagnostics: Record<string, unknown>;
 }
 
 // Verifies candidate entry points before making them fetchable through the normal source pipeline.
@@ -100,21 +102,56 @@ export class SourceCandidatesService {
 
   async verifyAndPersist(input: CreateSourceCandidateInput): Promise<SourceCandidate> {
     const normalizedUrl = normalizeUrl(input.url);
+    const originalProposedUrl =
+      typeof input.proposedConfig?.['originalProposedUrl'] === 'string'
+        ? input.proposedConfig['originalProposedUrl']
+        : normalizedUrl;
     const verified = await this.verifyLocation(
       normalizedUrl,
       input.proposedConfig ?? null,
+      originalProposedUrl,
     );
-    const candidate = await this.prepareCandidate(input);
+    const candidate = await this.prepareCandidate({
+      ...input,
+      url: verified.canonicalUrl,
+      proposedConfig: {
+        ...(input.proposedConfig ?? {}),
+        originalProposedUrl,
+      },
+    });
     return this.persistVerified(candidate, verified);
   }
 
   async verify(id: string): Promise<SourceCandidate> {
     const candidate = await this.getCandidateOrFail(id);
+    if (
+      candidate.status === SourceCandidateStatus.REJECTED &&
+      candidate.rejectionCode === SourceCandidateRejectionCode.DUPLICATE
+    ) {
+      return candidate;
+    }
     try {
+      const originalProposedUrl =
+        typeof candidate.proposedConfig?.['originalProposedUrl'] === 'string'
+          ? candidate.proposedConfig['originalProposedUrl']
+          : candidate.normalizedUrl;
       const verified = await this.verifyLocation(
         candidate.normalizedUrl,
         candidate.proposedConfig,
+        originalProposedUrl,
       );
+      const canonicalOwner = await this.candidateRepo.findOne({
+        where: { normalizedUrl: verified.canonicalUrl },
+      });
+      if (canonicalOwner && canonicalOwner.id !== candidate.id) {
+        this.mergeCandidateProvenance(canonicalOwner, candidate);
+        // Complete the canonical owner's source/coverage persistence first. If that work fails,
+        // leave the duplicate pending so the next verification can recover safely. Once the
+        // owner is verified, marking the duplicate is terminal and idempotent on retries.
+        const persistedOwner = await this.persistVerified(canonicalOwner, verified);
+        await this.markDuplicateCandidate(candidate, persistedOwner);
+        return persistedOwner;
+      }
       return await this.persistVerified(candidate, verified);
     } catch (error) {
       if (!(error instanceof BadRequestException)) throw error;
@@ -138,6 +175,7 @@ export class SourceCandidatesService {
   private async verifyLocation(
     normalizedUrl: string,
     proposedConfig: Record<string, unknown> | null,
+    originalProposedUrl = normalizedUrl,
   ): Promise<VerifiedCandidateLocation> {
     if (isGithubReleaseFeedUrl(normalizedUrl)) {
       throw new BadRequestException('GitHub Releases are not supported as source candidates');
@@ -148,6 +186,7 @@ export class SourceCandidatesService {
       );
     }
 
+    const exact = await this.probeEntryPoint(normalizedUrl);
     const discoveryConfig: Partial<WebSourceConfig> = {
       entryUrls: [normalizedUrl],
       articleLinkSelector: (proposedConfig?.['articleLinkSelector'] as string | undefined) ?? null,
@@ -169,10 +208,19 @@ export class SourceCandidatesService {
     }
 
     const detectedType = this.mapDetectedType(discovery.method);
+    const publicationHost = this.hostOf(exact.ok ? exact.finalUrl : normalizedUrl);
+    const ownedEntryUrls = discovery.entryUrls.filter(
+      (entryUrl) => this.hostOf(entryUrl) === publicationHost,
+    );
+    if (ownedEntryUrls.length === 0) {
+      throw new BadRequestException(
+        'Candidate publication listing did not contain any article URLs owned by the submitted publication',
+      );
+    }
 
     const articleUrls: string[] = [];
     const articleUrlSet = new Set<string>();
-    for (const entryUrl of discovery.entryUrls.slice(0, CANDIDATE_SAMPLE_SIZE)) {
+    for (const entryUrl of ownedEntryUrls.slice(0, CANDIDATE_SAMPLE_SIZE)) {
       const normalizedEntryUrl = normalizeUrl(entryUrl);
       if (normalizedEntryUrl === normalizedUrl) continue;
       try {
@@ -208,16 +256,255 @@ export class SourceCandidatesService {
       );
     }
 
-    if (detectedType === SourceCandidateDetectedType.WEB) {
-      const path = new URL(normalizedUrl).pathname.replace(/\/+$/, '') || '/';
-      if (path === '/' && articleUrls.length < 2) {
-        throw new BadRequestException(
-          'Candidate homepage must expose at least two reachable technical article links',
-        );
-      }
+    const replacementCandidates = this.replacementCandidates(
+      normalizedUrl,
+      exact,
+      discovery,
+      articleUrls,
+    );
+    let canonicalUrl: string | null = null;
+    let replacementReason: string | null = null;
+    for (const candidate of replacementCandidates) {
+      const probe = candidate === normalizedUrl ? exact : await this.probeEntryPoint(candidate);
+      if (!probe.ok) continue;
+      if (
+        detectedType === SourceCandidateDetectedType.WEB &&
+        exact.statusKnown &&
+        !this.articlesBelongToEntry(candidate, articleUrls)
+      )
+        continue;
+      canonicalUrl = probe.finalUrl;
+      replacementReason =
+        candidate === normalizedUrl
+          ? null
+          : 'proposed URL was unavailable or masqueraded as a generic page; verified publication root replacement';
+      break;
+    }
+    if (!canonicalUrl) {
+      throw new BadRequestException(
+        'Candidate URL did not resolve to a verified publication entry point with its own articles',
+      );
+    }
+    if (
+      detectedType === SourceCandidateDetectedType.WEB &&
+      new URL(canonicalUrl).pathname === '/' &&
+      articleUrls.length < 2
+    ) {
+      throw new BadRequestException(
+        'Candidate homepage must expose at least two reachable technical article links',
+      );
     }
 
-    return { discovery, detectedType, articleUrls };
+    return {
+      discovery,
+      detectedType,
+      articleUrls,
+      canonicalUrl,
+      diagnostics: {
+        originalProposedUrl,
+        canonicalUrl,
+        replacementHistory: this.replacementHistory(
+          proposedConfig,
+          originalProposedUrl,
+          canonicalUrl,
+          replacementReason,
+        ),
+        ...(replacementReason ? { replacementReason } : {}),
+      },
+    };
+  }
+
+  private async probeEntryPoint(
+    url: string,
+  ): Promise<{ ok: boolean; html: string; finalUrl: string; statusKnown: boolean }> {
+    try {
+      const response = await this.httpService.request<string>({
+        method: 'GET',
+        url,
+        responseType: 'text',
+      });
+      if (typeof response.status === 'number' && (response.status < 200 || response.status >= 300))
+        return { ok: false, html: '', finalUrl: url, statusKnown: true };
+      const finalUrl = normalizeUrl(
+        response.url ?? url,
+        this.extractCanonical(response.data, response.url ?? url),
+      );
+      return {
+        ok: true,
+        html: response.data,
+        finalUrl,
+        statusKnown: typeof response.status === 'number',
+      };
+    } catch (error) {
+      const status =
+        error &&
+        typeof error === 'object' &&
+        typeof (error as { status?: unknown }).status === 'number'
+          ? (error as { status: number }).status
+          : null;
+      if (status !== null && status >= 400 && status < 500)
+        return { ok: false, html: '', finalUrl: url, statusKnown: true };
+      return { ok: false, html: '', finalUrl: url, statusKnown: status !== null };
+    }
+  }
+
+  private extractCanonical(html: string, pageUrl: string): string | null {
+    const match = /<link\b[^>]*rel=["'][^"']*canonical[^"']*["'][^>]*>/i.exec(html);
+    const href = match?.[0].match(/\bhref=["']([^"']+)["']/i)?.[1];
+    if (!href) return null;
+    try {
+      return new URL(href, pageUrl).toString();
+    } catch {
+      return null;
+    }
+  }
+
+  private replacementCandidates(
+    originalUrl: string,
+    exact: { ok: boolean; finalUrl: string },
+    discovery: DiscoveryResult,
+    articleUrls: string[],
+  ): string[] {
+    const candidates = new Set<string>();
+    if (exact.ok) candidates.add(exact.finalUrl);
+    const original = new URL(originalUrl);
+    const firstArticle = articleUrls[0] ? new URL(articleUrls[0]) : null;
+    if (firstArticle && this.samePublicationHost(original.hostname, firstArticle.hostname)) {
+      const segments = firstArticle.pathname.split('/').filter(Boolean);
+      for (let count = Math.min(segments.length, 3); count >= 0; count -= 1) {
+        const prefix = segments.slice(0, count);
+        const originalSegments = original.pathname.split('/').filter(Boolean);
+        const sharesProposedSection =
+          (prefix.length === 0 && !exact.ok) ||
+          (prefix.length > 0 &&
+            originalSegments.slice(0, prefix.length).join('/') === prefix.join('/'));
+        if (sharesProposedSection) {
+          candidates.add(
+            `${firstArticle.origin}/${prefix.join('/')}`.replace(/\/$/, '') ||
+              `${firstArticle.origin}/`,
+          );
+        }
+      }
+    }
+    if (!exact.ok && discovery.entryUrls.length) candidates.add(`${original.origin}/`);
+    return [...candidates].map((url) => normalizeUrl(url));
+  }
+
+  private articlesBelongToEntry(entryUrl: string, articleUrls: string[]): boolean {
+    const entry = new URL(entryUrl);
+    const entryPath = entry.pathname.replace(/\/+$/, '') || '/';
+    return articleUrls.some((articleUrl) => {
+      const article = new URL(articleUrl);
+      if (!this.samePublicationHost(entry.hostname, article.hostname)) return false;
+      return (
+        entryPath === '/' ||
+        article.pathname === entryPath ||
+        article.pathname.startsWith(`${entryPath}/`)
+      );
+    });
+  }
+
+  private samePublicationHost(left: string, right: string): boolean {
+    return left.toLowerCase().replace(/^www\./, '') === right.toLowerCase().replace(/^www\./, '');
+  }
+
+  private hostOf(url: string): string {
+    try {
+      return new URL(url).hostname.toLowerCase().replace(/^www\./, '');
+    } catch {
+      return '';
+    }
+  }
+
+  private replacementHistory(
+    proposedConfig: Record<string, unknown> | null,
+    originalProposedUrl: string,
+    canonicalUrl: string,
+    reason: string | null,
+  ): Array<{ from: string; to: string; reason: string }> {
+    const prior = Array.isArray(proposedConfig?.['replacementHistory'])
+      ? proposedConfig['replacementHistory'].filter(
+          (item): item is { from: string; to: string; reason: string } =>
+            !!item &&
+            typeof item === 'object' &&
+            typeof (item as Record<string, unknown>).from === 'string' &&
+            typeof (item as Record<string, unknown>).to === 'string' &&
+            typeof (item as Record<string, unknown>).reason === 'string',
+        )
+      : [];
+    if (!reason || originalProposedUrl === canonicalUrl) return prior;
+    const last = prior[prior.length - 1];
+    if (last?.from === originalProposedUrl && last.to === canonicalUrl) return prior;
+    return [...prior, { from: originalProposedUrl, to: canonicalUrl, reason }];
+  }
+
+  private mergeCandidateProvenance(target: SourceCandidate, duplicate: SourceCandidate): void {
+    const targetConfig = target.proposedConfig ?? {};
+    const duplicateConfig = duplicate.proposedConfig ?? {};
+    const originals = new Set<string>();
+    for (const config of [targetConfig, duplicateConfig]) {
+      const original = config['originalProposedUrl'];
+      if (typeof original === 'string') originals.add(original);
+      const merged = config['mergedOriginalProposedUrls'];
+      if (Array.isArray(merged)) {
+        for (const value of merged) if (typeof value === 'string') originals.add(value);
+      }
+    }
+    const history = this.dedupeReplacementHistory([
+      ...(Array.isArray(targetConfig['replacementHistory'])
+        ? targetConfig['replacementHistory']
+        : []),
+      ...(Array.isArray(duplicateConfig['replacementHistory'])
+        ? duplicateConfig['replacementHistory']
+        : []),
+    ]);
+    target.proposedConfig = {
+      ...targetConfig,
+      ...(originals.size > 0 ? { mergedOriginalProposedUrls: [...originals] } : {}),
+      ...(history.length > 0 ? { replacementHistory: history } : {}),
+    };
+  }
+
+  private async markDuplicateCandidate(
+    duplicate: SourceCandidate,
+    owner: SourceCandidate,
+  ): Promise<void> {
+    duplicate.status = SourceCandidateStatus.REJECTED;
+    duplicate.rejectionCode = SourceCandidateRejectionCode.DUPLICATE;
+    duplicate.validationError = `Canonical candidate ${owner.id} already owns ${owner.normalizedUrl}`;
+    duplicate.activatedSourceId = owner.activatedSourceId;
+    duplicate.proposedConfig = {
+      ...(duplicate.proposedConfig ?? {}),
+      canonicalCandidateId: owner.id,
+      canonicalUrl: owner.normalizedUrl,
+    };
+    await this.candidateRepo.save(duplicate);
+    await this.metricsService.increment('source_candidates_total', {
+      outcome: 'rejected',
+      code: SourceCandidateRejectionCode.DUPLICATE,
+    });
+  }
+
+  private dedupeReplacementHistory(
+    values: unknown[],
+  ): Array<{ from: string; to: string; reason: string }> {
+    const seen = new Set<string>();
+    const result: Array<{ from: string; to: string; reason: string }> = [];
+    for (const value of values) {
+      if (!value || typeof value !== 'object') continue;
+      const item = value as Record<string, unknown>;
+      if (
+        typeof item['from'] !== 'string' ||
+        typeof item['to'] !== 'string' ||
+        typeof item['reason'] !== 'string'
+      )
+        continue;
+      const key = `${item['from']}\u0000${item['to']}\u0000${item['reason']}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      result.push({ from: item['from'], to: item['to'], reason: item['reason'] });
+    }
+    return result;
   }
 
   private async rejectIndividualArticleEntryPoint(
@@ -277,6 +564,8 @@ export class SourceCandidatesService {
     candidate: SourceCandidate,
     verified: VerifiedCandidateLocation,
   ): Promise<SourceCandidate> {
+    candidate.normalizedUrl = verified.canonicalUrl;
+    candidate.domain = this.extractDomain(verified.canonicalUrl);
     const { source } = await this.createCandidateSource(candidate, verified);
     await this.attachCoverage(source.id, candidate);
 
@@ -286,10 +575,37 @@ export class SourceCandidatesService {
     candidate.rejectionCode = null;
     candidate.activatedSourceId = source.id;
     candidate.lastValidatedAt = new Date();
+    const existingConfig = candidate.proposedConfig ?? {};
+    const diagnostics = verified.diagnostics;
+    const histories = this.dedupeReplacementHistory([
+      ...(Array.isArray(existingConfig['replacementHistory'])
+        ? existingConfig['replacementHistory']
+        : []),
+      ...(Array.isArray(diagnostics['replacementHistory'])
+        ? diagnostics['replacementHistory']
+        : []),
+    ]);
+    const mergedOriginals = new Set<string>();
+    for (const config of [existingConfig, diagnostics]) {
+      for (const key of ['originalProposedUrl', 'canonicalUrl']) {
+        const value = config[key];
+        if (typeof value === 'string' && key === 'originalProposedUrl') mergedOriginals.add(value);
+      }
+      const values = config['mergedOriginalProposedUrls'];
+      if (Array.isArray(values)) {
+        for (const value of values) if (typeof value === 'string') mergedOriginals.add(value);
+      }
+    }
     candidate.proposedConfig = {
-      ...(candidate.proposedConfig ?? {}),
+      ...existingConfig,
       verifiedArticleUrls: verified.articleUrls,
       discoveryMethod: verified.discovery.method,
+      ...diagnostics,
+      ...(histories.length > 0 ? { replacementHistory: histories } : {}),
+      ...(mergedOriginals.size > 0 ? { mergedOriginalProposedUrls: [...mergedOriginals] } : {}),
+      ...(typeof existingConfig['originalProposedUrl'] === 'string'
+        ? { originalProposedUrl: existingConfig['originalProposedUrl'] }
+        : {}),
     };
     const saved = await this.candidateRepo.save(candidate);
     await this.metricsService.increment('source_candidates_total', { outcome: 'verified' });

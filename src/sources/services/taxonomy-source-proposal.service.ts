@@ -11,6 +11,7 @@ export interface TaxonomySourceProposal {
   url: string;
   expectedSourceType: SourceType;
   reason: string;
+  breadth: 'broad' | 'specialist';
 }
 
 const MAX_PROPOSALS = 5;
@@ -65,13 +66,16 @@ export class TaxonomySourceProposalService implements OnModuleInit {
         url: stringValue(item.url),
         expectedSourceType: item.expectedSourceType as SourceType,
         reason: stringValue(item.reason),
+        breadth: item.breadth as TaxonomySourceProposal['breadth'],
       }))
       .filter(
         (item) =>
           item.name.length > 0 &&
+          item.reason.length > 0 &&
           /^https?:\/\//i.test(item.url) &&
           !isGithubReleaseFeedUrl(item.url) &&
           !isDisallowedSourcePath(item.url) &&
+          (item.breadth === 'broad' || item.breadth === 'specialist') &&
           Object.values(SourceType).includes(item.expectedSourceType),
       )
       .slice(0, MAX_PROPOSALS);

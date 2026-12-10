@@ -1,7 +1,22 @@
 import { TaxonomySourceProposalService } from './taxonomy-source-proposal.service';
 import { SourceType } from '../entities/source.entity';
+import { readFileSync } from 'fs';
+import * as path from 'path';
 
 describe('TaxonomySourceProposalService', () => {
+  it('keeps the source prompt focused on known publications and broad or specialist coverage', () => {
+    const prompt = readFileSync(
+      path.join(__dirname, '..', 'instructions', 'propose-taxonomy-sources.txt'),
+      'utf8',
+    );
+
+    expect(prompt).toContain('never invent a path');
+    expect(prompt).toContain('Google or Microsoft engineering blogs');
+    expect(prompt).toContain('at most five objects');
+    expect(prompt).toContain('breadth must be "broad" or "specialist"');
+    expect(prompt).toContain('not a requirement that every article');
+  });
+
   it('converts provider authentication errors into BullMQ-safe domain failures', async () => {
     const service = new TaxonomySourceProposalService();
     Object.defineProperty(service, 'openai', {
@@ -41,6 +56,7 @@ describe('TaxonomySourceProposalService', () => {
                   expectedSourceType: SourceType.WEB,
                   streamKey: 'legacy-stream',
                   reason: 'Official project publication',
+                  breadth: 'specialist',
                 },
               ],
             }),
@@ -59,6 +75,7 @@ describe('TaxonomySourceProposalService', () => {
         url: 'https://opentelemetry.io/blog/',
         expectedSourceType: SourceType.WEB,
         reason: 'Official project publication',
+        breadth: 'specialist',
       },
     ]);
   });
@@ -76,18 +93,27 @@ describe('TaxonomySourceProposalService', () => {
                   url: 'https://example.com/feed.xml',
                   expectedSourceType: SourceType.RSS,
                   reason: 'Feed',
+                  breadth: 'broad',
                 },
                 {
                   name: 'Blog',
                   url: 'https://example.com/blog/',
                   expectedSourceType: SourceType.WEB,
                   reason: 'Blog',
+                  breadth: 'specialist',
                 },
                 {
                   name: 'Privacy',
                   url: 'https://example.com/privacy-policy',
                   expectedSourceType: SourceType.WEB,
                   reason: 'Privacy',
+                  breadth: 'specialist',
+                },
+                {
+                  name: 'Missing breadth',
+                  url: 'https://example.com/known-blog/',
+                  expectedSourceType: SourceType.WEB,
+                  reason: 'Missing contract field',
                 },
               ],
             }),
@@ -99,8 +125,8 @@ describe('TaxonomySourceProposalService', () => {
     Object.defineProperty(service, 'prompt', { value: 'prompt' });
 
     await expect(service.propose('OpenTelemetry', 'technology')).resolves.toEqual([
-      expect.objectContaining({ name: 'Feed', expectedSourceType: SourceType.RSS }),
-      expect.objectContaining({ name: 'Blog', expectedSourceType: SourceType.WEB }),
+      expect.objectContaining({ name: 'Feed', expectedSourceType: SourceType.RSS, breadth: 'broad' }),
+      expect.objectContaining({ name: 'Blog', expectedSourceType: SourceType.WEB, breadth: 'specialist' }),
     ]);
   });
 
@@ -116,6 +142,7 @@ describe('TaxonomySourceProposalService', () => {
                 url: `https://example.com/blog/${i}`,
                 expectedSourceType: SourceType.WEB,
                 reason: 'Recurring technical publication',
+                breadth: 'specialist',
               })),
             }),
           },
@@ -141,6 +168,7 @@ describe('TaxonomySourceProposalService', () => {
                   url: 'https://example.com/blog/policy-engineering/',
                   expectedSourceType: SourceType.WEB,
                   reason: 'Technical policy engineering publication',
+                  breadth: 'specialist',
                 },
               ],
             }),
