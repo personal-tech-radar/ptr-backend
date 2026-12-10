@@ -227,6 +227,22 @@ describe('AuthService', () => {
       expect(savedArg.tokenHash).not.toBe(result.refreshToken);
     });
 
+    it('uses the seven-day access-token TTL while keeping refresh tokens at 30 days', async () => {
+      await service.login(mockUser as any);
+
+      expect(mockJwtService.sign).toHaveBeenCalledWith(
+        expect.any(Object),
+        expect.objectContaining({ expiresIn: '7d' }),
+      );
+      const savedRefreshToken = mockRefreshTokenRepo.save.mock.calls[0][0];
+      expect(savedRefreshToken.expiresAt.getTime()).toBeGreaterThan(
+        Date.now() + 29 * 24 * 60 * 60 * 1000,
+      );
+      expect(savedRefreshToken.expiresAt.getTime()).toBeLessThan(
+        Date.now() + 31 * 24 * 60 * 60 * 1000,
+      );
+    });
+
     it('issues tokens before email verification', async () => {
       await expect(service.login({ ...mockUser, emailVerifiedAt: null } as any)).resolves.toEqual(
         expect.objectContaining({ accessToken: 'signed-access-token' }),
