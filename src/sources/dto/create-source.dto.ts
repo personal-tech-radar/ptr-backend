@@ -11,7 +11,7 @@ import {
   Min,
   ValidateNested,
 } from 'class-validator';
-import { SourceType } from '../entities/source.entity';
+import { SourceDirection, SourceRole, SourceType } from '../entities/source.entity';
 import { WebConfigDto } from './web-config.dto';
 
 export class CreateSourceDto {
@@ -26,6 +26,21 @@ export class CreateSourceDto {
   @ApiProperty({ enum: SourceType })
   @IsEnum(SourceType)
   type: SourceType;
+
+  @ApiPropertyOptional({ enum: SourceRole, default: SourceRole.EDITORIAL })
+  @IsEnum(SourceRole)
+  @IsOptional()
+  role?: SourceRole;
+
+  @ApiPropertyOptional({ enum: SourceDirection, isArray: true })
+  @IsEnum(SourceDirection, { each: true })
+  @IsOptional()
+  eligibleDirections?: SourceDirection[];
+
+  @ApiPropertyOptional({ enum: SourceDirection, nullable: true })
+  @IsEnum(SourceDirection)
+  @IsOptional()
+  preferredDirection?: SourceDirection | null;
 
   @ApiPropertyOptional({ default: true })
   @IsBoolean()

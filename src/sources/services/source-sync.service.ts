@@ -6,10 +6,10 @@ import { Repository } from 'typeorm';
 import { LoggingService } from '../../common/logging/logging.service';
 import { fetchAndValidateFeed } from '../../common/util/feed-validator.util';
 import { normalizeUrl } from '../../common/util/url-normalize.util';
-import { isDisallowedSourcePath, isGithubReleaseFeedUrl } from './source-url-policy.util';
+import { isDisallowedSourcePath, isOperationalSourceUrl } from './source-url-policy.util';
 import { UpdateSourceDto } from '../dto/update-source.dto';
 import { SourceCandidate, SourceCandidateStatus } from '../entities/source-candidate.entity';
-import { Source, SourceType } from '../entities/source.entity';
+import { Source, SourceDirection, SourceRole, SourceType } from '../entities/source.entity';
 import { CreateSourceCandidateInput, SourceCandidatesService } from './source-candidates.service';
 import { SourcesService } from './sources.service';
 
@@ -33,6 +33,8 @@ export interface ManifestEntryV2 {
   sourceType?: SourceType;
   trustScore: number;
   enabled: boolean;
+  role?: SourceRole;
+  preferredDirection?: SourceDirection | null;
   discovery: ManifestDiscoveryConfig;
 }
 
@@ -190,6 +192,16 @@ export function validateManifestEntry(entry: ManifestEntryV2): void {
   if (entry.sourceType !== undefined && !Object.values(SourceType).includes(entry.sourceType)) {
     fail(`sourceType "${String(entry.sourceType)}" is not a valid SourceType`);
   }
+  if (entry.role !== undefined && !Object.values(SourceRole).includes(entry.role)) {
+    fail(`role "${String(entry.role)}" is not a valid SourceRole`);
+  }
+  if (
+    entry.preferredDirection !== undefined &&
+    entry.preferredDirection !== null &&
+    !Object.values(SourceDirection).includes(entry.preferredDirection)
+  ) {
+    fail(`preferredDirection "${String(entry.preferredDirection)}" is not a valid SourceDirection`);
+  }
 }
 
 /**
@@ -271,9 +283,6 @@ export class SourceSyncService {
     summary: SyncSummary,
   ): Promise<void> {
     validateManifestEntry(entry);
-    if (isGithubReleaseFeedUrl(entry.seedUrl)) {
-      throw new BadRequestException('GitHub Releases are not supported as manifest sources');
-    }
     if (isDisallowedSourcePath(entry.seedUrl)) {
       throw new BadRequestException(
         'Legal, agreement, privacy, policy, and cookie pages are not supported as manifest sources',
@@ -312,6 +321,12 @@ export class SourceSyncService {
       name: entry.name,
       url: entry.seedUrl,
     };
+    const role =
+      entry.role ?? (isOperationalSourceUrl(entry.seedUrl) ? SourceRole.OPERATIONAL : undefined);
+    if (role) updateDto.role = role;
+    if (role === SourceRole.OPERATIONAL) updateDto.eligibleDirections = [SourceDirection.PROTECT];
+    if (entry.preferredDirection !== undefined)
+      updateDto.preferredDirection = entry.preferredDirection;
     if (force) {
       updateDto.enabled = entry.enabled;
       updateDto.trustScore = entry.trustScore;
@@ -343,6 +358,15 @@ export class SourceSyncService {
       type: entry.sourceType ?? this.sniffFeedType(validation.rawText),
       enabled: entry.enabled,
       trustScore: entry.trustScore,
+      role:
+        entry.role ?? (isOperationalSourceUrl(entry.seedUrl) ? SourceRole.OPERATIONAL : undefined),
+      preferredDirection: entry.preferredDirection,
+      eligibleDirections:
+        (entry.role ??
+          (isOperationalSourceUrl(entry.seedUrl) ? SourceRole.OPERATIONAL : undefined)) ===
+        SourceRole.OPERATIONAL
+          ? [SourceDirection.PROTECT]
+          : undefined,
     });
     return { ok: true };
   }
@@ -361,6 +385,16 @@ export class SourceSyncService {
         type: entry.sourceType ?? this.sniffFeedType(feedValidation.rawText),
         enabled: entry.enabled,
         trustScore: entry.trustScore,
+        role:
+          entry.role ??
+          (isOperationalSourceUrl(entry.seedUrl) ? SourceRole.OPERATIONAL : undefined),
+        preferredDirection: entry.preferredDirection,
+        eligibleDirections:
+          (entry.role ??
+            (isOperationalSourceUrl(entry.seedUrl) ? SourceRole.OPERATIONAL : undefined)) ===
+          SourceRole.OPERATIONAL
+            ? [SourceDirection.PROTECT]
+            : undefined,
       });
       return { ok: true };
     }
@@ -384,6 +418,16 @@ export class SourceSyncService {
         type: SourceType.WEB,
         enabled: entry.enabled,
         trustScore: entry.trustScore,
+        role:
+          entry.role ??
+          (isOperationalSourceUrl(entry.seedUrl) ? SourceRole.OPERATIONAL : undefined),
+        preferredDirection: entry.preferredDirection,
+        eligibleDirections:
+          (entry.role ??
+            (isOperationalSourceUrl(entry.seedUrl) ? SourceRole.OPERATIONAL : undefined)) ===
+          SourceRole.OPERATIONAL
+            ? [SourceDirection.PROTECT]
+            : undefined,
         webConfig: {
           entryUrls: entry.discovery.entryUrls?.length
             ? entry.discovery.entryUrls
@@ -419,7 +463,21 @@ export class SourceSyncService {
       proposedConfig: {
         name: entry.name,
         discoveryMode: entry.discovery.mode,
+        ...(entry.role
+          ? { role: entry.role }
+          : isOperationalSourceUrl(entry.seedUrl)
+            ? { role: SourceRole.OPERATIONAL }
+            : {}),
       },
+      role:
+        entry.role ?? (isOperationalSourceUrl(entry.seedUrl) ? SourceRole.OPERATIONAL : undefined),
+      preferredDirection: entry.preferredDirection,
+      eligibleDirections:
+        (entry.role ??
+          (isOperationalSourceUrl(entry.seedUrl) ? SourceRole.OPERATIONAL : undefined)) ===
+        SourceRole.OPERATIONAL
+          ? [SourceDirection.PROTECT]
+          : undefined,
     };
     const candidate = await this.sourceCandidatesService.create(input);
     await this.sourceCandidateRepo.update(candidate.id, {

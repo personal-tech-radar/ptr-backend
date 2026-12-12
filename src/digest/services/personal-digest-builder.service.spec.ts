@@ -2,6 +2,7 @@
 import { DigestDirection } from '../entities/digest-item.entity';
 import { DigestStatus, DigestType } from '../entities/digest.entity';
 import { PersonalDigestBuilderService } from './personal-digest-builder.service';
+import { SourceDirection, SourceRole } from '../../sources/entities/source.entity';
 
 describe('PersonalDigestBuilderService', () => {
   const qb = {
@@ -165,6 +166,40 @@ describe('PersonalDigestBuilderService', () => {
       'user',
     );
     expect(selected[0].direction).toBe(DigestDirection.DISCOVER);
+  });
+
+  it('rejects Discover for operational sources before applying permissive direction eligibility', async () => {
+    (service as any).technologyInterestQueryService.findSelectedByUser.mockResolvedValue([]);
+    (service as any).aiDigestService.classifyDirection = jest.fn().mockResolvedValue({
+      discoverFit: true,
+      protectFit: false,
+      protectEvidence: [],
+      preferredDirection: DigestDirection.DISCOVER,
+    });
+
+    const selected = await (service as any).selectDaily(
+      [
+        {
+          candidate: {
+            analysis: {
+              articleId: 'operational-discover',
+              article: {
+                sourceId: 'operational-source',
+                source: {
+                  role: SourceRole.OPERATIONAL,
+                  eligibleDirections: [SourceDirection.DISCOVER, SourceDirection.PROTECT],
+                },
+              },
+            },
+          },
+          result: { score: 99 },
+        },
+      ],
+      3,
+      'user',
+    );
+
+    expect(selected).toEqual([]);
   });
 
   it('skips an article whose fresh classification fits neither section', async () => {

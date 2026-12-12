@@ -11,7 +11,6 @@ import { QueueService } from '../../queue/services/queue.service';
 import { WebSourceFetcherService } from './web-source-fetcher.service';
 import { MetricsService } from '../../common/metrics/metrics.service';
 import { parsePublicationDate } from '../../common/util/publication-date.util';
-import { isGithubReleaseFeedUrl } from '../../sources/services/source-url-policy.util';
 import { HttpService } from '../../common/http/http.service';
 import {
   ContentExtractionService,
@@ -59,9 +58,6 @@ export class FeedFetcherService {
 
   async fetchSource(sourceId: string): Promise<void> {
     const source = await this.sourcesService.findOne(sourceId);
-    if (isGithubReleaseFeedUrl(source.url)) {
-      throw new Error('GitHub Releases are not supported as ingestible sources');
-    }
     if (
       source.type !== SourceType.RSS &&
       source.type !== SourceType.ATOM &&
@@ -121,7 +117,9 @@ export class FeedFetcherService {
     let publishedAt = parsePublicationDate(item.isoDate ?? item.pubDate);
     let summaryFromFeed = (item as any).summary ?? item.contentSnippet ?? null;
     let rawContent = (item as any)['content:encoded'] ?? item.content ?? null;
-    let contentExtractionMethod: import('../../articles/entities/article.entity').ContentExtractionMethod | undefined;
+    let contentExtractionMethod:
+      | import('../../articles/entities/article.entity').ContentExtractionMethod
+      | undefined;
 
     // RSS descriptions are frequently only teasers. Enrich them from the canonical article
     // page, but keep the feed payload intact when the page is unavailable or non-substantive.
@@ -187,7 +185,10 @@ export class FeedFetcherService {
   }
 
   private needsCanonicalEnrichment(summary: string | null, rawContent: string | null): boolean {
-    const length = Math.max(summary?.replace(/<[^>]+>/g, ' ').trim().length ?? 0, rawContent?.replace(/<[^>]+>/g, ' ').trim().length ?? 0);
+    const length = Math.max(
+      summary?.replace(/<[^>]+>/g, ' ').trim().length ?? 0,
+      rawContent?.replace(/<[^>]+>/g, ' ').trim().length ?? 0,
+    );
     return length < MIN_SUBSTANTIVE_CONTENT_LENGTH;
   }
 }

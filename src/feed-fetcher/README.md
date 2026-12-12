@@ -19,3 +19,7 @@ with ingestion time. Undated or stale web publications are retained but are not 
 Only one ingestion job runs per source, internal HTTP retries count as one logical attempt, and a
 successful attempt resets source health. Add protocols to the existing coordinator rather than
 creating a parallel ingestion path.
+
+Official GitHub Releases and advisory/vulnerability sources use the same RSS/Atom or web ingestion path as
+editorial sources. Their articles are analyzed normally and are restricted to Protect by source role; release
+notes from ordinary editorial sources are not eligible for Discover.

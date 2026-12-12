@@ -7,7 +7,7 @@ import {
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm';
-import { SourceType } from './source.entity';
+import { SourceDirection, SourceRole, SourceType } from './source.entity';
 import { Source } from './source.entity';
 import { User } from '../../users/entities/user.entity';
 import { TechnologyInterest } from '../../taxonomy/entities/technology-interest.entity';
@@ -80,6 +80,15 @@ export class SourceCandidate {
 
   @Column({ type: 'enum', enum: SourceType, nullable: true, default: null })
   expectedSourceType: SourceType | null;
+
+  @Column({ type: 'enum', enum: SourceRole, default: SourceRole.EDITORIAL })
+  role: SourceRole;
+
+  @Column({ type: 'jsonb', default: () => '\'["discover","protect"]\'' })
+  eligibleDirections: SourceDirection[];
+
+  @Column({ type: 'enum', enum: SourceDirection, nullable: true, default: null })
+  preferredDirection: SourceDirection | null;
 
   @Column({ type: 'text', nullable: true, default: null })
   relevanceReason: string | null;

@@ -2,9 +2,9 @@ import { Injectable, OnModuleInit } from '@nestjs/common';
 import { readFileSync } from 'fs';
 import OpenAI from 'openai';
 import * as path from 'path';
-import { SourceType } from '../entities/source.entity';
+import { SourceRole, SourceType } from '../entities/source.entity';
 import { SanitizedProviderError } from '../../common/error/sanitized-provider.error';
-import { isDisallowedSourcePath, isGithubReleaseFeedUrl } from './source-url-policy.util';
+import { isDisallowedSourcePath, isOperationalSourceUrl } from './source-url-policy.util';
 
 export interface TaxonomySourceProposal {
   name: string;
@@ -12,6 +12,7 @@ export interface TaxonomySourceProposal {
   expectedSourceType: SourceType;
   reason: string;
   breadth: 'broad' | 'specialist';
+  role?: SourceRole;
 }
 
 const MAX_PROPOSALS = 5;
@@ -22,12 +23,19 @@ const stringValue = (value: unknown, fallback = ''): string =>
 @Injectable()
 export class TaxonomySourceProposalService implements OnModuleInit {
   private openai: OpenAI;
+  private technologyPrompt = '';
+  private interestPrompt = '';
+  // Kept as a testable compatibility seam for callers that inject a prompt directly.
   private prompt = '';
 
   onModuleInit(): void {
     this.openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
-    this.prompt = readFileSync(
+    this.interestPrompt = readFileSync(
       path.join(__dirname, '..', 'instructions', 'propose-taxonomy-sources.txt'),
+      'utf8',
+    );
+    this.technologyPrompt = readFileSync(
+      path.join(__dirname, '..', 'instructions', 'propose-technology-sources.txt'),
       'utf8',
     );
   }
@@ -38,7 +46,12 @@ export class TaxonomySourceProposalService implements OnModuleInit {
       response = await this.openai.chat.completions.create({
         model: process.env.OPENAI_MODEL || 'gpt-4o-mini',
         messages: [
-          { role: 'system', content: this.prompt },
+          {
+            role: 'system',
+            content:
+              this.prompt ||
+              (taxonomyKind === 'technology' ? this.technologyPrompt : this.interestPrompt),
+          },
           {
             role: 'user',
             content: `Kind: ${taxonomyKind}\nName: ${taxonomyName}`,
@@ -67,13 +80,17 @@ export class TaxonomySourceProposalService implements OnModuleInit {
         expectedSourceType: item.expectedSourceType as SourceType,
         reason: stringValue(item.reason),
         breadth: item.breadth as TaxonomySourceProposal['breadth'],
+        ...(Object.values(SourceRole).includes(item.role as SourceRole)
+          ? { role: item.role as SourceRole }
+          : isOperationalSourceUrl(stringValue(item.url))
+            ? { role: SourceRole.OPERATIONAL }
+            : {}),
       }))
       .filter(
         (item) =>
           item.name.length > 0 &&
           item.reason.length > 0 &&
           /^https?:\/\//i.test(item.url) &&
-          !isGithubReleaseFeedUrl(item.url) &&
           !isDisallowedSourcePath(item.url) &&
           (item.breadth === 'broad' || item.breadth === 'specialist') &&
           Object.values(SourceType).includes(item.expectedSourceType),

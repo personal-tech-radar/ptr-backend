@@ -13,6 +13,17 @@ export enum SourceType {
   WEB = 'web',
 }
 
+export enum SourceRole {
+  EDITORIAL = 'editorial',
+  SPECIALIST = 'specialist',
+  OPERATIONAL = 'operational',
+}
+
+export enum SourceDirection {
+  DISCOVER = 'discover',
+  PROTECT = 'protect',
+}
+
 export enum SourceStatus {
   CANDIDATE = 'candidate',
   ACTIVE = 'active',
@@ -38,6 +49,17 @@ export class Source {
 
   @Column({ type: 'enum', enum: SourceType })
   type: SourceType;
+
+  // Role controls the default digest direction for machine-oriented sources.
+  @Column({ type: 'enum', enum: SourceRole, default: SourceRole.EDITORIAL })
+  role: SourceRole;
+
+  @Column({ type: 'jsonb', default: () => '\'["discover","protect"]\'' })
+  eligibleDirections: SourceDirection[];
+
+  // Preference guides direction selection without excluding the other eligible direction.
+  @Column({ type: 'enum', enum: SourceDirection, nullable: true, default: null })
+  preferredDirection: SourceDirection | null;
 
   @Column({ default: true })
   enabled: boolean;

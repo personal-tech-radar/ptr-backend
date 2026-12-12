@@ -7,7 +7,7 @@ import {
   SourceCandidateStatus,
   SourceDiscoveryOrigin,
 } from '../entities/source-candidate.entity';
-import { SourceStatus, SourceType } from '../entities/source.entity';
+import { SourceDirection, SourceRole, SourceStatus, SourceType } from '../entities/source.entity';
 import { WebDiscoveryMethod } from '../entities/web-source-config.entity';
 import { SourceCandidatesService } from './source-candidates.service';
 
@@ -446,6 +446,27 @@ describe('SourceCandidatesService', () => {
     expect(discoveryService.discoverEntryPoints).not.toHaveBeenCalled();
     expect(httpService.request).not.toHaveBeenCalled();
     expect(candidateRepo.create).not.toHaveBeenCalled();
+  });
+
+  it('accepts an explicitly operational GitHub Releases feed without editorial article sampling', async () => {
+    discoveryService.discoverEntryPoints.mockResolvedValueOnce({
+      success: true,
+      method: WebDiscoveryMethod.ATOM,
+      feedUrl: 'https://github.com/nestjs/nest/releases.atom',
+      entryUrls: ['https://github.com/nestjs/nest/releases/tag/v11.0.0'],
+    });
+    const result = await service.verifyAndPersist({
+      url: 'https://github.com/nestjs/nest/releases.atom',
+      role: SourceRole.OPERATIONAL,
+      eligibleDirections: [SourceDirection.PROTECT],
+    });
+
+    expect(result).toMatchObject({
+      status: SourceCandidateStatus.VERIFIED,
+      role: SourceRole.OPERATIONAL,
+      eligibleDirections: [SourceDirection.PROTECT],
+    });
+    expect(extractionService.extract).not.toHaveBeenCalled();
   });
 
   it.each([

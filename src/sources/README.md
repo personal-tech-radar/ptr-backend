@@ -68,3 +68,11 @@ source's maturity/health and the same progress without treating candidate status
 The `VerifyTaxonomySourceCandidates` migration rollback is deliberately fail-fast when taxonomy-only
 coverage rows exist. It does not delete those rows; archive or migrate them before retrying a
 rollback in a controlled maintenance window.
+
+Technology discovery may also propose operational sources such as official GitHub Releases and recurring
+security/advisory or vulnerability listings. These remain ordinary RSS/Atom/web sources at the transport
+boundary, but are persisted with `role: operational` and `eligibleDirections: ["protect"]`; specialist
+vulnerability publications use `role: specialist`, remain eligible for both directions, and carry a
+Protect preference. Editorial
+sources default to both Discover and Protect. Direct article URLs and legal/policy destinations remain
+rejected.

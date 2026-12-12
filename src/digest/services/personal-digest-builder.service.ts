@@ -22,7 +22,9 @@ import {
 import { SourceIngestionAttempt } from '../../sources/entities/source-ingestion-attempt.entity';
 import {
   Source,
+  SourceDirection,
   SourceMaturity,
+  SourceRole,
   SourceStatus,
   SourceType,
 } from '../../sources/entities/source.entity';
@@ -361,7 +363,6 @@ export class PersonalDigestBuilderService {
       .andWhere('source.type IN (:...sourceTypes)', {
         sourceTypes: [SourceType.RSS, SourceType.ATOM, SourceType.WEB],
       })
-      .andWhere("source.url NOT ILIKE '%github.com/%/releases%'")
       .andWhere('article.deletedAt IS NULL AND source.deletedAt IS NULL')
       .getMany();
   }
@@ -444,12 +445,45 @@ export class PersonalDigestBuilderService {
           technologies,
         ),
       );
-      if (!classification.discoverFit && !classification.protectFit) continue;
+      const source = item.candidate.analysis.article.source;
+      const eligible = (direction: DigestDirection): boolean => {
+        // Operational sources and release-only material are Protect-only, regardless of any
+        // stale or permissive eligibleDirections value persisted on the source row.
+        if (
+          direction === DigestDirection.DISCOVER &&
+          (source?.role === SourceRole.OPERATIONAL ||
+            item.candidate.analysis.materialType === ArticleMaterialType.RELEASE_NOTES ||
+            item.candidate.analysis.releaseData != null)
+        ) {
+          return false;
+        }
+        const configured = source?.eligibleDirections;
+        if (Array.isArray(configured) && configured.length > 0) {
+          return configured.includes(direction as unknown as SourceDirection);
+        }
+        if (source?.role === SourceRole.OPERATIONAL) return direction === DigestDirection.PROTECT;
+        return true;
+      };
+      if (
+        (!classification.discoverFit || !eligible(DigestDirection.DISCOVER)) &&
+        (!classification.protectFit || !eligible(DigestDirection.PROTECT))
+      )
+        continue;
+      const preferred = source?.preferredDirection
+        ? (source.preferredDirection as unknown as DigestDirection)
+        : classification.preferredDirection;
       const direction =
-        classification.preferredDirection ??
-        (existing?.direction && this.fitsDirection(classification, existing.direction)
-          ? existing.direction
-          : null);
+        preferred && this.fitsDirection(classification, preferred) && eligible(preferred)
+          ? preferred
+          : existing?.direction &&
+              this.fitsDirection(classification, existing.direction) &&
+              eligible(existing.direction)
+            ? existing.direction
+            : classification.protectFit && eligible(DigestDirection.PROTECT)
+              ? DigestDirection.PROTECT
+              : classification.discoverFit && eligible(DigestDirection.DISCOVER)
+                ? DigestDirection.DISCOVER
+                : null;
       if (!direction) continue;
       if (this.directionRepo && (!existing || existing.direction !== direction)) {
         await this.directionRepo.save(

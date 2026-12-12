@@ -1,5 +1,5 @@
 import { TaxonomySourceProposalService } from './taxonomy-source-proposal.service';
-import { SourceType } from '../entities/source.entity';
+import { SourceRole, SourceType } from '../entities/source.entity';
 import { readFileSync } from 'fs';
 import * as path from 'path';
 
@@ -11,10 +11,62 @@ describe('TaxonomySourceProposalService', () => {
     );
 
     expect(prompt).toContain('never invent a path');
-    expect(prompt).toContain('Google or Microsoft engineering blogs');
+    expect(prompt).toContain('broad technical blogs');
     expect(prompt).toContain('at most five objects');
-    expect(prompt).toContain('breadth must be "broad" or "specialist"');
+    expect(prompt).toContain('breadth must be "broad" or');
+    expect(prompt).toContain('"specialist", role must be "editorial" only');
     expect(prompt).toContain('not a requirement that every article');
+    expect(prompt).toContain('role must be "editorial" only');
+    expect(prompt).toContain('do not propose security-section URLs');
+    expect(prompt).toContain('vulnerability or');
+    expect(prompt).toContain('advisory publications');
+    expect(prompt).toContain('release feeds');
+    expect(prompt).not.toContain('specialist security or IT technology journalism');
+  });
+
+  it('keeps technology discovery roles split between operational advisories and specialist journalism', () => {
+    const prompt = readFileSync(
+      path.join(__dirname, '..', 'instructions', 'propose-technology-sources.txt'),
+      'utf8',
+    );
+
+    expect(prompt).toContain('independent vulnerability-specialist journalism and blogs');
+    expect(prompt).toContain('role specialist');
+    expect(prompt).toContain('dual-use');
+    expect(prompt).toContain('Official security advisories');
+    expect(prompt).toContain('role operational and are Protect-only');
+    expect(prompt).toContain('GitHub Releases feeds');
+    expect(prompt).toContain('must never be treated as Discover content');
+  });
+
+  it('preserves the specialist role for dual-use vulnerability publications', async () => {
+    const service = new TaxonomySourceProposalService();
+    const create = jest.fn().mockResolvedValue({
+      choices: [
+        {
+          message: {
+            content: JSON.stringify({
+              candidates: [
+                {
+                  name: 'CISA Advisories',
+                  url: 'https://www.cisa.gov/news-events/cybersecurity-advisories',
+                  expectedSourceType: SourceType.WEB,
+                  reason: 'Recurring vulnerability publications',
+                  breadth: 'specialist',
+                  role: SourceRole.SPECIALIST,
+                },
+              ],
+            }),
+          },
+        },
+      ],
+    });
+    Object.defineProperty(service, 'openai', { value: { chat: { completions: { create } } } });
+    Object.defineProperty(service, 'prompt', { value: 'prompt' });
+
+    await expect(service.propose('OpenSSL', 'technology')).resolves.toEqual([
+      expect.objectContaining({ role: SourceRole.SPECIALIST }),
+    ]);
   });
 
   it('converts provider authentication errors into BullMQ-safe domain failures', async () => {
@@ -125,8 +177,16 @@ describe('TaxonomySourceProposalService', () => {
     Object.defineProperty(service, 'prompt', { value: 'prompt' });
 
     await expect(service.propose('OpenTelemetry', 'technology')).resolves.toEqual([
-      expect.objectContaining({ name: 'Feed', expectedSourceType: SourceType.RSS, breadth: 'broad' }),
-      expect.objectContaining({ name: 'Blog', expectedSourceType: SourceType.WEB, breadth: 'specialist' }),
+      expect.objectContaining({
+        name: 'Feed',
+        expectedSourceType: SourceType.RSS,
+        breadth: 'broad',
+      }),
+      expect.objectContaining({
+        name: 'Blog',
+        expectedSourceType: SourceType.WEB,
+        breadth: 'specialist',
+      }),
     ]);
   });
 

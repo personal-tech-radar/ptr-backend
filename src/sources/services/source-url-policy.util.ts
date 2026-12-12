@@ -12,6 +12,18 @@ export function isGithubReleaseFeedUrl(value: string): boolean {
   }
 }
 
+export function isOperationalSourceUrl(value: string): boolean {
+  if (isGithubReleaseFeedUrl(value)) return true;
+  try {
+    const path = new URL(value).pathname.toLowerCase();
+    return /\/(?:security\/advisories|security-advisories|advisories|vulnerabilities)(?:\/|$)/u.test(
+      path,
+    );
+  } catch {
+    return false;
+  }
+}
+
 const LEGAL_PATH_PREFIXES = new Set([
   'term',
   'terms',

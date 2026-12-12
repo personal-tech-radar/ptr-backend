@@ -12,7 +12,6 @@ import { TechnologyInterestResolverService } from '../../taxonomy/services/techn
 import { TechnologyInterestKind } from '../../taxonomy/entities/technology-interest.entity';
 import { TechnologyInterestQueryService } from '../../taxonomy/services/technology-interest-query.service';
 import { MetricsService } from '../../common/metrics/metrics.service';
-import { isGithubReleaseFeedUrl } from '../../sources/services/source-url-policy.util';
 import {
   ArticleAnalysis,
   ArticleComplexityLevel,
@@ -98,23 +97,13 @@ export class AiAnalysisService implements OnModuleInit {
   async analyzeArticle(articleId: string): Promise<void> {
     const article = await this.articlesService.findOne(articleId);
 
-    if (isGithubReleaseFeedUrl(article.source?.url ?? '')) {
-      this.logger.info('GitHub Releases article excluded from analysis', { articleId });
-      await this.articlesService.updateStatus(articleId, ArticleStatus.SKIPPED);
-      return;
-    }
-
     const skipReason = getArticleSkipReason(article.publishedAt);
     if (skipReason) {
       this.logger.info('Article outside analysis window, skipping', {
         articleId,
         publishedAt: article.publishedAt,
       });
-      await this.articlesService.updateStatus(
-        articleId,
-        ArticleStatus.SKIPPED,
-        skipReason,
-      );
+      await this.articlesService.updateStatus(articleId, ArticleStatus.SKIPPED, skipReason);
       return;
     }
 

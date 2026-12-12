@@ -16,6 +16,7 @@ import { TechnologyInterest, TechnologyInterestKind } from '../entities/technolo
 import { SourceCandidatesService } from '../../sources/services/source-candidates.service';
 import { TaxonomySourceProposalService } from '../../sources/services/taxonomy-source-proposal.service';
 import { SourceDiscoveryOrigin } from '../../sources/entities/source-candidate.entity';
+import { SourceDirection, SourceRole } from '../../sources/entities/source.entity';
 import { MetricsService } from '../../common/metrics/metrics.service';
 import { SanitizedProviderError } from '../../common/error/sanitized-provider.error';
 import { sanitizeLogText } from '../../common/logging/logging.service';
@@ -82,6 +83,10 @@ export class TaxonomySourceDiscoveryProcessor extends WorkerHost {
             technologyInterestId: taxonomy.id,
             proposedName: proposal.name,
             expectedSourceType: proposal.expectedSourceType,
+            ...(proposal.role ? { role: proposal.role } : {}),
+            ...(proposal.role === SourceRole.SPECIALIST || proposal.role === SourceRole.OPERATIONAL
+              ? { preferredDirection: SourceDirection.PROTECT }
+              : {}),
             relevanceReason: proposal.reason,
           });
         } catch (error) {

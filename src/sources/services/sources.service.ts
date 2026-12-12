@@ -8,12 +8,22 @@ import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { DataSource, In, LessThan, Not, Repository } from 'typeorm';
 import { LoggingService } from '../../common/logging/logging.service';
 import { fetchAndValidateFeed } from '../../common/util/feed-validator.util';
-import { isDisallowedSourcePath, isGithubReleaseFeedUrl } from './source-url-policy.util';
+import {
+  isDisallowedSourcePath,
+  isGithubReleaseFeedUrl,
+  isOperationalSourceUrl,
+} from './source-url-policy.util';
 import { PaginatedResponseDto } from '../../common/dto/paginated-response.dto';
 import { CreateSourceDto } from '../dto/create-source.dto';
 import { QuerySourceDto } from '../dto/query-source.dto';
 import { UpdateSourceDto } from '../dto/update-source.dto';
-import { Source, SourceStatus, SourceType } from '../entities/source.entity';
+import {
+  Source,
+  SourceDirection,
+  SourceRole,
+  SourceStatus,
+  SourceType,
+} from '../entities/source.entity';
 import { SourceIngestionAttempt } from '../entities/source-ingestion-attempt.entity';
 import { MetricsService } from '../../common/metrics/metrics.service';
 import { DiscoveryQuotaRecord } from '../entities/discovery-quota-record.entity';
@@ -64,7 +74,7 @@ export class SourcesService {
   ) {}
 
   async create(dto: CreateSourceDto): Promise<SourceWithWebConfig> {
-    this.rejectGithubReleaseUrl(dto.url);
+    this.rejectGithubReleaseUrl(dto.url, dto.role);
     this.rejectDisallowedSourcePath(dto.url);
     const existing = await this.sourceRepo.findOne({ where: { url: dto.url } });
     if (existing) {
@@ -83,7 +93,7 @@ export class SourcesService {
   }
 
   async createOrReuse(dto: CreateSourceDto): Promise<SourceWithWebConfig> {
-    this.rejectGithubReleaseUrl(dto.url);
+    this.rejectGithubReleaseUrl(dto.url, dto.role);
     this.rejectDisallowedSourcePath(dto.url);
     const existing = await this.sourceIdentityService.findEquivalent(dto.url);
     if (existing) return existing;
@@ -203,8 +213,29 @@ export class SourcesService {
   }
 
   private toSourceFields(dto: CreateSourceDto): Omit<CreateSourceDto, 'webConfig'> {
-    const { name, url, type, enabled, trustScore } = dto;
-    return { name, url, type, enabled, trustScore };
+    const { name, url, type, enabled, trustScore, preferredDirection } = dto;
+    const role =
+      dto.role ?? (isOperationalSourceUrl(url) ? SourceRole.OPERATIONAL : SourceRole.EDITORIAL);
+    const eligibleDirections =
+      dto.eligibleDirections ??
+      (role === SourceRole.OPERATIONAL
+        ? [SourceDirection.PROTECT]
+        : [SourceDirection.DISCOVER, SourceDirection.PROTECT]);
+    const resolvedPreferredDirection =
+      preferredDirection ??
+      (role === SourceRole.OPERATIONAL || role === SourceRole.SPECIALIST
+        ? SourceDirection.PROTECT
+        : null);
+    return {
+      name,
+      url,
+      type,
+      enabled,
+      trustScore,
+      role,
+      eligibleDirections,
+      preferredDirection: resolvedPreferredDirection,
+    } as Omit<CreateSourceDto, 'webConfig'>;
   }
 
   private async validateFeedUrl(url: string): Promise<void> {
@@ -228,8 +259,8 @@ export class SourcesService {
     throw new BadRequestException(result.message);
   }
 
-  private rejectGithubReleaseUrl(url: string): void {
-    if (isGithubReleaseFeedUrl(url)) {
+  private rejectGithubReleaseUrl(url: string, role?: SourceRole): void {
+    if (isGithubReleaseFeedUrl(url) && role !== SourceRole.OPERATIONAL) {
       throw new BadRequestException('GitHub Releases are not supported as sources');
     }
   }
@@ -485,7 +516,7 @@ export class SourcesService {
 
   async retryValidation(id: string): Promise<SourceWithWebConfig> {
     const source = await this.findOne(id);
-    this.rejectGithubReleaseUrl(source.url);
+    this.rejectGithubReleaseUrl(source.url, source.role);
     if (source.type === SourceType.WEB) {
       const result = await this.sourceDiscoveryService.discoverEntryPoints(
         source.url,

@@ -5,7 +5,12 @@ import {
   SourceCandidateStatus,
   SourceDiscoveryOrigin,
 } from '../entities/source-candidate.entity';
-import { SourceMaturity, SourceStatus } from '../entities/source.entity';
+import {
+  SourceDirection,
+  SourceMaturity,
+  SourceRole,
+  SourceStatus,
+} from '../entities/source.entity';
 
 export class SourceCandidateResponseDto {
   @ApiProperty()
@@ -34,6 +39,15 @@ export class SourceCandidateResponseDto {
 
   @ApiPropertyOptional()
   relevanceReason: string | null;
+
+  @ApiProperty({ enum: SourceRole })
+  role: SourceRole;
+
+  @ApiProperty({ enum: SourceDirection, isArray: true })
+  eligibleDirections: SourceDirection[];
+
+  @ApiPropertyOptional({ enum: SourceDirection, nullable: true })
+  preferredDirection: SourceDirection | null;
 
   @ApiProperty({ enum: SourceCandidateStatus })
   status: SourceCandidateStatus;
@@ -89,6 +103,9 @@ export function toSourceCandidateResponseDto(
   dto.technologyInterestName = candidate.technologyInterest?.name ?? null;
   dto.proposedName = candidate.proposedName;
   dto.relevanceReason = candidate.relevanceReason;
+  dto.role = candidate.role;
+  dto.eligibleDirections = candidate.eligibleDirections;
+  dto.preferredDirection = candidate.preferredDirection;
   dto.status = candidate.status;
   dto.detectedType = candidate.detectedType;
   dto.proposedConfig = candidate.proposedConfig;

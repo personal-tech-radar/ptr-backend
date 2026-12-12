@@ -5,7 +5,11 @@ import { validate as uuidValidate } from 'uuid';
 import { LoggingService } from '../../common/logging/logging.service';
 import { HttpService } from '../../common/http/http.service';
 import { normalizeUrl } from '../../common/util/url-normalize.util';
-import { isDisallowedSourcePath, isGithubReleaseFeedUrl } from './source-url-policy.util';
+import {
+  isDisallowedSourcePath,
+  isGithubReleaseFeedUrl,
+  isOperationalSourceUrl,
+} from './source-url-policy.util';
 import { MetricsService } from '../../common/metrics/metrics.service';
 import {
   SourceCandidate,
@@ -14,7 +18,14 @@ import {
   SourceCandidateStatus,
   SourceDiscoveryOrigin,
 } from '../entities/source-candidate.entity';
-import { Source, SourceMaturity, SourceStatus, SourceType } from '../entities/source.entity';
+import {
+  Source,
+  SourceDirection,
+  SourceMaturity,
+  SourceRole,
+  SourceStatus,
+  SourceType,
+} from '../entities/source.entity';
 import { SourceCoverage } from '../entities/source-coverage.entity';
 import { WebDiscoveryMethod, WebSourceConfig } from '../entities/web-source-config.entity';
 import { ContentExtractionService } from './content-extraction.service';
@@ -22,6 +33,12 @@ import { DiscoveryResult, SourceDiscoveryService } from './source-discovery.serv
 import { SourceIdentityService } from './source-identity.service';
 
 const CANDIDATE_SAMPLE_SIZE = 5;
+
+function inputRoleFromConfig(config: Record<string, unknown> | null): SourceRole | null {
+  return Object.values(SourceRole).includes(config?.['role'] as SourceRole)
+    ? (config?.['role'] as SourceRole)
+    : null;
+}
 
 export interface CreateSourceCandidateInput {
   url: string;
@@ -33,6 +50,9 @@ export interface CreateSourceCandidateInput {
   expectedSourceType?: SourceType | null;
   relevanceReason?: string | null;
   proposedConfig?: Record<string, unknown> | null;
+  role?: SourceRole;
+  eligibleDirections?: SourceDirection[];
+  preferredDirection?: SourceDirection | null;
 }
 
 interface VerifiedCandidateLocation {
@@ -81,6 +101,11 @@ export class SourceCandidatesService {
       if (input.expectedSourceType !== undefined)
         existing.expectedSourceType = input.expectedSourceType;
       if (input.relevanceReason !== undefined) existing.relevanceReason = input.relevanceReason;
+      if (input.role !== undefined) existing.role = input.role;
+      if (input.eligibleDirections !== undefined)
+        existing.eligibleDirections = input.eligibleDirections;
+      if (input.preferredDirection !== undefined)
+        existing.preferredDirection = input.preferredDirection;
       return existing;
     }
 
@@ -95,6 +120,19 @@ export class SourceCandidatesService {
       expectedSourceType: input.expectedSourceType ?? null,
       relevanceReason: input.relevanceReason ?? null,
       proposedConfig: input.proposedConfig ?? null,
+      role:
+        input.role ??
+        (isOperationalSourceUrl(normalizedUrl) ? SourceRole.OPERATIONAL : SourceRole.EDITORIAL),
+      eligibleDirections:
+        input.eligibleDirections ??
+        (isOperationalSourceUrl(normalizedUrl)
+          ? [SourceDirection.PROTECT]
+          : [SourceDirection.DISCOVER, SourceDirection.PROTECT]),
+      preferredDirection:
+        input.preferredDirection ??
+        (input.role === SourceRole.OPERATIONAL || input.role === SourceRole.SPECIALIST
+          ? SourceDirection.PROTECT
+          : null),
       status: SourceCandidateStatus.PENDING,
       lastValidatedAt: null,
     });
@@ -108,16 +146,36 @@ export class SourceCandidatesService {
         : normalizedUrl;
     const verified = await this.verifyLocation(
       normalizedUrl,
-      input.proposedConfig ?? null,
+      {
+        ...(input.proposedConfig ?? {}),
+        ...(input.role ? { role: input.role } : {}),
+      },
       originalProposedUrl,
     );
+    const role =
+      input.role ??
+      (isOperationalSourceUrl(verified.canonicalUrl)
+        ? SourceRole.OPERATIONAL
+        : SourceRole.EDITORIAL);
     const candidate = await this.prepareCandidate({
       ...input,
       url: verified.canonicalUrl,
       proposedConfig: {
         ...(input.proposedConfig ?? {}),
         originalProposedUrl,
+        role,
       },
+      role,
+      eligibleDirections:
+        input.eligibleDirections ??
+        (role === SourceRole.OPERATIONAL
+          ? [SourceDirection.PROTECT]
+          : [SourceDirection.DISCOVER, SourceDirection.PROTECT]),
+      preferredDirection:
+        input.preferredDirection ??
+        (role === SourceRole.OPERATIONAL || role === SourceRole.SPECIALIST
+          ? SourceDirection.PROTECT
+          : null),
     });
     return this.persistVerified(candidate, verified);
   }
@@ -137,7 +195,7 @@ export class SourceCandidatesService {
           : candidate.normalizedUrl;
       const verified = await this.verifyLocation(
         candidate.normalizedUrl,
-        candidate.proposedConfig,
+        { ...(candidate.proposedConfig ?? {}), role: candidate.role },
         originalProposedUrl,
       );
       const canonicalOwner = await this.candidateRepo.findOne({
@@ -177,7 +235,8 @@ export class SourceCandidatesService {
     proposedConfig: Record<string, unknown> | null,
     originalProposedUrl = normalizedUrl,
   ): Promise<VerifiedCandidateLocation> {
-    if (isGithubReleaseFeedUrl(normalizedUrl)) {
+    const operational = inputRoleFromConfig(proposedConfig) === SourceRole.OPERATIONAL;
+    if (isGithubReleaseFeedUrl(normalizedUrl) && !operational) {
       throw new BadRequestException('GitHub Releases are not supported as source candidates');
     }
     if (isDisallowedSourcePath(normalizedUrl)) {
@@ -206,11 +265,34 @@ export class SourceCandidatesService {
 
     await this.rejectIndividualArticleEntryPoint(normalizedUrl, discovery.feedUrl ?? null);
 
-    if (isGithubReleaseFeedUrl(discovery.feedUrl ?? '')) {
-      throw new BadRequestException('GitHub Releases are not supported as source candidates');
+    if (isGithubReleaseFeedUrl(discovery.feedUrl ?? '') && !operational) {
+      throw new BadRequestException('GitHub Releases require an operational source role');
     }
 
     const detectedType = this.mapDetectedType(discovery.method);
+    // GitHub Releases is a real Atom/RSS publication stream, but each item is a release page
+    // rather than an editorial article. Do not apply the editorial article-sampling gate here;
+    // the normal feed fetcher and article analysis pipeline will process the release entries.
+    if (operational && isGithubReleaseFeedUrl(discovery.feedUrl ?? normalizedUrl)) {
+      const canonicalUrl = normalizeUrl(discovery.feedUrl ?? normalizedUrl);
+      return {
+        discovery,
+        detectedType,
+        articleUrls: discovery.entryUrls.slice(0, CANDIDATE_SAMPLE_SIZE),
+        canonicalUrl,
+        diagnostics: {
+          originalProposedUrl,
+          canonicalUrl,
+          replacementHistory: this.replacementHistory(
+            proposedConfig,
+            originalProposedUrl,
+            canonicalUrl,
+            null,
+          ),
+        },
+      };
+    }
+
     const publicationHost = this.hostOf(exact.ok ? exact.finalUrl : normalizedUrl);
     const ownedEntryUrls = discovery.entryUrls.filter(
       (entryUrl) => this.hostOf(entryUrl) === publicationHost,
@@ -637,6 +719,16 @@ export class SourceCandidatesService {
     const resolution = await this.sourceIdentityService.resolveOrCreate(
       identityUrl,
       async (manager, normalizedUrl) => {
+        const role =
+          candidate.role ??
+          (isOperationalSourceUrl(candidate.normalizedUrl)
+            ? SourceRole.OPERATIONAL
+            : SourceRole.EDITORIAL);
+        const directions =
+          candidate.eligibleDirections ??
+          (role === SourceRole.OPERATIONAL
+            ? [SourceDirection.PROTECT]
+            : [SourceDirection.DISCOVER, SourceDirection.PROTECT]);
         const source = await manager.save(
           Source,
           manager.create(Source, {
@@ -650,6 +742,13 @@ export class SourceCandidatesService {
             enabled: true,
             status: SourceStatus.CANDIDATE,
             maturity: SourceMaturity.CANDIDATE,
+            role,
+            eligibleDirections: directions,
+            preferredDirection:
+              candidate.preferredDirection ??
+              (role === SourceRole.OPERATIONAL || role === SourceRole.SPECIALIST
+                ? SourceDirection.PROTECT
+                : null),
           }),
         );
         if (!isFeed) {

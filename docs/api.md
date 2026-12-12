@@ -15,7 +15,8 @@ source of truth for exact fields and validation.
 - `/saved-articles`, `/articles`, `/r/:uuid`, `/go/articles/:articleId`, `/email-action/:id`:
   saved items, public article reads, permanent tracking redirects and JWT-free email actions.
 - `/source-discovery/sources`: authenticated URL submission. Candidate verification accepts validated
-  RSS/Atom feeds or article sections; release-specific discovery is not a current source contract.
+  RSS/Atom feeds or article sections. Technology discovery may create operational GitHub Release and
+  advisory/vulnerability sources; these expose `role: operational` and Protect-only direction eligibility.
 - `/digest-archive` and `/digest-archive/:id`: the authenticated user's immutable sent history.
 
 Paginated responses use `{ data, meta: { total, page, limit, totalPages } }`. Public DTOs omit queue,

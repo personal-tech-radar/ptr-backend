@@ -12,7 +12,7 @@ import * as path from 'path';
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import { fetchAndValidateFeed } from '../../common/util/feed-validator.util';
 import { SourceCandidateStatus } from '../entities/source-candidate.entity';
-import { SourceType } from '../entities/source.entity';
+import { SourceDirection, SourceRole, SourceType } from '../entities/source.entity';
 import {
   ManifestEntryV2,
   SourceSyncService,
@@ -291,7 +291,7 @@ describe('SourceSyncService', () => {
     });
   });
 
-  it('rejects GitHub Releases manifest entries without creating candidates or sources', async () => {
+  it('syncs GitHub Releases manifest entries as Protect-only operational sources', async () => {
     const entry = rssEntry({
       seedUrl: 'https://github.com/nestjs/nest/releases.atom',
       sourceType: SourceType.RSS,
@@ -299,13 +299,13 @@ describe('SourceSyncService', () => {
 
     const summary = await service.syncAll([entry]);
 
-    expect(summary.failed).toEqual([
+    expect(summary.failed).toEqual([]);
+    expect(mockSourcesService.createOrReuse).toHaveBeenCalledWith(
       expect.objectContaining({
-        seedKey: entry.seedKey,
-        reason: expect.stringContaining('GitHub Releases'),
+        role: SourceRole.OPERATIONAL,
+        eligibleDirections: [SourceDirection.PROTECT],
       }),
-    ]);
-    expect(mockSourcesService.createOrReuse).not.toHaveBeenCalled();
+    );
     expect(mockSourceCandidatesService.create).not.toHaveBeenCalled();
   });
 
