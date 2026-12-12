@@ -437,6 +437,8 @@ export class PersonalDigestBuilderService {
       PersonalDigestScoredCandidate & { direction: DigestDirection; isCandidate: boolean }
     > = [];
     for (const item of scored) {
+      // Routine version announcements remain searchable but do not belong in a personal digest.
+      if (this.isRoutineRelease(item.candidate.analysis)) continue;
       const existing = this.directionRepo
         ? await this.directionRepo.findOne({
             where: { userId, articleId: item.candidate.analysis.articleId },
@@ -471,8 +473,19 @@ export class PersonalDigestBuilderService {
       const sourcePreferred = source?.preferredDirection
         ? (source.preferredDirection as unknown as DigestDirection)
         : null;
+      // Only a tech-specific Protect result is subject to the exact selected-technology gate.
+      // Null means the article is interest-scoped or generic; it must not be forced through a
+      // technology comparison and remains eligible when the classifier supplies grounded evidence.
+      const selectedTechnology =
+        item.candidate.analysis.affectedTechnology == null ||
+        technologies.some(
+          (technology) =>
+            technology.trim().toLocaleLowerCase() ===
+            item.candidate.analysis.affectedTechnology!.trim().toLocaleLowerCase(),
+        );
       const protectAllowed =
-        sourcePreferred !== DigestDirection.PROTECT || classification.protectEvidence.length > 0;
+        (sourcePreferred !== DigestDirection.PROTECT || classification.protectEvidence.length > 0) &&
+        selectedTechnology;
       if (
         (!classification.discoverFit || !eligible(DigestDirection.DISCOVER)) &&
         (!classification.protectFit || !eligible(DigestDirection.PROTECT) || !protectAllowed)
@@ -626,6 +639,18 @@ export class PersonalDigestBuilderService {
     if (!Number.isFinite(qualityScore) || qualityScore < 75) return false;
     if (!Number.isFinite(relevanceScore) || relevanceScore < 60) return false;
     return true;
+  }
+
+  private isRoutineRelease(analysis: ArticleAnalysis): boolean {
+    const isRelease =
+      analysis.materialType === ArticleMaterialType.RELEASE_NOTES || analysis.releaseData != null;
+    return Boolean(
+      isRelease &&
+        !analysis.breakingChanges &&
+        analysis.securityData == null &&
+        !analysis.protectContent?.evidence?.length &&
+        !analysis.protectContent?.actions?.length,
+    );
   }
 
   private selectWeekly(

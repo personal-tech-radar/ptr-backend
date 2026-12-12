@@ -521,6 +521,21 @@ describe('SourceCandidatesService', () => {
     expect(discoveryService.discoverEntryPoints).not.toHaveBeenCalled();
   });
 
+  it.each([
+    'https://www.securityweek.com/blog',
+    'https://www.securityweek.com/security',
+    'https://www.securityweek.com/search?q=angular',
+  ])('does not attach an unscoped specialist publication entry point: %s', async (url) => {
+    await expect(
+      service.verifyAndPersist({
+        url,
+        role: SourceRole.SPECIALIST,
+        technologyInterestId: 'angular-taxonomy',
+      }),
+    ).rejects.toThrow('verified, technology-scoped');
+    expect(discoveryService.discoverEntryPoints).not.toHaveBeenCalled();
+  });
+
   it('uses the original scoped proposal when an existing candidate URL is already broad', async () => {
     discoveryService.discoverEntryPoints.mockResolvedValueOnce({
       success: true,
@@ -673,6 +688,46 @@ describe('SourceCandidatesService', () => {
     await expect(
       service.verifyAndPersist({ url: 'https://example.com/engineering/submitted-article' }),
     ).rejects.toThrow('not an individual article');
+    expect(candidateRepo.create).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    'https://thehackernews.com/search/label/Angular',
+    'https://www.theregister.com/tag/postgresql/',
+    'https://www.percona.com/blog/category/postgresql/',
+  ])(
+    'does not classify a confirmed publication listing as an individual article: %s',
+    async (url) => {
+      const origin = new URL(url).origin;
+      discoveryService.discoverEntryPoints.mockResolvedValueOnce({
+        success: true,
+        method: WebDiscoveryMethod.CHEERIO,
+        entryUrls: [`${origin}/article-one`, `${origin}/article-two`],
+      });
+      extractionService.extract.mockReturnValue({
+        success: true,
+        isArticle: true,
+        title: 'Listing page extraction is ambiguous',
+      });
+
+      await expect(service.verifyAndPersist({ url })).resolves.toMatchObject({
+        status: SourceCandidateStatus.VERIFIED,
+      });
+    },
+  );
+
+  it.each([
+    'https://example.com/blog/tag/angular/article-one',
+    'https://example.com/blog/category/postgresql/article-one',
+    'https://example.com/search/label/angular/article-one',
+  ])('still rejects an article below a taxonomy listing path: %s', async (url) => {
+    extractionService.extract.mockReturnValue({
+      success: true,
+      isArticle: true,
+      title: 'Submitted article',
+    });
+
+    await expect(service.verifyAndPersist({ url })).rejects.toThrow('not an individual article');
     expect(candidateRepo.create).not.toHaveBeenCalled();
   });
 

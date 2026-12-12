@@ -69,6 +69,46 @@ describe('TaxonomySourceProposalService', () => {
     ]);
   });
 
+  it('forces operational URLs to the operational role and rejects non-editorial interest roles', async () => {
+    const service = new TaxonomySourceProposalService();
+    const create = jest.fn().mockResolvedValue({
+      choices: [
+        {
+          message: {
+            content: JSON.stringify({
+              candidates: [
+                {
+                  name: 'Release feed',
+                  url: 'https://github.com/nestjs/nest/releases.atom',
+                  expectedSourceType: SourceType.ATOM,
+                  reason: 'Official releases',
+                  breadth: 'specialist',
+                  role: SourceRole.SPECIALIST,
+                },
+                {
+                  name: 'Security specialist',
+                  url: 'https://security.example.com/blog',
+                  expectedSourceType: SourceType.WEB,
+                  reason: 'Security coverage',
+                  breadth: 'specialist',
+                  role: SourceRole.SPECIALIST,
+                },
+              ],
+            }),
+          },
+        },
+      ],
+    });
+    Object.defineProperty(service, 'openai', { value: { chat: { completions: { create } } } });
+    Object.defineProperty(service, 'prompt', { value: 'prompt' });
+
+    await expect(service.propose('Security', 'interest')).resolves.toEqual([]);
+    await expect(service.propose('NestJS', 'technology')).resolves.toEqual([
+      expect.objectContaining({ role: SourceRole.OPERATIONAL }),
+      expect.objectContaining({ role: SourceRole.SPECIALIST }),
+    ]);
+  });
+
   it('converts provider authentication errors into BullMQ-safe domain failures', async () => {
     const service = new TaxonomySourceProposalService();
     Object.defineProperty(service, 'openai', {

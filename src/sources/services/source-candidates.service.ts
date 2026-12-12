@@ -102,7 +102,21 @@ export class SourceCandidatesService {
       if (input.expectedSourceType !== undefined)
         existing.expectedSourceType = input.expectedSourceType;
       if (input.relevanceReason !== undefined) existing.relevanceReason = input.relevanceReason;
-      if (input.role !== undefined) existing.role = input.role;
+      if (input.role !== undefined) {
+        existing.role = input.role;
+        if (input.eligibleDirections === undefined) {
+          existing.eligibleDirections =
+            input.role === SourceRole.OPERATIONAL
+              ? [SourceDirection.PROTECT]
+              : [SourceDirection.DISCOVER, SourceDirection.PROTECT];
+        }
+        if (input.preferredDirection === undefined) {
+          existing.preferredDirection =
+            input.role === SourceRole.OPERATIONAL || input.role === SourceRole.SPECIALIST
+              ? SourceDirection.PROTECT
+              : null;
+        }
+      }
       if (input.eligibleDirections !== undefined)
         existing.eligibleDirections = input.eligibleDirections;
       if (input.preferredDirection !== undefined)
@@ -254,10 +268,10 @@ export class SourceCandidatesService {
     if (
       technologyInterestId &&
       inputRoleFromConfig(proposedConfig) === SourceRole.SPECIALIST &&
-      new URL(normalizedUrl).pathname.replace(/\/+$/u, '') === ''
+      this.isUnscopedSpecialistEntryPoint(normalizedUrl)
     ) {
       throw new BadRequestException(
-        'A taxonomy-specific specialist candidate must expose a scoped publication entry point or feed',
+        'A taxonomy-specific specialist candidate must expose a scoped, verified, technology-scoped publication entry point or feed',
       );
     }
 
@@ -338,8 +352,8 @@ export class SourceCandidatesService {
       (entryUrl) =>
         this.hostOf(entryUrl) === publicationHost &&
         (!technologyInterestId ||
-          ((!scopedFeed && detectedType !== SourceCandidateDetectedType.WEB) ||
-            this.isEntryPathContained(scopeAnchor, entryUrl))),
+          (!scopedFeed && detectedType !== SourceCandidateDetectedType.WEB) ||
+          this.isEntryPathContained(scopeAnchor, entryUrl)),
     );
     if (ownedEntryUrls.length === 0) {
       throw new BadRequestException(
@@ -557,6 +571,31 @@ export class SourceCandidatesService {
     }
   }
 
+  private isUnscopedSpecialistEntryPoint(url: string): boolean {
+    const parsed = new URL(url);
+    const pathSegments = parsed.pathname
+      .split('/')
+      .filter(Boolean)
+      .map((segment) => segment.toLowerCase());
+    const broadPublicationSegments = new Set([
+      'articles',
+      'blog',
+      'engineering',
+      'insights',
+      'news',
+      'security',
+      'advisories',
+      'vulnerabilities',
+    ]);
+    const path = parsed.pathname.replace(/\/+$/u, '');
+    const queryOnlyPath = new Set(['', 'search', 'find', 'query']).has(pathSegments.at(-1) ?? '');
+    return (
+      pathSegments.length === 0 ||
+      (pathSegments.length === 1 && broadPublicationSegments.has(pathSegments[0])) ||
+      queryOnlyPath
+    );
+  }
+
   private samePublicationHost(left: string, right: string): boolean {
     return left.toLowerCase().replace(/^www\./, '') === right.toLowerCase().replace(/^www\./, '');
   }
@@ -692,6 +731,19 @@ export class SourceCandidatesService {
     const path = new URL(normalizedUrl).pathname.toLowerCase();
     const segments = path.split('/').filter(Boolean);
     if (segments.length === 0) return false;
+
+    // These are publication taxonomy/listing routes, even though their depth makes them
+    // resemble article slugs. Keep this allowlist narrow: direct article paths still proceed
+    // to extraction-based rejection below.
+    const terminalTaxonomyListing =
+      segments.length >= 2 &&
+      (segments[segments.length - 2] === 'tag' || segments[segments.length - 2] === 'category') &&
+      segments[segments.length - 1].length > 0;
+    const terminalSearchListing =
+      segments.length >= 3 &&
+      segments.slice(-3, -1).join('/') === 'search/label' &&
+      segments[segments.length - 1].length > 0;
+    if (terminalTaxonomyListing || terminalSearchListing) return false;
 
     const lastSegment = segments[segments.length - 1];
     const listingSegments = new Set([

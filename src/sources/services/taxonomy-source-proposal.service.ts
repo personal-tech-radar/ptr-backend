@@ -80,10 +80,10 @@ export class TaxonomySourceProposalService implements OnModuleInit {
         expectedSourceType: item.expectedSourceType as SourceType,
         reason: stringValue(item.reason),
         breadth: item.breadth as TaxonomySourceProposal['breadth'],
-        ...(Object.values(SourceRole).includes(item.role as SourceRole)
-          ? { role: item.role as SourceRole }
-          : isOperationalSourceUrl(stringValue(item.url))
-            ? { role: SourceRole.OPERATIONAL }
+        ...(isOperationalSourceUrl(stringValue(item.url))
+          ? { role: SourceRole.OPERATIONAL }
+          : Object.values(SourceRole).includes(item.role as SourceRole)
+            ? { role: item.role as SourceRole }
             : {}),
       }))
       .filter(
@@ -93,6 +93,7 @@ export class TaxonomySourceProposalService implements OnModuleInit {
           /^https?:\/\//i.test(item.url) &&
           !isDisallowedSourcePath(item.url) &&
           (item.breadth === 'broad' || item.breadth === 'specialist') &&
+          (taxonomyKind === 'technology' || !item.role || item.role === SourceRole.EDITORIAL) &&
           Object.values(SourceType).includes(item.expectedSourceType),
       )
       .slice(0, MAX_PROPOSALS);

@@ -202,6 +202,107 @@ describe('PersonalDigestBuilderService', () => {
     expect(selected).toEqual([]);
   });
 
+  it('does not route Protect evidence to a different selected technology', async () => {
+    (service as any).technologyInterestQueryService.findSelectedByUser.mockResolvedValue([
+      { kind: 'technology', name: 'React' },
+    ]);
+    (service as any).aiDigestService.classifyDirection = jest.fn().mockResolvedValue({
+      discoverFit: false,
+      protectFit: true,
+      protectEvidence: [{ type: 'security', excerpt: 'Angular vulnerability requires a patch' }],
+      preferredDirection: DigestDirection.PROTECT,
+    });
+
+    const selected = await (service as any).selectDaily(
+      [
+        {
+          candidate: {
+            analysis: {
+              articleId: 'angular-article',
+              affectedTechnology: 'Angular',
+              article: { sourceId: 'source' },
+            },
+          },
+          result: { score: 99 },
+        },
+      ],
+      3,
+      'user',
+    );
+
+    expect(selected).toEqual([]);
+  });
+
+  it('excludes routine non-breaking releases from both digest sections', async () => {
+    (service as any).technologyInterestQueryService.findSelectedByUser.mockResolvedValue([]);
+    (service as any).aiDigestService.classifyDirection = jest.fn();
+
+    const selected = await (service as any).selectDaily(
+      [
+        {
+          candidate: {
+            analysis: {
+              articleId: 'routine-release',
+              materialType: 'release_notes',
+              releaseData: { version: '1.2.3' },
+              breakingChanges: false,
+              urgencyScore: 20,
+              securityData: null,
+              article: { sourceId: 'source' },
+            },
+          },
+          result: { score: 99 },
+        },
+      ],
+      3,
+      'user',
+    );
+
+    expect(selected).toEqual([]);
+    expect((service as any).aiDigestService.classifyDirection).not.toHaveBeenCalled();
+  });
+
+  it('keeps a release with grounded migration evidence eligible for Protect', async () => {
+    (service as any).technologyInterestQueryService.findSelectedByUser.mockResolvedValue([
+      { kind: 'technology', name: 'React' },
+    ]);
+    (service as any).aiDigestService.classifyDirection = jest.fn().mockResolvedValue({
+      discoverFit: false,
+      protectFit: true,
+      protectEvidence: [{ type: 'maintenance', excerpt: 'migration requires a compatibility review' }],
+      preferredDirection: DigestDirection.PROTECT,
+    });
+
+    const selected = await (service as any).selectDaily(
+      [
+        {
+          candidate: {
+            analysis: {
+              articleId: 'maintenance-release',
+              affectedTechnology: 'React',
+              materialType: 'release_notes',
+              releaseData: { version: '2.0.0' },
+              breakingChanges: false,
+              securityData: null,
+              protectContent: {
+                summary: 'The migration requires a compatibility review.',
+                evidence: ['migration requires a compatibility review'],
+                actions: ['Review compatibility before upgrading'],
+              },
+              article: { sourceId: 'source' },
+            },
+          },
+          result: { score: 99 },
+        },
+      ],
+      3,
+      'user',
+    );
+
+    expect(selected).toHaveLength(1);
+    expect(selected[0].direction).toBe(DigestDirection.PROTECT);
+  });
+
   it('skips an article whose fresh classification fits neither section', async () => {
     (service as any).technologyInterestQueryService.findSelectedByUser.mockResolvedValue([]);
     (service as any).aiDigestService.classifyDirection = jest.fn().mockResolvedValue({

@@ -23,6 +23,15 @@ describe('SourceIdentityService', () => {
     ).toBe(false);
   });
 
+  it('keeps filtered publication sections distinct', () => {
+    expect(
+      service.isEquivalent(
+        service.resolve('https://example.com/security?topic=angular'),
+        service.resolve('https://example.com/security?topic=react'),
+      ),
+    ).toBe(false);
+  });
+
   it('serializes overlapping creators and makes both resolve to one source', async () => {
     let stored: { id: string; url: string } | null = null;
     let transactionTail = Promise.resolve();

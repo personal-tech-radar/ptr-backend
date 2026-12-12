@@ -43,8 +43,10 @@ export interface DiscoveryOptions {
 }
 
 const SITEMAP_SAMPLE_SIZE = 20;
-const MAX_NESTED_SITEMAPS = 50;
+const MAX_NESTED_SITEMAPS = 12;
 const MAX_SITEMAP_DEPTH = 1;
+const SITEMAP_SCAN_BUDGET_MS = 30_000;
+const SITEMAP_REQUEST_TIMEOUT_MS = 5_000;
 const MAX_CHEERIO_LINKS = 30;
 const MIN_LINK_GROUP_SIZE = 3;
 
@@ -101,6 +103,11 @@ interface SitemapEntry {
 interface SitemapUrlItem {
   url: string;
   lastmod?: string;
+}
+
+interface SitemapScanBudget {
+  deadline: number;
+  nestedFetched: number;
 }
 
 interface SitemapXml {
@@ -192,8 +199,12 @@ export class SourceDiscoveryService {
     baseUrl: string,
     config?: Partial<WebSourceConfig> | null,
   ): Promise<DiscoveryResult> {
+    const budget: SitemapScanBudget = {
+      deadline: Date.now() + SITEMAP_SCAN_BUDGET_MS,
+      nestedFetched: 0,
+    };
     const allowedHost = new URL(baseUrl).hostname.toLowerCase();
-    const robotsText = await this.fetchRobotsTxt(baseUrl);
+    const robotsText = await this.fetchRobotsTxt(baseUrl, budget);
     const robotsSitemaps = robotsText ? this.extractRobotsSitemaps(robotsText) : [];
     const configuredSitemap = config?.sitemapUrl ? [config.sitemapUrl] : [];
     const candidates = Array.from(
@@ -207,7 +218,8 @@ export class SourceDiscoveryService {
     );
 
     for (const sitemapUrl of candidates) {
-      const items = await this.parseSitemap(sitemapUrl, 0, allowedHost, config);
+      if (Date.now() >= budget.deadline) break;
+      const items = await this.parseSitemap(sitemapUrl, 0, allowedHost, config, budget);
       if (items.length > 0) {
         const entryDates: Record<string, string> = {};
         for (const item of items) {
@@ -227,10 +239,19 @@ export class SourceDiscoveryService {
     return this.failure('No usable sitemap found');
   }
 
-  private async fetchRobotsTxt(baseUrl: string): Promise<string | null> {
+  private async fetchRobotsTxt(
+    baseUrl: string,
+    budget?: SitemapScanBudget,
+  ): Promise<string | null> {
     try {
       const robotsUrl = new URL('/robots.txt', baseUrl).toString();
-      const response = await this.httpService.getText(robotsUrl);
+      const remaining = budget
+        ? Math.min(SITEMAP_REQUEST_TIMEOUT_MS, budget.deadline - Date.now())
+        : undefined;
+      if (budget && (!remaining || remaining <= 0)) return null;
+      const response = budget
+        ? await this.httpService.getText(robotsUrl, undefined, { timeout: remaining, retries: 0 })
+        : await this.httpService.getText(robotsUrl);
       return response.status === 200 ? response.data : null;
     } catch (err) {
       this.logger.info('robots.txt unavailable, skipping', {
@@ -323,12 +344,21 @@ export class SourceDiscoveryService {
     depth: number,
     allowedHost: string,
     config?: Partial<WebSourceConfig> | null,
+    budget: SitemapScanBudget = {
+      deadline: Date.now() + SITEMAP_SCAN_BUDGET_MS,
+      nestedFetched: 0,
+    },
   ): Promise<SitemapUrlItem[]> {
-    if (depth > MAX_SITEMAP_DEPTH) return [];
+    if (depth > MAX_SITEMAP_DEPTH || Date.now() >= budget.deadline) return [];
 
     let xmlText: string;
     try {
-      const response = await this.httpService.getText(sitemapUrl);
+      const remaining = Math.min(SITEMAP_REQUEST_TIMEOUT_MS, budget.deadline - Date.now());
+      if (remaining <= 0) return [];
+      const response = await this.httpService.getText(sitemapUrl, undefined, {
+        timeout: remaining,
+        retries: 0,
+      });
       if (response.status !== 200) return [];
       xmlText = response.data;
     } catch {
@@ -359,7 +389,9 @@ export class SourceDiscoveryService {
 
       const collected: SitemapUrlItem[] = [];
       for (const nestedUrl of nested) {
-        const items = await this.parseSitemap(nestedUrl, depth + 1, allowedHost, config);
+        if (Date.now() >= budget.deadline || budget.nestedFetched >= MAX_NESTED_SITEMAPS) break;
+        budget.nestedFetched += 1;
+        const items = await this.parseSitemap(nestedUrl, depth + 1, allowedHost, config, budget);
         collected.push(...items);
       }
       return this.selectSitemapSample(this.filterArticleUrls(collected, allowedHost, config));

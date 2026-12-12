@@ -248,33 +248,30 @@ describe('AiAnalysisService', () => {
     });
   });
 
-  it('allows substantive English security news without a global taxonomy match', async () => {
+  it('rejects substantive English security news without a taxonomy match', async () => {
     mockAnalysisRepo.findOne.mockResolvedValue(null);
     mockAnalysisRepo.save.mockResolvedValue({
       id: 'aa-security',
       articleId,
-      preScreenIsRelevant: true,
+      preScreenIsRelevant: false,
       fullAnalysisAt: null,
     });
-    mockPreScreen(true, 'Reports a newly disclosed vulnerability and patch');
-    mockFullAnalysis({ securityData: { severity: 'high' } });
+    mockPreScreen(false, 'Security report has no selected taxonomy match');
 
     Reflect.set(
       service,
       'preAnalysisPromptTemplate',
-      'Accept substantive English security news without a taxonomy match; reject generic claims.',
+      'Accept only an exact supplied taxonomy match; reject security news without one.',
     );
     await service.analyzeArticle(articleId);
 
     const firstRequest = mockOpenAi.chat.completions.create.mock.calls[0]?.[0] as unknown as {
       messages: Array<{ content: string }>;
     };
-    expect(firstRequest.messages[0].content).toContain('without a taxonomy match');
+    expect(firstRequest.messages[0].content).toContain('exact supplied taxonomy match');
     expect(firstRequest.messages[1].content).toContain('Technologies:');
-    expect(mockArticlesService.updateStatus).toHaveBeenCalledWith(
-      articleId,
-      ArticleStatus.ANALYZED,
-    );
+    expect(mockDataSource.transaction).not.toHaveBeenCalled();
+    expect(mockArticlesService.updateStatus).toHaveBeenCalledWith(articleId, ArticleStatus.SKIPPED);
   });
 
   it('keeps an English but non-substantive security mention out of full analysis', async () => {
@@ -598,6 +595,27 @@ describe('AiAnalysisService', () => {
       expect(mockResolverService.resolveExistingExact).toHaveBeenCalledWith(
         TechnologyInterestKind.TECHNOLOGY,
         'React',
+      );
+    });
+
+    it('does not mark a routine non-breaking release as digest material', async () => {
+      mockFullAnalysis({
+        materialType: 'release_notes',
+        releaseData: { version: '1.2.3' },
+        breakingChanges: false,
+        urgencyScore: 20,
+        shouldIncludeInDailyDigest: true,
+        shouldIncludeInWeeklyDigest: true,
+      });
+
+      await service.analyzeArticle(articleId);
+
+      expect(mockManager.save).toHaveBeenCalledWith(
+        ArticleAnalysis,
+        expect.objectContaining({
+          shouldIncludeInDailyDigest: false,
+          shouldIncludeInWeeklyDigest: false,
+        }),
       );
     });
 

@@ -298,8 +298,11 @@ export class AiAnalysisService implements OnModuleInit {
         analysis.breakingChanges = result.breakingChanges;
         analysis.releaseData = result.releaseData;
         analysis.securityData = result.securityData;
-        analysis.shouldIncludeInDailyDigest = result.shouldIncludeInDailyDigest;
-        analysis.shouldIncludeInWeeklyDigest = result.shouldIncludeInWeeklyDigest;
+        const routineRelease = isRoutineRelease(result);
+        analysis.shouldIncludeInDailyDigest =
+          !routineRelease && result.shouldIncludeInDailyDigest;
+        analysis.shouldIncludeInWeeklyDigest =
+          !routineRelease && result.shouldIncludeInWeeklyDigest;
         analysis.fullAnalysisAt = new Date();
         analysis.invalidatedAt = null;
 
@@ -490,11 +493,12 @@ export class AiAnalysisService implements OnModuleInit {
 
     const raw = response.choices[0]?.message?.content ?? '{}';
     const parsed = JSON.parse(raw);
+    const affectedTechnology =
+      typeof parsed.affectedTechnology === 'string' ? parsed.affectedTechnology.trim() : null;
 
     return {
-      displayHeadline: safeDisplayHeadline(parsed.displayHeadline, article.title),
-      affectedTechnology:
-        typeof parsed.affectedTechnology === 'string' ? parsed.affectedTechnology.trim() : null,
+      displayHeadline: safeDisplayHeadline(parsed.displayHeadline, article.title, affectedTechnology),
+      affectedTechnology,
       shortSummary: String(parsed.shortSummary ?? ''),
       longSummary: String(parsed.longSummary ?? parsed.shortSummary ?? ''),
       whyItMatters: String(parsed.whyItMatters ?? ''),
@@ -613,4 +617,15 @@ function isValidComplexityLevel(value: unknown): value is ArticleComplexityLevel
 
 function isValidMaterialType(value: unknown): value is ArticleMaterialType {
   return (Object.values(ArticleMaterialType) as unknown[]).includes(value);
+}
+
+function isRoutineRelease(result: FullAnalysisResult): boolean {
+  const isRelease = result.materialType === ArticleMaterialType.RELEASE_NOTES || result.releaseData;
+  return Boolean(
+    isRelease &&
+      !result.breakingChanges &&
+      result.securityData == null &&
+      !result.protectContent?.evidence?.length &&
+      !result.protectContent?.actions?.length,
+  );
 }

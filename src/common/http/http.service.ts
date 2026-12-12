@@ -119,8 +119,12 @@ export class HttpService {
     return this.request<T>({ method: 'GET', url, headers });
   }
 
-  async getText(url: string, headers?: Record<string, string>): Promise<HttpResponse<string>> {
-    return this.request<string>({ method: 'GET', url, headers, responseType: 'text' });
+  async getText(
+    url: string,
+    headers?: Record<string, string>,
+    options?: Pick<HttpRequestOptions, 'timeout' | 'retries' | 'retryDelay'>,
+  ): Promise<HttpResponse<string>> {
+    return this.request<string>({ method: 'GET', url, headers, responseType: 'text', ...options });
   }
 
   async post<T = any>(
