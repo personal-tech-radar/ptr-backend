@@ -14,7 +14,8 @@ import {
 } from '../../common/util/timezone.util';
 import { RelevanceScoringService } from '../../scoring/services/relevance-scoring.service';
 import { UserScoringProfileService } from '../../scoring/services/user-scoring-profile.service';
-import { Source } from '../../sources/entities/source.entity';
+import { Source, SourceDirection, SourceRole } from '../../sources/entities/source.entity';
+import { ArticleMaterialType } from '../../ai-analysis/entities/article-analysis.entity';
 import { TechnologyInterestKind } from '../../taxonomy/entities/technology-interest.entity';
 import { TechnologyInterestQueryService } from '../../taxonomy/services/technology-interest-query.service';
 import { PersonalArticleLinkContext } from '../../user-actions/entities/personal-article-link.entity';
@@ -56,7 +57,8 @@ export class FeedQueryService {
     private readonly userScoringProfileService: UserScoringProfileService,
     private readonly relevanceScoringService: RelevanceScoringService,
     private readonly personalArticleLinkService: PersonalArticleLinkService,
-    @Optional() @InjectRepository(UserArticleDirection)
+    @Optional()
+    @InjectRepository(UserArticleDirection)
     private readonly directionRepo?: Repository<UserArticleDirection>,
   ) {}
 
@@ -194,7 +196,9 @@ export class FeedQueryService {
       .where('aa.deletedAt IS NULL')
       .andWhere('aa.fullAnalysisAt IS NOT NULL')
       .andWhere('aa.invalidatedAt IS NULL')
-      .andWhere(`NOT ((COALESCE(a."contentExtractionConfig"->>'method', '') IN ('opengraph', 'json_ld')) AND COALESCE(length(a."rawContent"), 0) < 240)`)
+      .andWhere(
+        `NOT ((COALESCE(a."contentExtractionConfig"->>'method', '') IN ('opengraph', 'json_ld')) AND COALESCE(length(a."rawContent"), 0) < 240)`,
+      )
       .andWhere('aa.preScreenIsRelevant = true')
       .andWhere('a.deletedAt IS NULL')
       .andWhere('s.deletedAt IS NULL')
@@ -244,7 +248,9 @@ export class FeedQueryService {
       .where('aa.deletedAt IS NULL')
       .andWhere('aa.fullAnalysisAt IS NOT NULL')
       .andWhere('aa.invalidatedAt IS NULL')
-      .andWhere(`NOT ((COALESCE(a."contentExtractionConfig"->>'method', '') IN ('opengraph', 'json_ld')) AND COALESCE(length(a."rawContent"), 0) < 240)`)
+      .andWhere(
+        `NOT ((COALESCE(a."contentExtractionConfig"->>'method', '') IN ('opengraph', 'json_ld')) AND COALESCE(length(a."rawContent"), 0) < 240)`,
+      )
       .andWhere('aa.preScreenIsRelevant = true')
       .andWhere('a.status = :status', { status: ArticleStatus.ANALYZED })
       .andWhere('aa.articleId IN (:...articleIds)', { articleIds })
@@ -303,9 +309,10 @@ export class FeedQueryService {
         ...(technologyInterestIdsByArticle.get(t.articleId) ?? []),
         t.technologyInterestId,
       ]);
-      const target = t.technologyInterest.kind === TechnologyInterestKind.TECHNOLOGY
-        ? technologyIdsByArticle
-        : interestIdsByArticle;
+      const target =
+        t.technologyInterest.kind === TechnologyInterestKind.TECHNOLOGY
+          ? technologyIdsByArticle
+          : interestIdsByArticle;
       target.set(t.articleId, [...(target.get(t.articleId) ?? []), t.technologyInterestId]);
     }
     return { technologyInterestIdsByArticle, technologyIdsByArticle, interestIdsByArticle };
@@ -343,7 +350,10 @@ export class FeedQueryService {
     dayCandidates: FeedScoredCandidate[],
     ctx: { isSaved: boolean },
   ): FeedScoredCandidate[] {
-    return this.sortByScoreDesc(dayCandidates).slice(0, ctx.isSaved ? DAY_TOTAL_CAP : DAY_TOTAL_CAP);
+    return this.sortByScoreDesc(dayCandidates).slice(
+      0,
+      ctx.isSaved ? DAY_TOTAL_CAP : DAY_TOTAL_CAP,
+    );
   }
 
   private sortByScoreDesc(items: FeedScoredCandidate[]): FeedScoredCandidate[] {
@@ -368,16 +378,19 @@ export class FeedQueryService {
             PersonalArticleLinkContext.FEED,
           )
         : new Map<string, string>();
-    const directions = finalArticleIds.length && this.directionRepo
-      ? await this.directionRepo.find({ where: { userId, articleId: In(finalArticleIds) } })
-      : [];
+    const directions =
+      finalArticleIds.length && this.directionRepo
+        ? await this.directionRepo.find({ where: { userId, articleId: In(finalArticleIds) } })
+        : [];
     const directionByArticle = new Map(directions.map((row) => [row.articleId, row.direction]));
 
     const appUrl = process.env.APP_URL ?? '';
 
     return rawDayGroups.map((group) => ({
       date: group.date,
-      articles: group.items.map((item) => this.toFeedArticleItemDto(item, linkMap, appUrl, directionByArticle)),
+      articles: group.items.map((item) =>
+        this.toFeedArticleItemDto(item, linkMap, appUrl, directionByArticle),
+      ),
     }));
   }
 
@@ -404,19 +417,41 @@ export class FeedQueryService {
       complexityLevel: analysis.complexityLevel,
       materialType: analysis.materialType,
       score: item.result.score,
-      direction: directionByArticle.get(analysis.articleId) ?? this.inferDirection(analysis),
+      direction: this.isDiscoverExcluded(analysis)
+        ? DigestDirection.PROTECT
+        : (directionByArticle.get(analysis.articleId) ?? this.inferDirection(analysis)),
     };
   }
 
   private inferDirection(analysis: ArticleAnalysis): DigestDirection {
+    if (this.isDiscoverExcluded(analysis)) return DigestDirection.PROTECT;
     const text = [
       analysis.article.title,
       analysis.shortSummary,
       ...(analysis.tags ?? []),
       JSON.stringify(analysis.securityData ?? {}),
-    ].join(' ').toLowerCase();
-    return /security|vulnerab|breach|exploit|cve[- ]?\d|attack|threat|outage|incident|deprecat|patch|bug|backup|disaster|hardening|compliance/.test(text)
+    ]
+      .join(' ')
+      .toLowerCase();
+    return /security|vulnerab|breach|exploit|cve[- ]?\d|attack|threat|outage|incident|deprecat|patch|bug|backup|disaster|hardening|compliance/.test(
+      text,
+    )
       ? DigestDirection.PROTECT
       : DigestDirection.DISCOVER;
+  }
+
+  private isDiscoverExcluded(analysis: ArticleAnalysis): boolean {
+    const source = analysis.article.source;
+    const eligibleDirections = source?.eligibleDirections;
+    const isProtectOnlySource =
+      source?.role === SourceRole.OPERATIONAL ||
+      (Array.isArray(eligibleDirections) &&
+        eligibleDirections.length > 0 &&
+        !eligibleDirections.includes(SourceDirection.DISCOVER));
+    return (
+      isProtectOnlySource ||
+      analysis.materialType === ArticleMaterialType.RELEASE_NOTES ||
+      analysis.releaseData != null
+    );
   }
 }

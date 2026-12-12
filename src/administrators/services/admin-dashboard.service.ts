@@ -136,6 +136,7 @@ export class AdminDashboardService {
 
   private metricsSql(interval: string | null): string {
     const since = interval ? `"createdAt" >= NOW() - $1::interval` : 'TRUE';
+    const currentSource = 'TRUE';
     const activity = interval ? `"openedAt" >= NOW() - $1::interval` : 'TRUE';
     const analysis = interval ? `aa."createdAt" >= NOW() - $1::interval` : 'TRUE';
     const digest = interval ? `d."createdAt" >= NOW() - $1::interval` : 'TRUE';
@@ -146,14 +147,14 @@ export class AdminDashboardService {
       (SELECT COUNT(DISTINCT "userId") FROM user_article_openings WHERE "openedAt" >= NOW() - INTERVAL '1 day')::int dau,
       (SELECT COUNT(DISTINCT "userId") FROM user_article_openings WHERE "openedAt" >= NOW() - INTERVAL '7 days')::int wau,
       (SELECT COUNT(DISTINCT "userId") FROM user_article_openings WHERE "openedAt" >= NOW() - INTERVAL '30 days')::int mau,
-      (SELECT COUNT(*) FROM sources WHERE ${since})::int sources,
-      (SELECT COUNT(*) FROM sources WHERE ${since} AND status = 'active')::int active_sources,
-      (SELECT COUNT(*) FROM sources WHERE ${since} AND maturity = 'candidate')::int candidate_sources,
-      (SELECT COUNT(*) FROM sources WHERE ${since} AND status = 'degraded')::int degraded_sources,
-      (SELECT COUNT(*) FROM sources WHERE ${since} AND status = 'disabled')::int disabled_sources,
-      (SELECT COUNT(*) FROM sources WHERE ${since} AND type = 'rss')::int rss_sources,
-      (SELECT COUNT(*) FROM sources WHERE ${since} AND type = 'atom')::int atom_sources,
-      (SELECT COUNT(*) FROM sources WHERE ${since} AND type = 'web')::int web_sources,
+      (SELECT COUNT(*) FROM sources WHERE ${currentSource})::int sources,
+      (SELECT COUNT(*) FROM sources WHERE ${currentSource} AND status = 'active')::int active_sources,
+      (SELECT COUNT(*) FROM sources WHERE ${currentSource} AND maturity = 'candidate')::int candidate_sources,
+      (SELECT COUNT(*) FROM sources WHERE ${currentSource} AND status = 'degraded')::int degraded_sources,
+      (SELECT COUNT(*) FROM sources WHERE ${currentSource} AND status = 'disabled')::int disabled_sources,
+      (SELECT COUNT(*) FROM sources WHERE ${currentSource} AND type = 'rss')::int rss_sources,
+      (SELECT COUNT(*) FROM sources WHERE ${currentSource} AND type = 'atom')::int atom_sources,
+      (SELECT COUNT(*) FROM sources WHERE ${currentSource} AND type = 'web')::int web_sources,
       (SELECT COUNT(*) FROM source_candidates WHERE ${since})::int candidates,
       (SELECT COUNT(*) FROM source_candidates WHERE ${since} AND status = 'pending')::int pending_candidates,
       (SELECT COUNT(*) FROM source_candidates WHERE ${since} AND status = 'verified')::int verified_candidates,

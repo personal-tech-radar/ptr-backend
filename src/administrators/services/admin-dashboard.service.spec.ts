@@ -102,6 +102,9 @@ describe('AdminDashboardService', () => {
     expect(sqlCalls).toContainEqual(
       expect.stringContaining('COUNT(*) FROM user_article_openings WHERE TRUE'),
     );
+    const last24hSql = sqlCalls.find((sql) => sql.includes('NOW() - $1::interval')) ?? '';
+    expect(last24hSql).toContain("COUNT(*) FROM sources WHERE TRUE AND status = 'active'");
+    expect(last24hSql).not.toContain('sources WHERE "createdAt" >= NOW() - $1::interval');
     expect(sqlCalls.join('\n')).not.toContain(
       '(SELECT COUNT(*) FROM user_article_openings WHERE "openedAt" >= NOW() - INTERVAL \'30 days\')',
     );

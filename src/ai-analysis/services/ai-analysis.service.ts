@@ -557,11 +557,40 @@ export class AiAnalysisService implements OnModuleInit {
       const normalizedAction = normalizeText(action);
       return normalizedAction.length > 0 && corpus.includes(normalizedAction);
     });
-    return {
+    const groundedSummary = this.groundProtectSummary(
       summary,
+      groundedEvidence,
+      corpus,
+      groundedActions,
+    );
+    return {
+      summary: groundedSummary,
       evidence: groundedEvidence.slice(0, 3),
       actions: groundedActions.slice(0, 5),
     };
+  }
+
+  private groundProtectSummary(
+    summary: string,
+    evidence: string[],
+    corpus: string,
+    actions: string[],
+  ): string {
+    const normalizedSummary = normalizeText(summary);
+    const normalizedCorpus = normalizeText(corpus);
+    const evidenceTerms = new Set(evidence.flatMap((item) => normalizeText(item).split(' ')));
+    const summaryTerms = normalizeText(summary).split(' ').filter(Boolean);
+    const groundedTermCount = summaryTerms.filter((term) => evidenceTerms.has(term)).length;
+    const containsGroundedEvidence =
+      groundedTermCount >= Math.min(3, Math.max(1, evidenceTerms.size));
+    const actionWords =
+      /\b(upgrade|update|patch|rotate|enable|disable|configure|install|migrat|review|remove|apply|use|avoid|should|must|need to)\b/;
+    const actionIsGrounded =
+      !actionWords.test(normalizedSummary) ||
+      actions.some((action) => normalizedSummary.includes(normalizeText(action))) ||
+      normalizedCorpus.includes(normalizedSummary);
+    if (containsGroundedEvidence && actionIsGrounded) return summary;
+    return `Source evidence: ${evidence.join(' ')}`;
   }
 }
 

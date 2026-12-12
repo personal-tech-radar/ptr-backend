@@ -150,4 +150,39 @@ describe('AiDigestService direction classification', () => {
       preferredDirection: DigestDirection.PROTECT,
     });
   });
+
+  it('passes source role, exact technology, and stored Protect evidence to the classifier', async () => {
+    const service = serviceWithResponses(
+      '{"discoverFit":false,"protectFit":true,"protectEvidence":[{"type":"security","excerpt":"CVE-2026-1234 requires patching"}],"preferredDirection":"protect"}',
+    );
+    const contextualAnalysis = {
+      ...analysis,
+      affectedTechnology: 'Express.js',
+      protectContent: {
+        summary: 'CVE-2026-1234 requires patching.',
+        evidence: ['CVE-2026-1234 requires patching'],
+        actions: ['Patch Express.js'],
+      },
+      article: {
+        ...analysis.article,
+        source: {
+          role: 'operational',
+          eligibleDirections: ['protect'],
+          preferredDirection: 'protect',
+        },
+        rawContent: 'CVE-2026-1234 requires patching before the next deployment.',
+      },
+    };
+
+    await expect(
+      service.classifyDirection(contextualAnalysis, [], ['Express.js']),
+    ).resolves.toEqual(expect.objectContaining({ protectFit: true }));
+    const prompt = (service as any).openai.chat.completions.create.mock.calls[0][0].messages[0]
+      .content;
+    expect(prompt).toContain('Source role: operational');
+    expect(prompt).toContain(
+      'Affected technology (use only as supporting context, not as evidence): Express.js',
+    );
+    expect(prompt).toContain('CVE-2026-1234 requires patching');
+  });
 });

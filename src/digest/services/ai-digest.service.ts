@@ -89,7 +89,11 @@ export class AiDigestService implements OnModuleInit {
       `User interests: ${interests.join(', ') || 'none'}`,
       `User technologies: ${technologies.join(', ') || 'none'}`,
       `Article title: ${analysis.article.title}`,
+      `Source role: ${analysis.article.source?.role ?? 'unknown'}`,
+      `Source eligible directions: ${analysis.article.source?.eligibleDirections?.join(', ') || 'unknown'}`,
+      `Source preferred direction: ${analysis.article.source?.preferredDirection ?? 'none'}`,
       `Source article body excerpt (use this as the evidence source, up to 5000 characters): ${analysis.article.rawContent?.slice(0, 5000) || 'none'}`,
+      `Affected technology (use only as supporting context, not as evidence): ${analysis.affectedTechnology ?? 'none'}`,
       `Article summary: ${analysis.longSummary ?? analysis.shortSummary ?? analysis.article.summaryFromFeed ?? ''}`,
       `Freeform tags: ${analysis.tags?.join(', ') || 'none'}`,
       `Structured analysis metadata: ${JSON.stringify({
@@ -99,6 +103,7 @@ export class AiDigestService implements OnModuleInit {
         evergreen: analysis.evergreen,
         releaseData: analysis.releaseData,
         securityData: analysis.securityData,
+        protectContent: analysis.protectContent,
       })}`,
     ].join('\n');
 

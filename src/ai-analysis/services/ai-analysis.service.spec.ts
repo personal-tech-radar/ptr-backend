@@ -621,8 +621,64 @@ describe('AiAnalysisService', () => {
         ArticleAnalysis,
         expect.objectContaining({
           protectContent: {
-            summary: 'The vulnerability may affect applications.',
+            summary: 'Source evidence: vulnerability affects React',
             evidence: ['vulnerability affects React'],
+            actions: [],
+          },
+        }),
+      );
+    });
+
+    it('falls back to source evidence when Protect summary adds an unsupported action', async () => {
+      mockArticlesService.findOne.mockResolvedValue({
+        ...article,
+        summaryFromFeed: 'A vulnerability affects React applications.',
+        rawContent: 'A vulnerability affects React applications.',
+      });
+      mockFullAnalysis({
+        protectContent: {
+          summary: 'Upgrade React immediately and rotate every credential.',
+          evidence: ['vulnerability affects React applications'],
+          actions: [],
+        },
+      });
+
+      await service.analyzeArticle(articleId);
+
+      expect(mockManager.save).toHaveBeenCalledWith(
+        ArticleAnalysis,
+        expect.objectContaining({
+          protectContent: {
+            summary: 'Source evidence: vulnerability affects React applications',
+            evidence: ['vulnerability affects React applications'],
+            actions: [],
+          },
+        }),
+      );
+    });
+
+    it('rejects an ungrounded action repeated in the Protect summary', async () => {
+      mockArticlesService.findOne.mockResolvedValue({
+        ...article,
+        summaryFromFeed: 'A vulnerability affects React applications.',
+        rawContent: 'A vulnerability affects React applications.',
+      });
+      mockFullAnalysis({
+        protectContent: {
+          summary: 'The vulnerability affects React applications; rotate every credential.',
+          evidence: ['vulnerability affects React applications'],
+          actions: ['rotate every credential'],
+        },
+      });
+
+      await service.analyzeArticle(articleId);
+
+      expect(mockManager.save).toHaveBeenCalledWith(
+        ArticleAnalysis,
+        expect.objectContaining({
+          protectContent: {
+            summary: 'Source evidence: vulnerability affects React applications',
+            evidence: ['vulnerability affects React applications'],
             actions: [],
           },
         }),
