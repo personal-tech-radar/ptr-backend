@@ -255,6 +255,36 @@ describe('EmailTemplateService', () => {
     });
   });
 
+  it('renders Protect editorial fields with readable technology and semantic evidence/action lists', () => {
+    const protectItem: DigestEmailItem = {
+      ...item,
+      title: 'Original feed title',
+      displayHeadline: 'ExpressJS vulnerability requires an upgrade',
+      affectedTechnology: 'Express.js',
+      direction: DigestDirection.PROTECT,
+      protectContent: {
+        summary: 'The issue may allow remote code execution.',
+        evidence: ['Remote code execution is described in the source.'],
+        actions: ['Upgrade Express.js and rotate credentials.'],
+      },
+    };
+
+    const html = service.renderHtml('Daily Digest / 2026.12.12', 'Intro text', [protectItem]);
+    const text = service.renderText('Daily Digest / 2026.12.12', 'Intro text', [protectItem]);
+
+    expect(html).toContain(protectItem.displayHeadline);
+    expect(html).toContain('Technology: Express.js');
+    expect(html).toContain('<ul');
+    expect(html).toContain(
+      '<li style="margin:4px 0;">Remote code execution is described in the source.</li>',
+    );
+    expect(html).toContain('<strong>What to do</strong>');
+    expect(text).toContain('Technology: Express.js');
+    expect(text).toContain('Evidence: Remote code execution is described in the source.');
+    expect(text).toContain('Action: Upgrade Express.js and rotate credentials.');
+    expect(text).not.toContain('Original feed title');
+  });
+
   describe('feedback buttons (dropped for personal digests)', () => {
     it('never renders feedback buttons — the markup was removed entirely (decision #4)', () => {
       const html = service.renderHtml('Subject', 'Intro text', [item]);

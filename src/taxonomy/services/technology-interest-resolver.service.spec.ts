@@ -208,4 +208,30 @@ describe('TechnologyInterestResolverService', () => {
       expect(mockRepository.save).not.toHaveBeenCalled();
     });
   });
+
+  describe('resolveExistingExact', () => {
+    it('returns an exact or alias match without running similarity lookup', async () => {
+      const existing = {
+        id: 'ti-exact',
+        normalizedName: 'expressjs',
+        aliases: ['express.js'],
+      } as unknown as TechnologyInterest;
+      mockRepository.findOne.mockResolvedValue(existing);
+
+      await expect(
+        service.resolveExistingExact(TechnologyInterestKind.TECHNOLOGY, 'ExpressJS'),
+      ).resolves.toBe(existing);
+      expect(mockRepository.createQueryBuilder).not.toHaveBeenCalled();
+    });
+
+    it('returns null for a close spelling that is not an explicit alias', async () => {
+      mockRepository.findOne.mockResolvedValue(null);
+      mockQueryBuilder.getOne.mockResolvedValue(null);
+
+      await expect(
+        service.resolveExistingExact(TechnologyInterestKind.TECHNOLOGY, 'Express.js'),
+      ).resolves.toBeNull();
+      expect(mockQueryBuilder.orderBy).not.toHaveBeenCalled();
+    });
+  });
 });

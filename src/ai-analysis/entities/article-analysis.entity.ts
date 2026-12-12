@@ -20,6 +20,12 @@ export enum ArticleMaterialType {
   REFERENCE = 'reference',
 }
 
+export interface ProtectContent {
+  summary: string;
+  evidence: string[];
+  actions: string[];
+}
+
 export enum ArticleComplexityLevel {
   BEGINNER = 'beginner',
   INTERMEDIATE = 'intermediate',
@@ -64,6 +70,13 @@ export class ArticleAnalysis {
   @Column({ type: 'text', nullable: true })
   shortSummary: string | null;
 
+  // Stable portal/email presentation fields produced from the grounded analysis.
+  @Column({ type: 'text', nullable: true })
+  displayHeadline: string | null;
+
+  @Column({ type: 'varchar', nullable: true })
+  affectedTechnology: string | null;
+
   @Column({ type: 'text', nullable: true })
   longSummary: string | null;
 
@@ -72,6 +85,9 @@ export class ArticleAnalysis {
 
   @Column({ type: 'text', nullable: true })
   practicalValue: string | null;
+
+  @Column({ type: 'jsonb', nullable: true })
+  protectContent: ProtectContent | null;
 
   @Column('simple-array', { nullable: true })
   tags: string[] | null;

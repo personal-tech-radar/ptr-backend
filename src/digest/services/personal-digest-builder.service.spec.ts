@@ -134,17 +134,17 @@ describe('PersonalDigestBuilderService', () => {
 
     const selected = await (service as any).selectDaily(scored, 3, 'user');
 
-    expect(selected).toHaveLength(6);
+    expect(selected).toHaveLength(5);
     expect(
       selected.filter((item: any) => item.direction === DigestDirection.DISCOVER),
-    ).toHaveLength(4);
+    ).toHaveLength(3);
     expect(selected.filter((item: any) => item.direction === DigestDirection.PROTECT)).toHaveLength(
       2,
     );
     expect(
       selected.some((item: any) => item.candidate.analysis.article.sourceId === 'candidate-source'),
     ).toBe(true);
-    expect(selected[3].isCandidate).toBe(true);
+    expect(selected.some((item: any) => item.isCandidate)).toBe(true);
     expect(selected[0].isCandidate).toBe(false);
   });
 
@@ -280,10 +280,10 @@ describe('PersonalDigestBuilderService', () => {
       result: { eligible: true, score: 94, breakdown: {} },
     };
     const selected = await (service as any).selectDaily([...ordinary, candidate], 3, 'user');
-    expect(selected).toHaveLength(6);
+    expect(selected).toHaveLength(4);
     expect(
       selected.filter((item: any) => item.direction === DigestDirection.DISCOVER),
-    ).toHaveLength(5);
+    ).toHaveLength(3);
     expect(selected.filter((item: any) => item.direction === DigestDirection.PROTECT)).toHaveLength(
       1,
     );

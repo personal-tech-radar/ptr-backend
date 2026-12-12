@@ -238,8 +238,12 @@ export class PersonalDigestBuilderService {
       const actions = actionMap.get(analysis.articleId)!;
       return {
         title: analysis.article.title,
+        displayHeadline: analysis.displayHeadline ?? analysis.article.title,
+        affectedTechnology: analysis.affectedTechnology,
         sourceName: analysis.article.source?.name ?? '',
         shortSummary: analysis.shortSummary ?? '',
+        whyItMatters: analysis.whyItMatters ?? undefined,
+        protectContent: direction === DigestDirection.PROTECT ? analysis.protectContent : null,
         trackingUrl,
         originalUrl: analysis.article.url,
         openUrl: trackingUrl,
@@ -464,22 +468,28 @@ export class PersonalDigestBuilderService {
         if (source?.role === SourceRole.OPERATIONAL) return direction === DigestDirection.PROTECT;
         return true;
       };
+      const sourcePreferred = source?.preferredDirection
+        ? (source.preferredDirection as unknown as DigestDirection)
+        : null;
+      const protectAllowed =
+        sourcePreferred !== DigestDirection.PROTECT || classification.protectEvidence.length > 0;
       if (
         (!classification.discoverFit || !eligible(DigestDirection.DISCOVER)) &&
-        (!classification.protectFit || !eligible(DigestDirection.PROTECT))
+        (!classification.protectFit || !eligible(DigestDirection.PROTECT) || !protectAllowed)
       )
         continue;
-      const preferred = source?.preferredDirection
-        ? (source.preferredDirection as unknown as DigestDirection)
-        : classification.preferredDirection;
+      const preferred = sourcePreferred ?? classification.preferredDirection;
       const direction =
-        preferred && this.fitsDirection(classification, preferred) && eligible(preferred)
+        preferred &&
+          this.fitsDirection(classification, preferred) &&
+          eligible(preferred) &&
+          !(sourcePreferred === DigestDirection.PROTECT && classification.protectEvidence.length === 0)
           ? preferred
           : existing?.direction &&
               this.fitsDirection(classification, existing.direction) &&
               eligible(existing.direction)
             ? existing.direction
-            : classification.protectFit && eligible(DigestDirection.PROTECT)
+            : classification.protectFit && eligible(DigestDirection.PROTECT) && protectAllowed
               ? DigestDirection.PROTECT
               : classification.discoverFit && eligible(DigestDirection.DISCOVER)
                 ? DigestDirection.DISCOVER
@@ -511,8 +521,7 @@ export class PersonalDigestBuilderService {
     const used = new Set<string>();
     const add = (item: (typeof classified)[number]) => {
       const count = counts.get(item.direction) ?? 0;
-      const directionLimit =
-        item.direction === DigestDirection.PROTECT ? perDirection : perDirection * 2;
+      const directionLimit = perDirection;
       if (
         used.has(item.candidate.analysis.articleId) ||
         count >= directionLimit ||

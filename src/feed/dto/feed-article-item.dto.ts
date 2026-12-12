@@ -3,6 +3,7 @@ import {
   ArticleComplexityLevel,
   ArticleMaterialType,
 } from '../../ai-analysis/entities/article-analysis.entity';
+import { ProtectContent } from '../../ai-analysis/entities/article-analysis.entity';
 import { DigestDirection } from '../../digest/entities/digest-item.entity';
 
 export class FeedArticleItemDto {
@@ -11,6 +12,10 @@ export class FeedArticleItemDto {
 
   @ApiProperty({ description: 'Article title', example: 'Understanding NestJS Modules' })
   title: string;
+  @ApiProperty({ description: 'Grounded readable headline for portal presentation.' })
+  displayHeadline: string;
+  @ApiProperty({ nullable: true })
+  affectedTechnology: string | null;
 
   @ApiProperty({
     description:
@@ -28,6 +33,8 @@ export class FeedArticleItemDto {
 
   @ApiProperty({ description: 'Short summary', example: 'A quick tour of module boundaries.' })
   shortSummary: string;
+  @ApiProperty({ type: Object, nullable: true })
+  protectContent: ProtectContent | null;
 
   @ApiProperty({
     description: 'Complexity level',

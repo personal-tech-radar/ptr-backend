@@ -16,8 +16,10 @@ import {
   ArticleAnalysis,
   ArticleComplexityLevel,
   ArticleMaterialType,
+  ProtectContent,
 } from '../entities/article-analysis.entity';
 import { ArticleTechnologyInterest } from '../entities/article-technology-interest.entity';
+import { safeDisplayHeadline } from '../utils/display-headline.util';
 
 interface PreAnalysisResult {
   isEnglish: boolean;
@@ -26,10 +28,13 @@ interface PreAnalysisResult {
 }
 
 interface FullAnalysisResult {
+  displayHeadline: string;
+  affectedTechnology: string | null;
   shortSummary: string;
   longSummary: string;
   whyItMatters: string;
   practicalValue: string;
+  protectContent: ProtectContent | null;
   tags: string[];
   relevanceScore: number;
   qualityScore: number;
@@ -256,18 +261,32 @@ export class AiAnalysisService implements OnModuleInit {
       const result = await this.callOpenAI(article);
       const finalScore = Number(result.relevanceScore) * 0.6 + Number(result.qualityScore) * 0.4;
 
-      const technologyInterestIds = await this.resolveSignalLinks(
+      const resolved = await this.resolveSignalLinks(
         result.technologySignals,
         result.interestSignals,
       );
+      const affectedTechnology = result.affectedTechnology
+        ? await this.technologyInterestResolverService.resolveExistingExact(
+            TechnologyInterestKind.TECHNOLOGY,
+            result.affectedTechnology,
+          )
+        : null;
+      const canonicalAffectedTechnology =
+        affectedTechnology && resolved.technologyIds.includes(affectedTechnology.id)
+          ? affectedTechnology.name
+          : null;
       await this.dataSource.transaction(async (manager) => {
         // Mutate the already-fetched entity and save() it, rather than manager.update() with a
         // partial — TypeORM's QueryDeepPartialEntity typing for update() doesn't accept the
         // jsonb Record<string, unknown> shape of releaseData/securityData cleanly.
         analysis.shortSummary = result.shortSummary;
+        analysis.displayHeadline = result.displayHeadline;
+        // The portal receives a canonical taxonomy name, never an untrusted model synonym.
+        analysis.affectedTechnology = canonicalAffectedTechnology;
         analysis.longSummary = result.longSummary;
         analysis.whyItMatters = result.whyItMatters;
         analysis.practicalValue = result.practicalValue;
+        analysis.protectContent = result.protectContent;
         analysis.tags = result.tags;
         analysis.relevanceScore = result.relevanceScore;
         analysis.qualityScore = result.qualityScore;
@@ -290,7 +309,7 @@ export class AiAnalysisService implements OnModuleInit {
         // preserving the previous snapshot if any write fails.
         await manager.delete(ArticleTechnologyInterest, { articleId });
 
-        for (const technologyInterestId of technologyInterestIds) {
+        for (const technologyInterestId of resolved.ids) {
           await manager.save(
             ArticleTechnologyInterest,
             manager.create(ArticleTechnologyInterest, { articleId, technologyInterestId }),
@@ -342,31 +361,42 @@ export class AiAnalysisService implements OnModuleInit {
   }
 
   // Resolves each technologySignals/interestSignals entry against the existing taxonomy catalog
-  // only (TechnologyInterestResolverService.resolveExisting — never resolve()/create). Unmatched
-  // signals are dropped silently: an article's analysis output must never grow the taxonomy.
+  // only (exact canonical name or explicit alias; never resolve()/create or fuzzy similarity).
+  // Unmatched signals are dropped silently: an article's analysis output must never grow or
+  // ambiguously remap the taxonomy.
   private async resolveSignalLinks(
     technologySignals: string[],
     interestSignals: string[],
-  ): Promise<string[]> {
+  ): Promise<{ ids: string[]; technologyIds: string[]; technologyNames: string[] }> {
     const resolvedIds: string[] = [];
+    const technologyIds: string[] = [];
+    const technologyNames: string[] = [];
 
     for (const rawName of technologySignals) {
-      const match = await this.technologyInterestResolverService.resolveExisting(
+      const match = await this.technologyInterestResolverService.resolveExistingExact(
         TechnologyInterestKind.TECHNOLOGY,
         rawName,
       );
-      if (match) resolvedIds.push(match.id);
+      if (match) {
+        resolvedIds.push(match.id);
+        technologyIds.push(match.id);
+        technologyNames.push(match.name);
+      }
     }
 
     for (const rawName of interestSignals) {
-      const match = await this.technologyInterestResolverService.resolveExisting(
+      const match = await this.technologyInterestResolverService.resolveExistingExact(
         TechnologyInterestKind.INTEREST,
         rawName,
       );
       if (match) resolvedIds.push(match.id);
     }
 
-    return Array.from(new Set(resolvedIds));
+    return {
+      ids: Array.from(new Set(resolvedIds)),
+      technologyIds: Array.from(new Set(technologyIds)),
+      technologyNames: Array.from(new Set(technologyNames)),
+    };
   }
 
   private async callOpenAIPreAnalysis(
@@ -462,10 +492,14 @@ export class AiAnalysisService implements OnModuleInit {
     const parsed = JSON.parse(raw);
 
     return {
+      displayHeadline: safeDisplayHeadline(parsed.displayHeadline, article.title),
+      affectedTechnology:
+        typeof parsed.affectedTechnology === 'string' ? parsed.affectedTechnology.trim() : null,
       shortSummary: String(parsed.shortSummary ?? ''),
       longSummary: String(parsed.longSummary ?? parsed.shortSummary ?? ''),
       whyItMatters: String(parsed.whyItMatters ?? ''),
       practicalValue: String(parsed.practicalValue ?? ''),
+      protectContent: this.parseProtectContent(parsed.protectContent, article),
       tags: Array.isArray(parsed.tags) ? parsed.tags.map(String) : [],
       relevanceScore: clampScore(parsed.relevanceScore),
       qualityScore: clampScore(parsed.qualityScore),
@@ -492,6 +526,52 @@ export class AiAnalysisService implements OnModuleInit {
       shouldIncludeInWeeklyDigest: Boolean(parsed.shouldIncludeInWeeklyDigest),
     };
   }
+
+  private parseProtectContent(
+    value: unknown,
+    article: { title: string; summaryFromFeed?: string | null; rawContent?: string | null },
+  ): ProtectContent | null {
+    if (!value || typeof value !== 'object') return null;
+    const raw = value as Record<string, unknown>;
+    const summary = typeof raw.summary === 'string' ? raw.summary.trim() : '';
+    const evidence = Array.isArray(raw.evidence)
+      ? raw.evidence
+          .filter((item): item is string => typeof item === 'string')
+          .map((item) => item.trim())
+          .filter(Boolean)
+      : [];
+    const actions = Array.isArray(raw.actions)
+      ? raw.actions
+          .filter((item): item is string => typeof item === 'string')
+          .map((item) => item.trim())
+          .filter(Boolean)
+      : [];
+    const corpus = normalizeText(
+      [article.title, article.summaryFromFeed, article.rawContent].filter(Boolean).join(' '),
+    );
+    const groundedEvidence = evidence.filter((item) => corpus.includes(normalizeText(item)));
+    // Guidance is intentionally discarded unless the model supplied source-grounded evidence.
+    // This prevents a generic specialist article from acquiring invented remediation steps.
+    if (!summary || groundedEvidence.length === 0) return null;
+    const groundedActions = actions.filter((action) => {
+      const normalizedAction = normalizeText(action);
+      return normalizedAction.length > 0 && corpus.includes(normalizedAction);
+    });
+    return {
+      summary,
+      evidence: groundedEvidence.slice(0, 3),
+      actions: groundedActions.slice(0, 5),
+    };
+  }
+}
+
+function normalizeText(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim()
+    .replace(/\s+/g, ' ');
 }
 
 function clampScore(value: unknown): number {

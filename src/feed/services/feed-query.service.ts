@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, IsNull, Repository } from 'typeorm';
 import { ArticleAnalysis } from '../../ai-analysis/entities/article-analysis.entity';
+import { safeDisplayHeadline } from '../../ai-analysis/utils/display-headline.util';
 import { ArticleTechnologyInterest } from '../../ai-analysis/entities/article-technology-interest.entity';
 import { ArticleStatus } from '../../articles/entities/article.entity';
 import { LoggingService } from '../../common/logging/logging.service';
@@ -391,12 +392,15 @@ export class FeedQueryService {
     return {
       articleId: analysis.articleId,
       title: analysis.article.title,
+      displayHeadline: safeDisplayHeadline(analysis.displayHeadline, analysis.article.title),
+      affectedTechnology: analysis.affectedTechnology,
       // Falls back to the raw URL only if the batch link call somehow didn't cover this article
       // id — should never happen since finalArticleIds is built from the same rawDayGroups.
       url: linkId ? `${appUrl}/r/${linkId}` : analysis.article.url,
       sourceName: analysis.article.source?.name ?? '',
       publishedAt: analysis.article.publishedAt as Date,
       shortSummary: analysis.shortSummary ?? '',
+      protectContent: analysis.protectContent,
       complexityLevel: analysis.complexityLevel,
       materialType: analysis.materialType,
       score: item.result.score,

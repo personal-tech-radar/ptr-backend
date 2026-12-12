@@ -1,4 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ProtectContent } from '../../ai-analysis/entities/article-analysis.entity';
 
 export class PublicTaxonomyItemDto {
   @ApiProperty()
@@ -12,6 +13,10 @@ export class PublicArticleResponseDto {
   id: string;
   @ApiProperty()
   title: string;
+  @ApiProperty({ description: 'Grounded readable headline for portal presentation.' })
+  displayHeadline: string;
+  @ApiPropertyOptional({ nullable: true })
+  affectedTechnology: string | null;
   @ApiProperty()
   originalUrl: string;
   @ApiProperty()
@@ -26,6 +31,8 @@ export class PublicArticleResponseDto {
   summary: string | null;
   @ApiPropertyOptional({ description: 'Detailed three-paragraph article-page summary.' })
   longSummary: string | null;
+  @ApiPropertyOptional({ type: Object, nullable: true })
+  protectContent: ProtectContent | null;
   @ApiProperty({ type: [PublicTaxonomyItemDto] })
   technologies: PublicTaxonomyItemDto[];
   @ApiProperty({ type: [PublicTaxonomyItemDto] })

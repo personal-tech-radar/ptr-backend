@@ -2,6 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import { ArticleAnalysis } from '../../ai-analysis/entities/article-analysis.entity';
+import { safeDisplayHeadline } from '../../ai-analysis/utils/display-headline.util';
 import { ArticleTechnologyInterest } from '../../ai-analysis/entities/article-technology-interest.entity';
 import { PaginatedResponseDto } from '../../common/dto/paginated-response.dto';
 import { TechnologyInterestKind } from '../../taxonomy/entities/technology-interest.entity';
@@ -73,6 +74,8 @@ export class PublicArticlesService {
       return {
         id: article.id,
         title: article.title,
+        displayHeadline: safeDisplayHeadline(analysis.displayHeadline, article.title),
+        affectedTechnology: analysis.affectedTechnology,
         originalUrl: article.url,
         publicRedirectUrl: `/go/articles/${article.id}`,
         source: { id: article.source.id, name: article.source.name, type: article.source.type },
@@ -80,6 +83,7 @@ export class PublicArticlesService {
         publishedAt: article.publishedAt,
         summary: analysis.shortSummary ?? article.summaryFromFeed,
         longSummary: analysis.longSummary ?? analysis.shortSummary ?? article.summaryFromFeed,
+        protectContent: analysis.protectContent,
         technologies: mapTaxonomy(TechnologyInterestKind.TECHNOLOGY),
         interests: mapTaxonomy(TechnologyInterestKind.INTEREST),
         complexity: analysis.complexityLevel,

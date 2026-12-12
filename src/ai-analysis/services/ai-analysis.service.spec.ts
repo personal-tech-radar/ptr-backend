@@ -37,6 +37,7 @@ describe('AiAnalysisService', () => {
   const mockResolverService = {
     resolve: jest.fn(),
     resolveExisting: jest.fn(),
+    resolveExistingExact: jest.fn(),
   };
 
   const mockManager = {
@@ -59,7 +60,7 @@ describe('AiAnalysisService', () => {
     jest.clearAllMocks();
     mockArticlesService.findOne.mockResolvedValue(article);
     mockManager.findOne.mockResolvedValue(null);
-    mockResolverService.resolveExisting.mockResolvedValue(null);
+    mockResolverService.resolveExistingExact.mockResolvedValue(null);
 
     service = new AiAnalysisService(
       mockAnalysisRepo as any,
@@ -436,11 +437,11 @@ describe('AiAnalysisService', () => {
 
     it('creates an ArticleTechnologyInterest link for a matched signal', async () => {
       mockFullAnalysis({ technologySignals: ['Kubernetes'], interestSignals: [] });
-      mockResolverService.resolveExisting.mockResolvedValueOnce({ id: 'ti-1' });
+      mockResolverService.resolveExistingExact.mockResolvedValueOnce({ id: 'ti-1' });
 
       await service.analyzeArticle(articleId);
 
-      expect(mockResolverService.resolveExisting).toHaveBeenCalledWith(
+      expect(mockResolverService.resolveExistingExact).toHaveBeenCalledWith(
         TechnologyInterestKind.TECHNOLOGY,
         'Kubernetes',
       );
@@ -452,7 +453,7 @@ describe('AiAnalysisService', () => {
 
     it('replaces obsolete taxonomy links transactionally on successful re-analysis', async () => {
       mockFullAnalysis({ technologySignals: ['NewSignal'], interestSignals: [] });
-      mockResolverService.resolveExisting.mockResolvedValueOnce({ id: 'ti-new' });
+      mockResolverService.resolveExistingExact.mockResolvedValueOnce({ id: 'ti-new' });
 
       await service.analyzeArticle(articleId);
 
@@ -465,7 +466,9 @@ describe('AiAnalysisService', () => {
 
     it('keeps existing taxonomy links untouched when re-analysis fails before the transaction', async () => {
       mockFullAnalysis({ technologySignals: ['NewSignal'], interestSignals: [] });
-      mockResolverService.resolveExisting.mockRejectedValueOnce(new Error('resolver unavailable'));
+      mockResolverService.resolveExistingExact.mockRejectedValueOnce(
+        new Error('resolver unavailable'),
+      );
 
       await service.analyzeArticle(articleId);
 
@@ -478,11 +481,29 @@ describe('AiAnalysisService', () => {
 
     it('drops an unmatched signal silently, never calling resolve()/create', async () => {
       mockFullAnalysis({ technologySignals: ['SomeBrandNewTool'], interestSignals: [] });
-      mockResolverService.resolveExisting.mockResolvedValueOnce(null);
+      mockResolverService.resolveExistingExact.mockResolvedValueOnce(null);
 
       await service.analyzeArticle(articleId);
 
       expect(mockResolverService.resolve).not.toHaveBeenCalled();
+      expect(mockManager.save).not.toHaveBeenCalledWith(
+        ArticleTechnologyInterest,
+        expect.anything(),
+      );
+    });
+
+    it('uses exact or alias-only resolution and does not fall back to fuzzy similarity', async () => {
+      mockFullAnalysis({ technologySignals: ['ExpressJS'], interestSignals: [] });
+      mockResolverService.resolveExisting.mockResolvedValueOnce({ id: 'fuzzy-match' });
+      mockResolverService.resolveExistingExact.mockResolvedValueOnce(null);
+
+      await service.analyzeArticle(articleId);
+
+      expect(mockResolverService.resolveExistingExact).toHaveBeenCalledWith(
+        TechnologyInterestKind.TECHNOLOGY,
+        'ExpressJS',
+      );
+      expect(mockResolverService.resolveExisting).not.toHaveBeenCalled();
       expect(mockManager.save).not.toHaveBeenCalledWith(
         ArticleTechnologyInterest,
         expect.anything(),
@@ -506,6 +527,106 @@ describe('AiAnalysisService', () => {
       await service.analyzeArticle(articleId);
 
       expect(mockDataSource.transaction).toHaveBeenCalledTimes(1);
+    });
+
+    it('persists the display headline, canonical technology, and grounded Protect content', async () => {
+      mockArticlesService.findOne.mockResolvedValue({
+        ...article,
+        summaryFromFeed: 'ExpressJS vulnerability allows remote code execution',
+        rawContent: 'Upgrade ExpressJS and rotate credentials after remote code execution.',
+      });
+      mockFullAnalysis({
+        displayHeadline: 'ExpressJS vulnerability requires an upgrade',
+        affectedTechnology: 'ExpressJS',
+        technologySignals: ['ExpressJS'],
+        protectContent: {
+          summary: 'The vulnerability may allow remote code execution.',
+          evidence: ['remote code execution'],
+          actions: ['Upgrade ExpressJS and rotate credentials'],
+        },
+      });
+      mockResolverService.resolveExistingExact.mockResolvedValueOnce({
+        id: 'technology-express',
+        name: 'Express.js',
+      });
+      mockResolverService.resolveExistingExact.mockResolvedValueOnce({
+        id: 'technology-express',
+        name: 'Express.js',
+      });
+
+      await service.analyzeArticle(articleId);
+
+      expect(mockManager.save).toHaveBeenCalledWith(
+        ArticleAnalysis,
+        expect.objectContaining({
+          displayHeadline: 'ExpressJS vulnerability requires an upgrade',
+          affectedTechnology: 'Express.js',
+          protectContent: {
+            summary: 'The vulnerability may allow remote code execution.',
+            evidence: ['remote code execution'],
+            actions: ['Upgrade ExpressJS and rotate credentials'],
+          },
+        }),
+      );
+    });
+
+    it('persists the affected technology selected by analysis only when it is article-linked', async () => {
+      mockArticlesService.findOne.mockResolvedValue({
+        ...article,
+        title: 'Angular and React security update',
+        summaryFromFeed: 'A React vulnerability affects applications using Angular and React.',
+        rawContent: 'Update React to address the vulnerability.',
+      });
+      mockFullAnalysis({
+        affectedTechnology: 'React',
+        technologySignals: ['Angular', 'React'],
+      });
+      mockResolverService.resolveExistingExact.mockImplementation(
+        async (_kind: TechnologyInterestKind, name: string) => {
+          if (name === 'Angular') return { id: 'technology-angular', name: 'Angular' };
+          if (name === 'React') return { id: 'technology-react', name: 'React' };
+          return null;
+        },
+      );
+
+      await service.analyzeArticle(articleId);
+
+      expect(mockManager.save).toHaveBeenCalledWith(
+        ArticleAnalysis,
+        expect.objectContaining({ affectedTechnology: 'React' }),
+      );
+      expect(mockResolverService.resolveExistingExact).toHaveBeenCalledWith(
+        TechnologyInterestKind.TECHNOLOGY,
+        'React',
+      );
+    });
+
+    it('rejects unrelated Protect advice that only shares corpus words', async () => {
+      mockArticlesService.findOne.mockResolvedValue({
+        ...article,
+        summaryFromFeed: 'A vulnerability affects React applications.',
+        rawContent: 'Update React to address the vulnerability.',
+      });
+      mockFullAnalysis({
+        protectContent: {
+          summary: 'The vulnerability may affect applications.',
+          evidence: ['vulnerability affects React'],
+          actions: ['Review React and update dependencies'],
+        },
+      });
+
+      await service.analyzeArticle(articleId);
+
+      expect(mockManager.save).toHaveBeenCalledWith(
+        ArticleAnalysis,
+        expect.objectContaining({
+          protectContent: {
+            summary: 'The vulnerability may affect applications.',
+            evidence: ['vulnerability affects React'],
+            actions: [],
+          },
+        }),
+      );
     });
   });
 });

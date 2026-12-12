@@ -8,8 +8,9 @@ processor owns BullMQ execution, retry state, metrics, and sanitized terminal fa
 ## Data flow
 
 Pre-analysis receives the current taxonomy and decides only whether processing continues. Full analysis
-stores quality, short and long summaries, normalized difficulty, and taxonomy links in `ArticleAnalysis`
-and related link entities.
+stores quality, a stable readable `displayHeadline`, short and long summaries, the canonical
+`affectedTechnology`, structured grounded `protectContent`, normalized difficulty, and taxonomy
+links in `ArticleAnalysis` and related link entities.
 
 ## Invariants and extension
 
@@ -23,6 +24,9 @@ The model receives the current global taxonomy catalog and article content when 
 and interest signals resolve to canonical catalog entries or aliases; bounded similarity only matches
 near spellings and never creates a taxonomy entry during analysis. `shortSummary` is used in lists and
 digests. `longSummary` is a grounded, search-friendly three-paragraph explanation for article pages.
+`protectContent` is nullable and contains only source-grounded evidence and action guidance; clients
+omit the section when it is null or has no evidence. Technology presentation uses the canonical
+taxonomy name after alias resolution, never an arbitrary model synonym.
 The migration that introduced `longSummary` backfilled existing short summaries.
 
 Articles without a trustworthy publication date, or older than the analysis window, remain stored for

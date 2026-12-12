@@ -36,11 +36,22 @@ Evidence and quality rules:
   invent infrastructure implications for AI policy or moratorium pieces.
 
 Return JSON with:
+- displayHeadline: a readable, specific headline for portal and email presentation. Never return only
+  a version, date, ticket number, or other bare release token; use the article title when no better
+  grounded headline is available.
+- affectedTechnology: the single exact technology most directly affected by the article, using only
+  one canonical taxonomy name or alias from the supplied catalog, or null when the article does not
+  establish one. Never infer a related technology.
 - shortSummary: a single substantial paragraph (target 120-180 words, not a list of short sentences) that gives the reader enough to decide whether to open the article. It must: explain what the article is actually about; name its main argument, event, tool, practice, or technical idea; and explain why it may matter to someone working on backend systems, architecture, or infrastructure. Use plain, concrete language grounded only in what the article itself says — do not add numbers, claims, or details that are not present in the source material. Avoid marketing language (e.g. "game-changing", "revolutionary", "must-read") and vague filler (e.g. "in today's fast-paced world", "this is worth a look", "an interesting read")
   Start with the concrete subject, action, claim, or change rather than a generic meta-opening. Vary sentence openings and never begin with "The article discusses", "The article explores", or similar wording.
 - longSummary: exactly three coherent paragraphs (target 350-550 words total) for the article detail page. Explain the subject, important technical context, implementation or operational implications, and practical trade-offs. Make it useful and search-friendly without keyword stuffing, marketing claims, invented facts, or repeating the title. Use only details supported by the supplied article content.
 - whyItMatters: 3 sentences explaining why this is relevant to the engineering community, what problem or trend it responds to, and what the broader implications are. If there is no concrete engineering relevance, say so explicitly rather than inventing implications.
 - practicalValue: 3 sentences explaining how a backend architect or tech lead can apply this, what decisions or trade-offs it informs, and what concrete next steps or takeaways it suggests. If there is no concrete technical application, say "No concrete engineering application is supported by the supplied material." and do not invent one.
+- protectContent: null unless the source contains concrete Protect evidence. Otherwise return an object
+  with `summary` (one grounded paragraph), `evidence` (1-3 short excerpts copied from the supplied
+  text), and `actions` (0-5 concrete actions explicitly supported by those excerpts). Never invent
+  remediation, configuration, mitigations, or next steps; generic claims that something is secure,
+  reliable, production-ready, or important are not evidence.
 - tags: array of short, freeform display tags (max 5) — not part of the taxonomy, just a label
 - relevanceScore: integer from 0 to 100
 - qualityScore: integer from 0 to 100
