@@ -16,7 +16,7 @@ export class MailService {
     this.resend = new Resend(apiKey);
   }
 
-  async sendDigest(digest: Digest, to: string): Promise<void> {
+  async sendDigest(digest: Digest, to: string, idempotencyKey?: string): Promise<void> {
     const from = this.sender();
 
     const { error } = await this.resend.emails.send({
@@ -25,6 +25,7 @@ export class MailService {
       subject: digest.subject,
       html: digest.htmlBody,
       text: digest.textBody,
+      ...(idempotencyKey ? { idempotencyKey } : {}),
     });
 
     if (error) {

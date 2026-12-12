@@ -21,6 +21,11 @@ import { DigestQueryService } from '../services/digest-query.service';
 import { QueueService } from '../../queue/services/queue.service';
 import { TriggerDigestDto } from '../dto/digest-response.dto';
 import { DigestBootstrapService } from '../services/digest-bootstrap.service';
+import {
+  AdminSendDailyDigestDto,
+  AdminSendDailyRevisionDigestDto,
+} from '../dto/admin-send-daily-digest.dto';
+import { AdminDigestDeliveryService } from '../services/admin-digest-delivery.service';
 
 @ApiTags('Admin - Digests')
 @ApiBearerAuth('administrator-bearer')
@@ -32,6 +37,7 @@ export class AdminDigestController {
     private readonly digestQueryService: DigestQueryService,
     private readonly queueService: QueueService,
     private readonly digestBootstrapService: DigestBootstrapService,
+    private readonly adminDigestDeliveryService: AdminDigestDeliveryService,
   ) {}
 
   @Get()
@@ -45,6 +51,40 @@ export class AdminDigestController {
   @ApiResponse({ status: 403, type: ErrorResponseDto })
   findAll(@Query() query: AdminQueryDigestDto): Promise<PaginatedResponseDto<DigestResponseDto>> {
     return this.digestQueryService.findAll(query);
+  }
+
+  @Post('send-daily')
+  @ApiOperation({
+    summary: 'Send one scheduled Daily Digest to an eligible user',
+    description:
+      'Builds the normal scheduled Daily Digest for the selected user and period, sends it only to that user, and records the scheduled delivery fact. It does not enqueue scheduler or preview work.',
+  })
+  @ApiResponse({ status: 201, description: 'Daily Digest sent or skipped because it was empty' })
+  @ApiResponse({ status: 400, type: ErrorResponseDto })
+  @ApiResponse({ status: 401, type: ErrorResponseDto })
+  @ApiResponse({ status: 403, type: ErrorResponseDto })
+  @ApiResponse({ status: 409, type: ErrorResponseDto })
+  sendDaily(@Body() dto: AdminSendDailyDigestDto) {
+    return this.adminDigestDeliveryService.sendDaily(dto.userId, dto.periodKey);
+  }
+
+  @Post('send-daily-revision')
+  @ApiOperation({
+    summary: 'Rebuild and send a changed Daily Digest to one user',
+    description:
+      'Rebuilds today’s Daily Digest with the current classifier, compares it with the sent scheduled digest, and sends a deterministic non-scheduled revision only when the selection changed.',
+  })
+  @ApiResponse({ status: 201, description: 'Revision sent or skipped as empty/unchanged' })
+  @ApiResponse({ status: 400, type: ErrorResponseDto })
+  @ApiResponse({ status: 401, type: ErrorResponseDto })
+  @ApiResponse({ status: 403, type: ErrorResponseDto })
+  @ApiResponse({ status: 409, type: ErrorResponseDto })
+  sendDailyRevision(@Body() dto: AdminSendDailyRevisionDigestDto) {
+    return this.adminDigestDeliveryService.sendDailyRevision(
+      dto.userId,
+      dto.periodKey,
+      dto.previewOnly ?? false,
+    );
   }
 
   @Post('trigger')

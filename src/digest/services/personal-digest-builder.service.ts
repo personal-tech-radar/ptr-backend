@@ -4,6 +4,7 @@ import { And, Between, In, LessThan, MoreThanOrEqual, Repository } from 'typeorm
 import { ArticleAnalysis } from '../../ai-analysis/entities/article-analysis.entity';
 import { ArticleTechnologyInterest } from '../../ai-analysis/entities/article-technology-interest.entity';
 import { Article, ArticleStatus } from '../../articles/entities/article.entity';
+import { ArticleMaterialType } from '../../ai-analysis/entities/article-analysis.entity';
 import { LoggingService } from '../../common/logging/logging.service';
 import { MetricsService } from '../../common/metrics/metrics.service';
 import {
@@ -42,7 +43,7 @@ import { DigestDirection, DigestItem } from '../entities/digest-item.entity';
 import { Digest, DigestDeliveryMode, DigestStatus, DigestType } from '../entities/digest.entity';
 import { DigestDeliveryFact } from '../entities/digest-delivery-fact.entity';
 import { UserArticleDirection } from '../entities/user-article-direction.entity';
-import { AiDigestService } from './ai-digest.service';
+import { AiDigestService, DigestDirectionClassification } from './ai-digest.service';
 import { DigestEmailItem, EmailTemplateService } from './email-template.service';
 
 const CONFIG: Record<DigestType, PersonalDigestConfig> = {
@@ -92,6 +93,11 @@ export class PersonalDigestBuilderService {
       mode?: DigestDeliveryMode;
       triggeringAdministratorId?: string;
       actualRecipientEmail?: string;
+      windowOverride?: {
+        periodStart: Date;
+        periodEnd: Date;
+        isMondayWindow?: boolean;
+      };
     } = {},
   ): Promise<Digest> {
     const deliveryMode = delivery.mode ?? DigestDeliveryMode.SCHEDULED;
@@ -102,9 +108,10 @@ export class PersonalDigestBuilderService {
 
     const config = CONFIG[type];
     const { periodStart, periodEnd } =
-      type === DigestType.WEEKLY
+      delivery.windowOverride ??
+      (type === DigestType.WEEKLY
         ? this.weeklyWindow(user.timezone!, periodKey)
-        : this.dailyWindow(user.timezone!, periodKey, config.periodHours);
+        : this.dailyWindow(user.timezone!, periodKey, config.periodHours));
     const previous =
       type === DigestType.DAILY
         ? await this.digestRepo.findOne({
@@ -117,8 +124,11 @@ export class PersonalDigestBuilderService {
             order: { sentAt: 'DESC' },
           })
         : null;
+    const isMondayWindow =
+      delivery.windowOverride?.isMondayWindow ?? this.isMondayWindow(user.timezone!, periodKey);
     const dailyStart =
-      !this.isMondayWindow(user.timezone!, periodKey) &&
+      !delivery.windowOverride &&
+      !isMondayWindow &&
       previous?.sentAt &&
       previous.sentAt > periodStart
         ? previous.sentAt
@@ -130,7 +140,7 @@ export class PersonalDigestBuilderService {
     let candidates = history
       ? history.map((item) => item.analysis)
       : await this.fetchCandidates(dailyStart, periodEnd);
-    if (type === DigestType.DAILY && this.isMondayWindow(user.timezone!, periodKey)) {
+    if (type === DigestType.DAILY && isMondayWindow && !delivery.windowOverride) {
       const deliveredArticleIds = await this.fetchDeliveredDailyArticleIds(
         user.id,
         periodStart,
@@ -427,26 +437,37 @@ export class PersonalDigestBuilderService {
             where: { userId, articleId: item.candidate.analysis.articleId },
           })
         : null;
-      const direction =
-        existing?.direction ??
-        (await this.aiDigestService.classifyDirection(
+      const classification = this.normalizeClassification(
+        await this.aiDigestService.classifyDirection(
           item.candidate.analysis,
           interests,
           technologies,
-        ));
-      if (!existing && this.directionRepo) {
+        ),
+      );
+      if (!classification.discoverFit && !classification.protectFit) continue;
+      const direction =
+        classification.preferredDirection ??
+        (existing?.direction && this.fitsDirection(classification, existing.direction)
+          ? existing.direction
+          : null);
+      if (!direction) continue;
+      if (this.directionRepo && (!existing || existing.direction !== direction)) {
         await this.directionRepo.save(
-          this.directionRepo.create({
-            userId,
-            articleId: item.candidate.analysis.articleId,
-            direction,
-          }),
+          existing
+            ? { ...existing, direction }
+            : this.directionRepo.create({
+                userId,
+                articleId: item.candidate.analysis.articleId,
+                direction,
+              }),
         );
       }
+      const sourceIsCandidate = candidateSourceIds.has(item.candidate.analysis.article.sourceId);
+      if (sourceIsCandidate && !this.isCandidateQualityFit(item)) continue;
       classified.push({
         ...item,
         direction,
-        isCandidate: candidateSourceIds.has(item.candidate.analysis.article.sourceId),
+        isCandidate: sourceIsCandidate,
       });
     }
     const selected: Array<
@@ -456,9 +477,11 @@ export class PersonalDigestBuilderService {
     const used = new Set<string>();
     const add = (item: (typeof classified)[number]) => {
       const count = counts.get(item.direction) ?? 0;
+      const directionLimit =
+        item.direction === DigestDirection.PROTECT ? perDirection : perDirection * 2;
       if (
         used.has(item.candidate.analysis.articleId) ||
-        count >= perDirection ||
+        count >= directionLimit ||
         selected.length >= perDirection * 2
       ) {
         return false;
@@ -468,15 +491,98 @@ export class PersonalDigestBuilderService {
       selected.push(item);
       return true;
     };
+    const ranked = [...classified].sort(
+      (a, b) =>
+        b.result.score +
+        Number(b.candidate.analysis.qualityScore ?? 0) * 0.1 -
+        (a.result.score + Number(a.candidate.analysis.qualityScore ?? 0) * 0.1),
+    );
+    const rankOf = (item: (typeof classified)[number]) =>
+      item.result.score + Number(item.candidate.analysis.qualityScore ?? 0) * 0.1;
     let reserved = 0;
-    for (const item of classified) {
-      if (!item.isCandidate || reserved >= 2) continue;
-      if (add(item)) reserved++;
+    const allocateSection = (direction: DigestDirection) => {
+      for (const item of ranked) {
+        if (item.direction !== direction) continue;
+        if (!item.isCandidate) {
+          add(item);
+          continue;
+        }
+        if (reserved >= 2) continue;
+        if (add(item)) {
+          reserved++;
+          continue;
+        }
+        // A candidate may replace a similarly ranked item in its own section, but never a
+        // materially stronger fit. Protect is allocated first so Discover cannot crowd it out.
+        const replaceIndex = selected.reduce<number | null>((weakestIndex, selectedItem, index) => {
+          if (selectedItem.direction !== item.direction) return weakestIndex;
+          if (weakestIndex === null) return index;
+          return rankOf(selectedItem) < rankOf(selected[weakestIndex]) ? index : weakestIndex;
+        }, null);
+        if (replaceIndex !== null && rankOf(item) + 5 >= rankOf(selected[replaceIndex])) {
+          const replaced = selected[replaceIndex];
+          used.delete(replaced.candidate.analysis.articleId);
+          selected[replaceIndex] = item;
+          used.add(item.candidate.analysis.articleId);
+          reserved++;
+        }
+      }
+    };
+    allocateSection(DigestDirection.PROTECT);
+    allocateSection(DigestDirection.DISCOVER);
+    return selected.sort(
+      (a, b) =>
+        (a.direction === DigestDirection.DISCOVER ? 0 : 1) -
+        (b.direction === DigestDirection.DISCOVER ? 0 : 1),
+    );
+  }
+
+  private normalizeClassification(
+    value: DigestDirectionClassification | DigestDirection,
+  ): DigestDirectionClassification {
+    if (value === DigestDirection.DISCOVER) {
+      return {
+        discoverFit: true,
+        protectFit: false,
+        protectEvidence: [],
+        preferredDirection: value,
+      };
     }
-    for (const item of classified) add(item);
-    return selected.map((item) => {
-      return item;
-    });
+    if (value === DigestDirection.PROTECT) {
+      return {
+        discoverFit: false,
+        protectFit: true,
+        protectEvidence: [],
+        preferredDirection: value,
+      };
+    }
+    return value;
+  }
+
+  private fitsDirection(
+    classification: DigestDirectionClassification,
+    direction: DigestDirection,
+  ): boolean {
+    return direction === DigestDirection.DISCOVER
+      ? classification.discoverFit
+      : classification.protectFit;
+  }
+
+  private isCandidateQualityFit(item: PersonalDigestScoredCandidate): boolean {
+    const analysis = item.candidate.analysis;
+    const hasQualityMetadata =
+      (analysis.qualityScore !== null && analysis.qualityScore !== undefined) ||
+      (analysis.relevanceScore !== null && analysis.relevanceScore !== undefined) ||
+      (analysis.materialType !== null && analysis.materialType !== undefined) ||
+      analysis.shouldIncludeInDailyDigest !== undefined;
+    if (!hasQualityMetadata) return true;
+    if (analysis.materialType === ArticleMaterialType.OPINION) return false;
+    if (analysis.shouldIncludeInDailyDigest === false) return false;
+    const qualityScore = Number(analysis.qualityScore);
+    const relevanceScore = Number(analysis.relevanceScore);
+    if (!Number.isFinite(qualityScore) || qualityScore < 75) return false;
+    if (!Number.isFinite(relevanceScore) || relevanceScore < 60) return false;
+    return true;
   }
 
   private selectWeekly(

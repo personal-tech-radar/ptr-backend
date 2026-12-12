@@ -36,7 +36,9 @@ import { DigestArchiveService } from './services/digest-archive.service';
 import { UserArticleDirection } from './entities/user-article-direction.entity';
 import { ArticleDirectionBackfillService } from './services/article-direction-backfill.service';
 import { User } from '../users/entities/user.entity';
+import { AdminDigestDeliveryService } from './services/admin-digest-delivery.service';
 
+// Wires digest generation, delivery, archive, and administrator surfaces.
 @Module({
   imports: [
     TypeOrmModule.forFeature([
@@ -77,6 +79,7 @@ import { User } from '../users/entities/user.entity';
     SourcePromotionService,
     DigestArchiveService,
     ArticleDirectionBackfillService,
+    AdminDigestDeliveryService,
   ],
   exports: [DigestQueryService],
 })

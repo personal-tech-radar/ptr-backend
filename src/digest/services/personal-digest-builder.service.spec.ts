@@ -98,7 +98,7 @@ describe('PersonalDigestBuilderService', () => {
     ).toBe(true);
   });
 
-  it('caps daily selections at three per direction and reserves candidate slots without boosting score', async () => {
+  it('reserves candidate slots after fit and lets Discover use remaining capacity', async () => {
     const ai = (service as any).aiDigestService;
     ai.classifyDirection = jest.fn();
     ai.classifyDirection
@@ -117,14 +117,18 @@ describe('PersonalDigestBuilderService', () => {
       { id: 'candidate-source', maturity: 'candidate' },
     ]);
 
-    const scored = Array.from({ length: 7 }, (_, index) => ({
+    const scored = Array.from({ length: 6 }, (_, index) => ({
       candidate: {
         analysis: {
           articleId: `article-${index}`,
           article: { sourceId: index === 0 ? 'candidate-source' : 'source' },
         },
       },
-      result: { eligible: true, score: 100 - index, breakdown: {} },
+      result: {
+        eligible: true,
+        score: index === 0 ? 95 : 101 - index,
+        breakdown: {},
+      },
     }));
 
     const selected = await (service as any).selectDaily(scored, 3, 'user');
@@ -132,13 +136,244 @@ describe('PersonalDigestBuilderService', () => {
     expect(selected).toHaveLength(6);
     expect(
       selected.filter((item: any) => item.direction === DigestDirection.DISCOVER),
-    ).toHaveLength(3);
+    ).toHaveLength(4);
     expect(selected.filter((item: any) => item.direction === DigestDirection.PROTECT)).toHaveLength(
-      3,
+      2,
     );
-    expect(selected[0].candidate.analysis.article.sourceId).toBe('candidate-source');
+    expect(
+      selected.some((item: any) => item.candidate.analysis.article.sourceId === 'candidate-source'),
+    ).toBe(true);
+    expect(selected[3].isCandidate).toBe(true);
+    expect(selected[0].isCandidate).toBe(false);
+  });
+
+  it('does not put a testing article in Protect when the classifier finds no Protect evidence', async () => {
+    (service as any).technologyInterestQueryService.findSelectedByUser.mockResolvedValue([]);
+    (service as any).aiDigestService.classifyDirection = jest.fn().mockResolvedValue({
+      discoverFit: true,
+      protectFit: false,
+      preferredDirection: DigestDirection.DISCOVER,
+    });
+    const selected = await (service as any).selectDaily(
+      [
+        {
+          candidate: { analysis: { articleId: 'test', article: { sourceId: 'source' } } },
+          result: { score: 99 },
+        },
+      ],
+      3,
+      'user',
+    );
+    expect(selected[0].direction).toBe(DigestDirection.DISCOVER);
+  });
+
+  it('skips an article whose fresh classification fits neither section', async () => {
+    (service as any).technologyInterestQueryService.findSelectedByUser.mockResolvedValue([]);
+    (service as any).aiDigestService.classifyDirection = jest.fn().mockResolvedValue({
+      discoverFit: false,
+      protectFit: false,
+      protectEvidence: [],
+      preferredDirection: null,
+    });
+    await expect(
+      (service as any).selectDaily(
+        [
+          {
+            candidate: { analysis: { articleId: 'generic', article: { sourceId: 'source' } } },
+            result: { score: 99 },
+          },
+        ],
+        3,
+        'user',
+      ),
+    ).resolves.toEqual([]);
+  });
+
+  it('lets a similarly ranked candidate enter without displacing a materially stronger Protect item', async () => {
+    (service as any).technologyInterestQueryService.findSelectedByUser.mockResolvedValue([]);
+    (service as any).aiDigestService.classifyDirection = jest
+      .fn()
+      .mockResolvedValue(DigestDirection.PROTECT);
+    (service as any).candidateRepo.find.mockResolvedValue([
+      { activatedSourceId: 'candidate-source', status: 'verified' },
+    ]);
+    (service as any).sourceRepo.find.mockResolvedValue([
+      { id: 'candidate-source', maturity: 'candidate', status: 'candidate', enabled: true },
+    ]);
+    const scored = [100, 99, 98, 97, 96, 95].map((score, index) => ({
+      candidate: {
+        analysis: {
+          articleId: `strong-${index}`,
+          article: { sourceId: index === 5 ? 'candidate-source' : 'source' },
+        },
+      },
+      result: { eligible: true, score, breakdown: {} },
+    }));
+    const selected = await (service as any).selectDaily(scored, 3, 'user');
+    expect(selected).toHaveLength(3);
+    expect(selected[0].result.score).toBe(100);
+    expect(selected.some((item: any) => item.isCandidate)).toBe(true);
+  });
+
+  it('allocates a lower-ranked Protect fit before six higher-ranked Discover items', async () => {
+    (service as any).technologyInterestQueryService.findSelectedByUser.mockResolvedValue([]);
+    (service as any).aiDigestService.classifyDirection = jest
+      .fn()
+      .mockImplementation((analysis: any) =>
+        Promise.resolve(
+          analysis.article.sourceId === 'candidate-source'
+            ? DigestDirection.PROTECT
+            : DigestDirection.DISCOVER,
+        ),
+      );
+    (service as any).candidateRepo.find.mockResolvedValue([
+      { activatedSourceId: 'candidate-source', status: 'verified' },
+    ]);
+    (service as any).sourceRepo.find.mockResolvedValue([
+      { id: 'candidate-source', maturity: 'candidate', status: 'candidate', enabled: true },
+    ]);
+    const ordinary = [100, 99, 98, 97, 96, 95].map((score, index) => ({
+      candidate: {
+        analysis: { articleId: `discover-${index}`, article: { sourceId: 'source' } },
+      },
+      result: { eligible: true, score, breakdown: {} },
+    }));
+    const candidate = {
+      candidate: {
+        analysis: { articleId: 'protect-candidate', article: { sourceId: 'candidate-source' } },
+      },
+      result: { eligible: true, score: 94, breakdown: {} },
+    };
+    const selected = await (service as any).selectDaily([...ordinary, candidate], 3, 'user');
+    expect(selected).toHaveLength(6);
+    expect(
+      selected.filter((item: any) => item.direction === DigestDirection.DISCOVER),
+    ).toHaveLength(5);
+    expect(selected.filter((item: any) => item.direction === DigestDirection.PROTECT)).toHaveLength(
+      1,
+    );
+    expect(selected.some((item: any) => item.isCandidate)).toBe(true);
+    expect(selected.some((item: any) => item.result.score === 100)).toBe(true);
+  });
+
+  it('does not reserve a candidate opinion with insufficient quality despite a classification fit', async () => {
+    (service as any).technologyInterestQueryService.findSelectedByUser.mockResolvedValue([]);
+    (service as any).aiDigestService.classifyDirection = jest
+      .fn()
+      .mockResolvedValue(DigestDirection.DISCOVER);
+    (service as any).candidateRepo.find.mockResolvedValue([
+      { activatedSourceId: 'candidate-source', status: 'verified' },
+    ]);
+    (service as any).sourceRepo.find.mockResolvedValue([
+      { id: 'candidate-source', maturity: 'candidate', status: 'candidate', enabled: true },
+    ]);
+    const selected = await (service as any).selectDaily(
+      [
+        {
+          candidate: {
+            analysis: {
+              articleId: 'sain',
+              article: { sourceId: 'candidate-source' },
+              materialType: 'opinion',
+              qualityScore: 70,
+              relevanceScore: 75,
+              shouldIncludeInDailyDigest: true,
+            },
+          },
+          result: { eligible: true, score: 95, breakdown: {} },
+        },
+      ],
+      3,
+      'user',
+    );
+    expect(selected).toEqual([]);
+  });
+
+  it('accepts valid candidate scores hydrated as Postgres numeric strings', async () => {
+    (service as any).technologyInterestQueryService.findSelectedByUser.mockResolvedValue([]);
+    (service as any).aiDigestService.classifyDirection = jest
+      .fn()
+      .mockResolvedValue(DigestDirection.DISCOVER);
+    (service as any).candidateRepo.find.mockResolvedValue([
+      { activatedSourceId: 'candidate-source', status: 'verified' },
+    ]);
+    (service as any).sourceRepo.find.mockResolvedValue([
+      { id: 'candidate-source', maturity: 'candidate', status: 'candidate', enabled: true },
+    ]);
+    const selected = await (service as any).selectDaily(
+      [
+        {
+          candidate: {
+            analysis: {
+              articleId: 'candidate-with-string-scores',
+              article: { sourceId: 'candidate-source' },
+              materialType: 'article',
+              qualityScore: '85',
+              relevanceScore: '85',
+              shouldIncludeInDailyDigest: true,
+            },
+          },
+          result: { eligible: true, score: 95, breakdown: {} },
+        },
+      ],
+      3,
+      'user',
+    );
+    expect(selected).toHaveLength(1);
     expect(selected[0].isCandidate).toBe(true);
-    expect(selected[1].isCandidate).toBe(false);
+  });
+
+  it('uses the fresh preferred section for a both-fit article and changes stale cache when fit changes', async () => {
+    (service as any).directionRepo = {
+      findOne: jest.fn().mockResolvedValue({
+        userId: 'user',
+        articleId: 'article',
+        direction: DigestDirection.PROTECT,
+      }),
+      save: jest.fn(),
+    };
+    (service as any).technologyInterestQueryService.findSelectedByUser.mockResolvedValue([]);
+    (service as any).aiDigestService.classifyDirection = jest.fn().mockResolvedValue({
+      discoverFit: true,
+      protectFit: true,
+      preferredDirection: DigestDirection.DISCOVER,
+    });
+    const bothFit = await (service as any).selectDaily(
+      [
+        {
+          candidate: { analysis: { articleId: 'article', article: { sourceId: 'source' } } },
+          result: { score: 99 },
+        },
+      ],
+      3,
+      'user',
+    );
+    expect(bothFit[0].direction).toBe(DigestDirection.DISCOVER);
+
+    (service as any).directionRepo.findOne.mockResolvedValue({
+      userId: 'user',
+      articleId: 'article',
+      direction: DigestDirection.PROTECT,
+    });
+    (service as any).aiDigestService.classifyDirection.mockResolvedValue({
+      discoverFit: true,
+      protectFit: false,
+      preferredDirection: DigestDirection.DISCOVER,
+    });
+    const reclassified = await (service as any).selectDaily(
+      [
+        {
+          candidate: { analysis: { articleId: 'article', article: { sourceId: 'source' } } },
+          result: { score: 99 },
+        },
+      ],
+      3,
+      'user',
+    );
+    expect(reclassified[0].direction).toBe(DigestDirection.DISCOVER);
+    expect((service as any).directionRepo.save).toHaveBeenCalledWith(
+      expect.objectContaining({ direction: DigestDirection.DISCOVER }),
+    );
   });
 
   it('persists the daily Candidate snapshot on each digest item', async () => {
@@ -304,7 +539,7 @@ describe('PersonalDigestBuilderService', () => {
         candidate: {
           analysis: { articleId: 'candidate-article', article: { sourceId: 'candidate-source' } },
         },
-        result: { eligible: true, score: 100, breakdown: {} },
+        result: { eligible: true, score: 95, breakdown: {} },
       },
       {
         candidate: {

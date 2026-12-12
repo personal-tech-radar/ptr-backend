@@ -6,7 +6,11 @@ describe('AiDigestService direction classification', () => {
   const analysis = {
     longSummary: 'A stored global article summary.',
     shortSummary: 'Short summary',
-    article: { summaryFromFeed: 'Feed summary' },
+    article: {
+      title: 'Load testing report',
+      rawContent: 'Load testing exposed timeout failures under sustained traffic.',
+      summaryFromFeed: 'Feed summary',
+    },
   } as any;
 
   function serviceWithResponses(...contents: string[]): AiDigestService {
@@ -24,23 +28,126 @@ describe('AiDigestService direction classification', () => {
   }
 
   it('retries invalid output and accepts a valid direction', async () => {
-    const service = serviceWithResponses('{"direction":"unknown"}', '{"direction":"protect"}');
-
-    await expect(service.classifyDirection(analysis, ['security'], ['Postgres'])).resolves.toBe(
-      DigestDirection.PROTECT,
+    const service = serviceWithResponses(
+      'not json',
+      '{"direction":"protect","protectEvidence":[{"type":"testing","excerpt":"Load testing exposed timeout failures"}]}',
     );
+
+    await expect(service.classifyDirection(analysis, ['security'], ['Postgres'])).resolves.toEqual({
+      discoverFit: false,
+      protectFit: true,
+      protectEvidence: [{ type: 'testing', excerpt: 'Load testing exposed timeout failures' }],
+      preferredDirection: DigestDirection.PROTECT,
+    });
     expect((service as any).openai.chat.completions.create).toHaveBeenCalledTimes(2);
     expect(
       (service as any).openai.chat.completions.create.mock.calls[0][0].messages[0].content,
     ).toContain('A stored global article summary.');
+    expect(
+      (service as any).openai.chat.completions.create.mock.calls[1][0].messages[0].content,
+    ).toContain('Load testing exposed timeout failures');
   });
 
-  it('fails after two invalid responses rather than assigning a fallback section', async () => {
-    const service = serviceWithResponses('not json', '{"direction":"other"}');
-
-    await expect(service.classifyDirection(analysis, [], [])).rejects.toThrow(
-      'Unable to classify digest direction after retry',
+  it('accepts an explicit neither-fit result instead of retrying or throwing', async () => {
+    const service = serviceWithResponses(
+      'not json',
+      '{"discoverFit":false,"protectFit":false,"preferredDirection":null}',
     );
+
+    await expect(service.classifyDirection(analysis, [], [])).resolves.toEqual({
+      discoverFit: false,
+      protectFit: false,
+      protectEvidence: [],
+      preferredDirection: null,
+    });
     expect((service as any).openai.chat.completions.create).toHaveBeenCalledTimes(2);
+  });
+
+  it('rejects Protect when the model supplies no article-grounded evidence', async () => {
+    const service = serviceWithResponses(
+      '{"discoverFit":true,"protectFit":true,"protectEvidence":[{"type":"reliability","excerpt":"reliability production"}],"preferredDirection":"protect"}',
+    );
+    await expect(service.classifyDirection(analysis, [], [])).resolves.toEqual({
+      discoverFit: true,
+      protectFit: false,
+      protectEvidence: [],
+      preferredDirection: DigestDirection.DISCOVER,
+    });
+  });
+
+  it('accepts a valid neither-fit result so the caller can skip the article', async () => {
+    const service = serviceWithResponses(
+      '{"discoverFit":false,"protectFit":false,"protectEvidence":[],"preferredDirection":null}',
+    );
+    await expect(service.classifyDirection(analysis, [], [])).resolves.toEqual({
+      discoverFit: false,
+      protectFit: false,
+      protectEvidence: [],
+      preferredDirection: null,
+    });
+  });
+
+  it('chooses a deterministic direction when a qualifying fit omits preferredDirection', async () => {
+    const service = serviceWithResponses(
+      '{"discoverFit":true,"protectFit":false,"protectEvidence":[],"preferredDirection":null}',
+    );
+    await expect(service.classifyDirection(analysis, [], [])).resolves.toEqual({
+      discoverFit: true,
+      protectFit: false,
+      protectEvidence: [],
+      preferredDirection: DigestDirection.DISCOVER,
+    });
+  });
+
+  it('retries a length-truncated response without logging model content', async () => {
+    const service = new AiDigestService();
+    const create = jest
+      .fn()
+      .mockResolvedValueOnce({
+        choices: [{ finish_reason: 'length', message: { content: '{"discoverFit":true' } }],
+      })
+      .mockResolvedValueOnce({
+        choices: [
+          {
+            finish_reason: 'stop',
+            message: {
+              content:
+                '{"discoverFit":false,"protectFit":true,"protectEvidence":[{"type":"testing","excerpt":"Load testing exposed timeout failures"}],"preferredDirection":"protect"}',
+            },
+          },
+        ],
+      });
+    (service as any).openai = { chat: { completions: { create } } };
+
+    await expect(service.classifyDirection(analysis, [], [])).resolves.toEqual({
+      discoverFit: false,
+      protectFit: true,
+      protectEvidence: [{ type: 'testing', excerpt: 'Load testing exposed timeout failures' }],
+      preferredDirection: DigestDirection.PROTECT,
+    });
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(create.mock.calls[0][0].max_tokens).toBe(350);
+    expect(create.mock.calls[1][0].max_tokens).toBe(350);
+  });
+
+  it('grounds testing evidence across HTML tags/entities and prefers Protect for both-fit testing', async () => {
+    const service = serviceWithResponses(
+      '{"discoverFit":true,"protectFit":true,"protectEvidence":[{"type":"testing","excerpt":"Load testing exposed timeout failures"}],"preferredDirection":"discover"}',
+    );
+    const htmlAnalysis = {
+      ...analysis,
+      article: {
+        ...analysis.article,
+        rawContent:
+          '<article><p>AI coding agents changed the workflow.</p><p>Load&nbsp;testing exposed <strong>timeout failures</strong> under sustained traffic.</p></article>',
+      },
+    };
+
+    await expect(service.classifyDirection(htmlAnalysis, [], [])).resolves.toEqual({
+      discoverFit: true,
+      protectFit: true,
+      protectEvidence: [{ type: 'testing', excerpt: 'Load testing exposed timeout failures' }],
+      preferredDirection: DigestDirection.PROTECT,
+    });
   });
 });

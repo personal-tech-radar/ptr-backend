@@ -17,7 +17,9 @@ async function main(): Promise<void> {
   const app = await NestFactory.createApplicationContext(AppModule, { logger: ['warn', 'error'] });
   try {
     const analysisRepo = app.get<Repository<ArticleAnalysis>>(getRepositoryToken(ArticleAnalysis));
-    const directionRepo = app.get<Repository<UserArticleDirection>>(getRepositoryToken(UserArticleDirection));
+    const directionRepo = app.get<Repository<UserArticleDirection>>(
+      getRepositoryToken(UserArticleDirection),
+    );
     const userRepo = app.get<Repository<User>>(getRepositoryToken(User));
     const taxonomy = app.get(TechnologyInterestQueryService);
     const ai = app.get(AiDigestService);
@@ -36,11 +38,25 @@ async function main(): Promise<void> {
     let written = 0;
     for (const user of users) {
       const selected = await taxonomy.findSelectedByUser(user.id);
-      const interests = selected.filter((item) => item.kind === TechnologyInterestKind.INTEREST).map((item) => item.name);
-      const technologies = selected.filter((item) => item.kind === TechnologyInterestKind.TECHNOLOGY).map((item) => item.name);
+      const interests = selected
+        .filter((item) => item.kind === TechnologyInterestKind.INTEREST)
+        .map((item) => item.name);
+      const technologies = selected
+        .filter((item) => item.kind === TechnologyInterestKind.TECHNOLOGY)
+        .map((item) => item.name);
       for (const analysis of analyses) {
-        const direction = await ai.classifyDirection(analysis, interests, technologies);
-        await directionRepo.upsert({ userId: user.id, articleId: analysis.articleId, direction }, ['userId', 'articleId']);
+        const classification = await ai.classifyDirection(analysis, interests, technologies);
+        const direction =
+          classification &&
+          typeof classification === 'object' &&
+          'preferredDirection' in classification
+            ? classification.preferredDirection
+            : classification;
+        if (!direction) continue;
+        await directionRepo.upsert({ userId: user.id, articleId: analysis.articleId, direction }, [
+          'userId',
+          'articleId',
+        ]);
         written++;
       }
     }
@@ -50,10 +66,16 @@ async function main(): Promise<void> {
       .addSelect('COUNT(*)', 'count')
       .groupBy('direction.direction')
       .getRawMany<{ direction: DigestDirection; count: string }>();
-    console.log(JSON.stringify({ users: users.length, analyses: analyses.length, written, counts }));
+    console.log(
+      JSON.stringify({ users: users.length, analyses: analyses.length, written, counts }),
+    );
   } finally {
     await app.close();
   }
 }
 
-if (require.main === module) main().catch((error) => { console.error(error.message); process.exit(1); });
+if (require.main === module)
+  main().catch((error) => {
+    console.error(error.message);
+    process.exit(1);
+  });
