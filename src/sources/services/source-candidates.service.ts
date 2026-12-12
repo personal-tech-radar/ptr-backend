@@ -7,6 +7,7 @@ import { HttpService } from '../../common/http/http.service';
 import { normalizeUrl } from '../../common/util/url-normalize.util';
 import {
   isDisallowedSourcePath,
+  isGithubReleaseUrl,
   isGithubReleaseFeedUrl,
   isOperationalSourceUrl,
 } from './source-url-policy.util';
@@ -151,6 +152,7 @@ export class SourceCandidatesService {
         ...(input.role ? { role: input.role } : {}),
       },
       originalProposedUrl,
+      input.technologyInterestId,
     );
     const role =
       input.role ??
@@ -197,6 +199,7 @@ export class SourceCandidatesService {
         candidate.normalizedUrl,
         { ...(candidate.proposedConfig ?? {}), role: candidate.role },
         originalProposedUrl,
+        candidate.technologyInterestId,
       );
       const canonicalOwner = await this.candidateRepo.findOne({
         where: { normalizedUrl: verified.canonicalUrl },
@@ -234,15 +237,47 @@ export class SourceCandidatesService {
     normalizedUrl: string,
     proposedConfig: Record<string, unknown> | null,
     originalProposedUrl = normalizedUrl,
+    technologyInterestId?: string | null,
   ): Promise<VerifiedCandidateLocation> {
     const operational = inputRoleFromConfig(proposedConfig) === SourceRole.OPERATIONAL;
-    if (isGithubReleaseFeedUrl(normalizedUrl) && !operational) {
+    // A previous verification may have widened the stored URL. Keep the original
+    // proposal as the scope anchor for taxonomy validation and replacement checks.
+    const scopeAnchor = normalizeUrl(originalProposedUrl);
+    if (isGithubReleaseUrl(normalizedUrl) && !operational) {
       throw new BadRequestException('GitHub Releases are not supported as source candidates');
     }
     if (isDisallowedSourcePath(normalizedUrl)) {
       throw new BadRequestException(
         'Legal, agreement, privacy, policy, and cookie pages are not supported as source candidates',
       );
+    }
+    if (
+      technologyInterestId &&
+      inputRoleFromConfig(proposedConfig) === SourceRole.SPECIALIST &&
+      new URL(normalizedUrl).pathname.replace(/\/+$/u, '') === ''
+    ) {
+      throw new BadRequestException(
+        'A taxonomy-specific specialist candidate must expose a scoped publication entry point or feed',
+      );
+    }
+
+    // A GitHub release page is not a web publication listing. Route it to the repository's
+    // dedicated Atom feed so release entries cannot fall through to github.com/resources.
+    if (isGithubReleaseUrl(normalizedUrl) && !isGithubReleaseFeedUrl(normalizedUrl)) {
+      const releaseFeedUrl = `${new URL(normalizedUrl).origin}/${new URL(normalizedUrl).pathname.split('/').filter(Boolean).slice(0, 2).join('/')}/releases.atom`;
+      const discovery = await this.sourceDiscoveryService.discoverEntryPoints(releaseFeedUrl);
+      if (!discovery.success || !isGithubReleaseFeedUrl(discovery.feedUrl ?? '')) {
+        throw new BadRequestException(
+          'GitHub Releases URL did not expose its repository Atom feed',
+        );
+      }
+      return {
+        discovery,
+        detectedType: this.mapDetectedType(discovery.method),
+        articleUrls: discovery.entryUrls.slice(0, CANDIDATE_SAMPLE_SIZE),
+        canonicalUrl: normalizeUrl(discovery.feedUrl!),
+        diagnostics: { originalProposedUrl, canonicalUrl: normalizeUrl(discovery.feedUrl!) },
+      };
     }
 
     const exact = await this.probeEntryPoint(normalizedUrl);
@@ -294,8 +329,17 @@ export class SourceCandidatesService {
     }
 
     const publicationHost = this.hostOf(exact.ok ? exact.finalUrl : normalizedUrl);
+    const scopedFeed =
+      Boolean(technologyInterestId) &&
+      (detectedType === SourceCandidateDetectedType.RSS ||
+        detectedType === SourceCandidateDetectedType.ATOM) &&
+      !isGithubReleaseFeedUrl(discovery.feedUrl ?? normalizedUrl);
     const ownedEntryUrls = discovery.entryUrls.filter(
-      (entryUrl) => this.hostOf(entryUrl) === publicationHost,
+      (entryUrl) =>
+        this.hostOf(entryUrl) === publicationHost &&
+        (!technologyInterestId ||
+          ((!scopedFeed && detectedType !== SourceCandidateDetectedType.WEB) ||
+            this.isEntryPathContained(scopeAnchor, entryUrl))),
     );
     if (ownedEntryUrls.length === 0) {
       throw new BadRequestException(
@@ -342,16 +386,23 @@ export class SourceCandidatesService {
     }
 
     const replacementCandidates = this.replacementCandidates(
-      normalizedUrl,
+      scopeAnchor,
       exact,
       discovery,
       articleUrls,
+      Boolean(technologyInterestId),
     );
     let canonicalUrl: string | null = null;
     let replacementReason: string | null = null;
     for (const candidate of replacementCandidates) {
       const probe = candidate === normalizedUrl ? exact : await this.probeEntryPoint(candidate);
       if (!probe.ok) continue;
+      if (
+        (detectedType === SourceCandidateDetectedType.WEB || scopedFeed) &&
+        technologyInterestId &&
+        !this.isEntryPathContained(scopeAnchor, probe.finalUrl)
+      )
+        continue;
       if (
         detectedType === SourceCandidateDetectedType.WEB &&
         exact.statusKnown &&
@@ -449,6 +500,8 @@ export class SourceCandidatesService {
     exact: { ok: boolean; finalUrl: string },
     discovery: DiscoveryResult,
     articleUrls: string[],
+    preventBroadening = false,
+    scopeAnchor = originalUrl,
   ): string[] {
     const candidates = new Set<string>();
     if (exact.ok) candidates.add(exact.finalUrl);
@@ -462,7 +515,8 @@ export class SourceCandidatesService {
         const sharesProposedSection =
           (prefix.length === 0 && !exact.ok) ||
           (prefix.length > 0 &&
-            originalSegments.slice(0, prefix.length).join('/') === prefix.join('/'));
+            originalSegments.slice(0, prefix.length).join('/') === prefix.join('/') &&
+            this.isEntryPathContained(scopeAnchor, `${firstArticle.origin}/${prefix.join('/')}`));
         if (sharesProposedSection) {
           candidates.add(
             `${firstArticle.origin}/${prefix.join('/')}`.replace(/\/$/, '') ||
@@ -471,7 +525,8 @@ export class SourceCandidatesService {
         }
       }
     }
-    if (!exact.ok && discovery.entryUrls.length) candidates.add(`${original.origin}/`);
+    if (!preventBroadening && !exact.ok && discovery.entryUrls.length && original.pathname === '/')
+      candidates.add(`${original.origin}/`);
     return [...candidates].map((url) => normalizeUrl(url));
   }
 
@@ -487,6 +542,19 @@ export class SourceCandidatesService {
         article.pathname.startsWith(`${entryPath}/`)
       );
     });
+  }
+
+  private isEntryPathContained(parentUrl: string, childUrl: string): boolean {
+    try {
+      const parent = new URL(parentUrl);
+      const child = new URL(childUrl);
+      const parentPath = parent.pathname.replace(/\/+$/u, '') || '/';
+      const childPath = child.pathname.replace(/\/+$/u, '') || '/';
+      if (parentPath === '/') return true;
+      return childPath === parentPath || childPath.startsWith(`${parentPath}/`);
+    } catch {
+      return false;
+    }
   }
 
   private samePublicationHost(left: string, right: string): boolean {

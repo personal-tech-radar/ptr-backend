@@ -469,6 +469,95 @@ describe('SourceCandidatesService', () => {
     expect(extractionService.extract).not.toHaveBeenCalled();
   });
 
+  it('routes a GitHub Releases page to the repository Atom feed instead of github.com web content', async () => {
+    discoveryService.discoverEntryPoints.mockResolvedValueOnce({
+      success: true,
+      method: WebDiscoveryMethod.ATOM,
+      feedUrl: 'https://github.com/angular/angular/releases.atom',
+      entryUrls: ['https://github.com/angular/angular/releases/tag/v1.0.0'],
+    });
+
+    const result = await service.verifyAndPersist({
+      url: 'https://github.com/angular/angular/releases',
+      role: SourceRole.OPERATIONAL,
+      eligibleDirections: [SourceDirection.PROTECT],
+    });
+
+    expect(result.status).toBe(SourceCandidateStatus.VERIFIED);
+    expect(discoveryService.discoverEntryPoints).toHaveBeenCalledWith(
+      'https://github.com/angular/angular/releases.atom',
+    );
+    expect(httpService.request).not.toHaveBeenCalled();
+    expect(extractionService.extract).not.toHaveBeenCalled();
+  });
+
+  it('rejects a scoped listing whose discovered articles escape the proposed path', async () => {
+    discoveryService.discoverEntryPoints.mockResolvedValueOnce({
+      success: true,
+      method: WebDiscoveryMethod.CHEERIO,
+      entryUrls: [
+        'https://securityweek.com/blog/old-security-post',
+        'https://securityweek.com/blog/another-security-post',
+      ],
+    });
+
+    await expect(
+      service.verifyAndPersist({
+        url: 'https://securityweek.com/blog/tag/angular',
+        technologyInterestId: 'angular-taxonomy',
+      }),
+    ).rejects.toThrow('did not contain any article URLs owned by the submitted publication');
+    expect(candidateRepo.create).not.toHaveBeenCalled();
+  });
+
+  it('does not attach a generic specialist homepage to a taxonomy', async () => {
+    await expect(
+      service.verifyAndPersist({
+        url: 'https://www.securityweek.com/',
+        role: SourceRole.SPECIALIST,
+        technologyInterestId: 'dokploy-taxonomy',
+      }),
+    ).rejects.toThrow('taxonomy-specific specialist candidate must expose a scoped');
+    expect(discoveryService.discoverEntryPoints).not.toHaveBeenCalled();
+  });
+
+  it('uses the original scoped proposal when an existing candidate URL is already broad', async () => {
+    discoveryService.discoverEntryPoints.mockResolvedValueOnce({
+      success: true,
+      method: WebDiscoveryMethod.CHEERIO,
+      entryUrls: [
+        'https://securityweek.com/blog/tag/angular/article-one',
+        'https://securityweek.com/blog/tag/angular/article-two',
+      ],
+    });
+
+    const result = await service.verifyAndPersist({
+      url: 'https://securityweek.com/blog',
+      proposedConfig: { originalProposedUrl: 'https://securityweek.com/blog/tag/angular' },
+      technologyInterestId: 'angular-taxonomy',
+    });
+
+    expect(result.normalizedUrl).toBe('https://securityweek.com/blog/tag/angular');
+  });
+
+  it('rejects a taxonomy feed when its entries do not establish the proposed scope', async () => {
+    discoveryService.discoverEntryPoints.mockResolvedValueOnce({
+      success: true,
+      method: WebDiscoveryMethod.RSS,
+      feedUrl: 'https://securityweek.com/feed.xml',
+      entryUrls: ['https://securityweek.com/blog/tag/react/article-one'],
+    });
+
+    await expect(
+      service.verifyAndPersist({
+        url: 'https://securityweek.com/feed.xml',
+        proposedConfig: { originalProposedUrl: 'https://securityweek.com/blog/tag/angular' },
+        technologyInterestId: 'angular-taxonomy',
+      }),
+    ).rejects.toThrow('did not contain any article URLs owned by the submitted publication');
+    expect(candidateRepo.create).not.toHaveBeenCalled();
+  });
+
   it.each([
     'terms-of-service',
     'agreement',

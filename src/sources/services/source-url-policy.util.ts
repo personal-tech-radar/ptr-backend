@@ -1,11 +1,20 @@
 export function isGithubReleaseFeedUrl(value: string): boolean {
   try {
+    return isGithubReleaseUrl(value) && /\/releases\.atom\/?$/iu.test(new URL(value).pathname);
+  } catch {
+    return false;
+  }
+}
+
+/** GitHub repository release pages and their Atom feed are one operational source family. */
+export function isGithubReleaseUrl(value: string): boolean {
+  try {
     const parsed = new URL(value);
     const segments = parsed.pathname.split('/').filter(Boolean);
     return (
       parsed.hostname.toLowerCase().replace(/^www\./, '') === 'github.com' &&
       segments.length >= 3 &&
-      (segments[2].toLowerCase() === 'releases.atom' || segments[2].toLowerCase() === 'releases')
+      /^releases(?:\.atom)?$/u.test(segments[2].toLowerCase())
     );
   } catch {
     return false;
