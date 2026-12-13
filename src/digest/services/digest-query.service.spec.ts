@@ -1,6 +1,7 @@
 import { NotFoundException } from '@nestjs/common';
 import { DigestQueryService } from './digest-query.service';
 import { Digest, DigestStatus, DigestType } from '../entities/digest.entity';
+import { DigestDeliveryFact } from '../entities/digest-delivery-fact.entity';
 
 describe('DigestQueryService', () => {
   let service: DigestQueryService;
@@ -21,10 +22,37 @@ describe('DigestQueryService', () => {
     update: jest.fn(),
     createQueryBuilder: jest.fn(() => mockQueryBuilder),
   };
+  const mockDeliveryFactQueryBuilder = {
+    insert: jest.fn().mockReturnThis(),
+    into: jest.fn().mockReturnThis(),
+    values: jest.fn().mockReturnThis(),
+    orIgnore: jest.fn().mockReturnThis(),
+    execute: jest.fn(),
+  };
+  const mockDeliveryFactRepo = {
+    createQueryBuilder: jest.fn(() => mockDeliveryFactQueryBuilder),
+  };
+  const mockSourcePromotionService = {
+    recordDailyDelivery: jest.fn(),
+  };
+  const mockManager = {
+    update: jest.fn(),
+    findOne: jest.fn(),
+    getRepository: jest.fn(() => mockDeliveryFactRepo),
+  };
 
   beforeEach(() => {
     jest.clearAllMocks();
-    service = new DigestQueryService(mockDigestRepo as any);
+    mockDigestRepo.manager = {
+      transaction: jest.fn(async (callback: (manager: typeof mockManager) => Promise<void>) =>
+        callback(mockManager),
+      ),
+    };
+    service = new DigestQueryService(
+      mockDigestRepo as any,
+      mockDeliveryFactRepo as any,
+      mockSourcePromotionService as any,
+    );
   });
 
   describe('findById', () => {
@@ -42,6 +70,99 @@ describe('DigestQueryService', () => {
     });
   });
 
+  it('records only the first successful scheduled delivery fact', async () => {
+    const digest = {
+      id: validId,
+      userId: 'user-1',
+      type: DigestType.DAILY,
+      periodKey: 'daily:2026-07-31',
+      deliveryMode: 'scheduled',
+    };
+    mockManager.findOne.mockResolvedValue(digest);
+
+    await service.markSent(validId, 'user@example.com');
+
+    expect(mockManager.update).toHaveBeenCalledWith(
+      Digest,
+      validId,
+      expect.objectContaining({ status: DigestStatus.SENT }),
+    );
+    expect(mockDeliveryFactRepo.createQueryBuilder).toHaveBeenCalledTimes(1);
+    expect(mockDeliveryFactQueryBuilder.insert).toHaveBeenCalledTimes(1);
+    expect(mockDeliveryFactQueryBuilder.into).toHaveBeenCalledWith(DigestDeliveryFact);
+    expect(mockDeliveryFactQueryBuilder.values).toHaveBeenCalledWith(
+      expect.objectContaining({
+        digestId: validId,
+        targetRecipientEmail: 'user@example.com',
+        type: DigestType.DAILY,
+      }),
+    );
+    expect(mockDeliveryFactQueryBuilder.orIgnore).toHaveBeenCalledTimes(1);
+    expect(mockDeliveryFactQueryBuilder.execute).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves the first timestamp and recipient when the same digest is sent again', async () => {
+    jest.useFakeTimers().setSystemTime(new Date('2026-07-31T09:00:00.000Z'));
+    const digest = {
+      id: validId,
+      userId: 'user-1',
+      type: DigestType.DAILY,
+      periodKey: 'daily:2026-07-31',
+      deliveryMode: 'scheduled',
+    };
+    const facts = new Map<string, { firstSucceededAt: Date; targetRecipientEmail: string }>();
+    mockManager.findOne.mockResolvedValue(digest);
+    type DeliveryFactInsert = {
+      digestId: string;
+      firstSucceededAt: Date;
+      targetRecipientEmail: string;
+    };
+    mockDeliveryFactQueryBuilder.execute.mockImplementation(() => {
+      const lastValuesCall = mockDeliveryFactQueryBuilder.values.mock.calls.at(-1) as
+        | [DeliveryFactInsert]
+        | undefined;
+      const values = lastValuesCall?.[0];
+      if (!values) return;
+      if (!facts.has(values.digestId)) {
+        facts.set(values.digestId, {
+          firstSucceededAt: values.firstSucceededAt,
+          targetRecipientEmail: values.targetRecipientEmail,
+        });
+      }
+    });
+
+    await service.markSent(validId, 'first@example.com');
+    const firstFact = facts.get(validId);
+    jest.advanceTimersByTime(60_000);
+    await service.markSent(validId, 'retry@example.com');
+
+    expect(facts.get(validId)).toEqual(firstFact);
+    expect(facts.get(validId)).toEqual({
+      firstSucceededAt: new Date('2026-07-31T09:00:00.000Z'),
+      targetRecipientEmail: 'first@example.com',
+    });
+    jest.useRealTimers();
+  });
+
+  it('does not record promotion evidence when a delivery fact insert is ignored', async () => {
+    const digest = {
+      id: validId,
+      userId: 'user-1',
+      type: DigestType.DAILY,
+      periodKey: 'daily:2026-07-31',
+      deliveryMode: 'scheduled',
+    };
+    mockManager.findOne.mockResolvedValue(digest);
+    mockDeliveryFactQueryBuilder.execute
+      .mockResolvedValueOnce({ raw: [{}], identifiers: [{ id: 'fact-1' }] })
+      .mockResolvedValueOnce({ raw: [], identifiers: [{ id: 'fact-1' }] });
+
+    await service.markSent(validId, 'first@example.com');
+    await service.markSent(validId, 'retry@example.com');
+
+    expect(mockSourcePromotionService.recordDailyDelivery).toHaveBeenCalledTimes(1);
+  });
+
   describe('findAll', () => {
     it('joins the recipient user and applies no filters, paginating using default params', async () => {
       mockQueryBuilder.getManyAndCount.mockResolvedValue([[], 0]);
@@ -49,14 +170,6 @@ describe('DigestQueryService', () => {
       const result = await service.findAll({ page: 1, limit: 20 });
 
       expect(mockQueryBuilder.leftJoinAndSelect).toHaveBeenCalledWith('digest.user', 'user');
-      expect(mockQueryBuilder.leftJoinAndSelect).toHaveBeenCalledWith(
-        'digest.streamPages',
-        'streamPage',
-      );
-      expect(mockQueryBuilder.leftJoinAndSelect).toHaveBeenCalledWith(
-        'streamPage.stream',
-        'stream',
-      );
       expect(mockQueryBuilder.andWhere).not.toHaveBeenCalled();
       expect(mockQueryBuilder.orderBy).toHaveBeenCalledWith('digest.createdAt', 'DESC');
       expect(mockQueryBuilder.skip).toHaveBeenCalledWith(0);
@@ -109,13 +222,6 @@ describe('DigestQueryService', () => {
         actualRecipientEmail: null,
         sentAt: new Date('2026-01-02'),
         createdAt: new Date('2026-01-01'),
-        streamPages: [
-          {
-            id: 'page-1',
-            streamId: 'stream-1',
-            stream: { key: 'security', name: 'Security' },
-          },
-        ],
       } as unknown as Digest;
       mockQueryBuilder.getManyAndCount.mockResolvedValue([[digest], 21]);
 
@@ -137,15 +243,6 @@ describe('DigestQueryService', () => {
           actualRecipientEmail: null,
           sentAt: digest.sentAt,
           createdAt: digest.createdAt,
-          streamPages: [
-            {
-              id: 'page-1',
-              streamId: 'stream-1',
-              streamKey: 'security',
-              streamName: 'Security',
-              url: 'http://localhost:3000/digest-stream/page-1',
-            },
-          ],
         },
       ]);
       expect(result.meta).toEqual({ total: 21, page: 2, limit: 20, totalPages: 2 });
@@ -160,7 +257,7 @@ describe('DigestQueryService', () => {
       await expect(service.findByIdWithItems(validId)).resolves.toEqual(digest);
       expect(mockDigestRepo.findOne).toHaveBeenCalledWith({
         where: { id: validId },
-        relations: ['items', 'items.article', 'user', 'streamPages', 'streamPages.stream'],
+        relations: ['items', 'items.article', 'user'],
       });
     });
 

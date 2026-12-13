@@ -54,7 +54,7 @@ describe('AdministratorService', () => {
     ).rejects.toThrow(ConflictException);
   });
 
-  it('issues a short-lived administrator-audience token after login', async () => {
+  it('issues a seven-day administrator-audience token after login', async () => {
     const bcrypt = jest.requireMock('bcrypt');
     bcrypt.compare.mockResolvedValue(true);
     repository.findOne.mockResolvedValue({
@@ -68,8 +68,9 @@ describe('AdministratorService', () => {
     expect(result.accessToken).toBe('administrator-token');
     expect(jwt.sign).toHaveBeenCalledWith(
       expect.objectContaining({ subjectType: 'administrator', tokenVersion: 3 }),
-      expect.objectContaining({ audience: 'ptr-administrator', expiresIn: '15m' }),
+      expect.objectContaining({ audience: 'ptr-administrator', expiresIn: '7d' }),
     );
+    expect(result.expiresIn).toBe(604800);
   });
 
   it('revokes only the presented administrator token on logout', async () => {

@@ -43,8 +43,10 @@ export interface DiscoveryOptions {
 }
 
 const SITEMAP_SAMPLE_SIZE = 20;
-const MAX_NESTED_SITEMAPS = 3;
+const MAX_NESTED_SITEMAPS = 12;
 const MAX_SITEMAP_DEPTH = 1;
+const SITEMAP_SCAN_BUDGET_MS = 30_000;
+const SITEMAP_REQUEST_TIMEOUT_MS = 5_000;
 const MAX_CHEERIO_LINKS = 30;
 const MIN_LINK_GROUP_SIZE = 3;
 
@@ -101,6 +103,11 @@ interface SitemapEntry {
 interface SitemapUrlItem {
   url: string;
   lastmod?: string;
+}
+
+interface SitemapScanBudget {
+  deadline: number;
+  nestedFetched: number;
 }
 
 interface SitemapXml {
@@ -167,7 +174,7 @@ export class SourceDiscoveryService {
   ): Promise<DiscoveryResult> {
     switch (method) {
       case WebDiscoveryMethod.SITEMAP:
-        return this.discoverViaSitemap(baseUrl);
+        return this.discoverViaSitemap(baseUrl, config);
       case WebDiscoveryMethod.RSS:
       case WebDiscoveryMethod.ATOM:
         return this.discoverViaFeed(baseUrl);
@@ -188,16 +195,31 @@ export class SourceDiscoveryService {
 
   // ---- Step A + B: robots.txt Sitemap directive, then common sitemap locations ----
 
-  private async discoverViaSitemap(baseUrl: string): Promise<DiscoveryResult> {
-    const robotsText = await this.fetchRobotsTxt(baseUrl);
+  private async discoverViaSitemap(
+    baseUrl: string,
+    config?: Partial<WebSourceConfig> | null,
+  ): Promise<DiscoveryResult> {
+    const budget: SitemapScanBudget = {
+      deadline: Date.now() + SITEMAP_SCAN_BUDGET_MS,
+      nestedFetched: 0,
+    };
+    const allowedHost = new URL(baseUrl).hostname.toLowerCase();
+    const robotsText = await this.fetchRobotsTxt(baseUrl, budget);
     const robotsSitemaps = robotsText ? this.extractRobotsSitemaps(robotsText) : [];
-    const candidates =
-      robotsSitemaps.length > 0
-        ? robotsSitemaps
-        : COMMON_SITEMAP_PATHS.map((path) => new URL(path, baseUrl).toString());
+    const configuredSitemap = config?.sitemapUrl ? [config.sitemapUrl] : [];
+    const candidates = Array.from(
+      new Set(
+        [
+          ...configuredSitemap,
+          ...robotsSitemaps,
+          ...COMMON_SITEMAP_PATHS.map((path) => new URL(path, baseUrl).toString()),
+        ].filter((url) => this.isAllowedHost(url, allowedHost)),
+      ),
+    );
 
     for (const sitemapUrl of candidates) {
-      const items = await this.parseSitemap(sitemapUrl, 0);
+      if (Date.now() >= budget.deadline) break;
+      const items = await this.parseSitemap(sitemapUrl, 0, allowedHost, config, budget);
       if (items.length > 0) {
         const entryDates: Record<string, string> = {};
         for (const item of items) {
@@ -209,7 +231,7 @@ export class SourceDiscoveryService {
           entryUrls: items.map((item) => item.url),
           entryDates,
           sitemapUrl,
-          confidence: robotsSitemaps.length > 0 ? 'high' : 'medium',
+          confidence: configuredSitemap.length > 0 || robotsSitemaps.length > 0 ? 'high' : 'medium',
         };
       }
     }
@@ -217,10 +239,19 @@ export class SourceDiscoveryService {
     return this.failure('No usable sitemap found');
   }
 
-  private async fetchRobotsTxt(baseUrl: string): Promise<string | null> {
+  private async fetchRobotsTxt(
+    baseUrl: string,
+    budget?: SitemapScanBudget,
+  ): Promise<string | null> {
     try {
       const robotsUrl = new URL('/robots.txt', baseUrl).toString();
-      const response = await this.httpService.getText(robotsUrl);
+      const remaining = budget
+        ? Math.min(SITEMAP_REQUEST_TIMEOUT_MS, budget.deadline - Date.now())
+        : undefined;
+      if (budget && (!remaining || remaining <= 0)) return null;
+      const response = budget
+        ? await this.httpService.getText(robotsUrl, undefined, { timeout: remaining, retries: 0 })
+        : await this.httpService.getText(robotsUrl);
       return response.status === 200 ? response.data : null;
     } catch (err) {
       this.logger.info('robots.txt unavailable, skipping', {
@@ -308,12 +339,26 @@ export class SourceDiscoveryService {
     return urls.filter((url) => this.isPathAllowedByRules(url, rules));
   }
 
-  private async parseSitemap(sitemapUrl: string, depth: number): Promise<SitemapUrlItem[]> {
-    if (depth > MAX_SITEMAP_DEPTH) return [];
+  private async parseSitemap(
+    sitemapUrl: string,
+    depth: number,
+    allowedHost: string,
+    config?: Partial<WebSourceConfig> | null,
+    budget: SitemapScanBudget = {
+      deadline: Date.now() + SITEMAP_SCAN_BUDGET_MS,
+      nestedFetched: 0,
+    },
+  ): Promise<SitemapUrlItem[]> {
+    if (depth > MAX_SITEMAP_DEPTH || Date.now() >= budget.deadline) return [];
 
     let xmlText: string;
     try {
-      const response = await this.httpService.getText(sitemapUrl);
+      const remaining = Math.min(SITEMAP_REQUEST_TIMEOUT_MS, budget.deadline - Date.now());
+      if (remaining <= 0) return [];
+      const response = await this.httpService.getText(sitemapUrl, undefined, {
+        timeout: remaining,
+        retries: 0,
+      });
       if (response.status !== 200) return [];
       xmlText = response.data;
     } catch {
@@ -329,17 +374,27 @@ export class SourceDiscoveryService {
 
     if (parsed.sitemapindex?.sitemap) {
       const nested = this.toArray(parsed.sitemapindex.sitemap)
-        .map((entry) => entry.loc)
-        .filter((loc): loc is string => typeof loc === 'string')
-        .slice(0, MAX_NESTED_SITEMAPS);
+        .map((entry) => ({
+          url: entry.loc,
+          lastmod: typeof entry.lastmod === 'string' ? entry.lastmod : undefined,
+        }))
+        .filter(
+          (entry): entry is { url: string; lastmod: string | undefined } =>
+            typeof entry.url === 'string',
+        )
+        .filter((entry) => this.isAllowedHost(entry.url, allowedHost))
+        .sort((left, right) => this.parseLastmod(right.lastmod) - this.parseLastmod(left.lastmod))
+        .slice(0, MAX_NESTED_SITEMAPS)
+        .map((entry) => entry.url);
 
       const collected: SitemapUrlItem[] = [];
       for (const nestedUrl of nested) {
-        const items = await this.parseSitemap(nestedUrl, depth + 1);
+        if (Date.now() >= budget.deadline || budget.nestedFetched >= MAX_NESTED_SITEMAPS) break;
+        budget.nestedFetched += 1;
+        const items = await this.parseSitemap(nestedUrl, depth + 1, allowedHost, config, budget);
         collected.push(...items);
-        if (collected.length >= SITEMAP_SAMPLE_SIZE) break;
       }
-      return this.filterArticleUrls(collected).slice(0, SITEMAP_SAMPLE_SIZE);
+      return this.selectSitemapSample(this.filterArticleUrls(collected, allowedHost, config));
     }
 
     if (parsed.urlset?.url) {
@@ -349,7 +404,7 @@ export class SourceDiscoveryService {
           url: entry.loc,
           lastmod: typeof entry.lastmod === 'string' ? entry.lastmod : undefined,
         }));
-      return this.filterArticleUrls(items).slice(0, SITEMAP_SAMPLE_SIZE);
+      return this.selectSitemapSample(this.filterArticleUrls(items, allowedHost, config));
     }
 
     return [];
@@ -359,16 +414,79 @@ export class SourceDiscoveryService {
     return Array.isArray(value) ? value : [value];
   }
 
-  private filterArticleUrls(items: SitemapUrlItem[]): SitemapUrlItem[] {
+  private filterArticleUrls(
+    items: SitemapUrlItem[],
+    allowedHost: string,
+    config?: Partial<WebSourceConfig> | null,
+  ): SitemapUrlItem[] {
     const seen = new Set<string>();
     const result: SitemapUrlItem[] = [];
     for (const item of items) {
-      if (this.isLikelyArticleUrl(item.url) && !seen.has(item.url)) {
+      if (
+        this.isLikelyArticleUrl(item.url) &&
+        this.isAllowedHost(item.url, allowedHost) &&
+        this.isAllowedByConfiguredPath(item.url, config) &&
+        !seen.has(item.url)
+      ) {
         seen.add(item.url);
         result.push(item);
       }
     }
     return result;
+  }
+
+  private selectSitemapSample(items: SitemapUrlItem[]): SitemapUrlItem[] {
+    if (items.length <= SITEMAP_SAMPLE_SIZE && items.every((item) => !item.lastmod)) {
+      return items.slice(0, SITEMAP_SAMPLE_SIZE);
+    }
+    return [...items]
+      .sort((left, right) => {
+        const leftTime = this.parseLastmod(left.lastmod);
+        const rightTime = this.parseLastmod(right.lastmod);
+        if (leftTime !== rightTime) return rightTime - leftTime;
+        if (items.length <= SITEMAP_SAMPLE_SIZE) return 0;
+        return this.stableUrlKey(left.url).localeCompare(this.stableUrlKey(right.url));
+      })
+      .slice(0, SITEMAP_SAMPLE_SIZE);
+  }
+
+  private parseLastmod(value?: string): number {
+    if (!value) return 0;
+    const time = Date.parse(value);
+    return Number.isFinite(time) ? time : 0;
+  }
+
+  private stableUrlKey(url: string): string {
+    let hash = 2166136261;
+    for (let index = 0; index < url.length; index += 1) {
+      hash ^= url.charCodeAt(index);
+      hash = Math.imul(hash, 16777619);
+    }
+    return `${hash >>> 0}`.padStart(10, '0');
+  }
+
+  private isAllowedByConfiguredPath(
+    rawUrl: string,
+    config?: Partial<WebSourceConfig> | null,
+  ): boolean {
+    if (!config) return true;
+    let pathname: string;
+    try {
+      pathname = new URL(rawUrl).pathname;
+    } catch {
+      return false;
+    }
+    const allowed = config.allowedPathPatterns?.filter(Boolean) ?? [];
+    const excluded = config.excludedPathPatterns?.filter(Boolean) ?? [];
+    if (excluded.some((pattern) => this.matchesPathPattern(pathname, pattern))) return false;
+    return (
+      allowed.length === 0 || allowed.some((pattern) => this.matchesPathPattern(pathname, pattern))
+    );
+  }
+
+  private matchesPathPattern(pathname: string, pattern: string): boolean {
+    const escaped = pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*');
+    return new RegExp(`^${escaped}$`, 'i').test(pathname);
   }
 
   private isLikelyArticleUrl(rawUrl: string): boolean {
@@ -481,11 +599,12 @@ export class SourceDiscoveryService {
         allowedHost,
         config?.articleLinkSelector ?? null,
       );
-      if (found.links.length > 0) {
+      const links = found.links.filter((url) => this.isAllowedByConfiguredPath(url, config));
+      if (links.length > 0) {
         return {
           success: true,
           method: WebDiscoveryMethod.CHEERIO,
-          entryUrls: found.links,
+          entryUrls: links,
           articleLinkSelector: found.selector,
           confidence: 'medium',
         };
@@ -542,11 +661,12 @@ export class SourceDiscoveryService {
         allowedHost,
         config?.articleLinkSelector ?? null,
       );
-      if (found.links.length > 0) {
+      const links = found.links.filter((url) => this.isAllowedByConfiguredPath(url, config));
+      if (links.length > 0) {
         return {
           success: true,
           method: WebDiscoveryMethod.PLAYWRIGHT,
-          entryUrls: found.links,
+          entryUrls: links,
           articleLinkSelector: found.selector,
           confidence: 'medium',
         };

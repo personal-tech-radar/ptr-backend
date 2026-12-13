@@ -33,7 +33,10 @@ export class SourceIdentityService {
     return {
       normalizedUrl,
       domain: parsed.hostname.toLowerCase().replace(/^www\./, ''),
-      meaningfulPath: `/${segments.join('/')}`,
+      // Query parameters can select a publication section (for example a tag or topic
+      // archive). Keep them in the identity; collapsing two filtered sections to the same
+      // path would attach coverage for one taxonomy to another.
+      meaningfulPath: `/${segments.join('/')}${parsed.search}`,
       repositoryOwner: isGithub ? segments[0].toLowerCase() : null,
       repositoryName: isGithub ? segments[1].replace(/\.git$/i, '').toLowerCase() : null,
     };

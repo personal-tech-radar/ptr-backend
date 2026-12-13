@@ -10,21 +10,30 @@ import {
 export enum SourceType {
   RSS = 'rss',
   ATOM = 'atom',
-  GITHUB_RELEASE = 'github_release',
   WEB = 'web',
 }
 
-export enum SourceCategory {
-  BACKEND_ARCHITECTURE_INFRA = 'backend_architecture_infra',
-  ENGINEERING_DEEP_DIVES = 'engineering_deep_dives',
-  NODE_TYPESCRIPT_NESTJS = 'node_typescript_nestjs',
-  AI_ENGINEERING = 'ai_engineering',
+export enum SourceRole {
+  EDITORIAL = 'editorial',
+  SPECIALIST = 'specialist',
+  OPERATIONAL = 'operational',
+}
+
+export enum SourceDirection {
+  DISCOVER = 'discover',
+  PROTECT = 'protect',
 }
 
 export enum SourceStatus {
+  CANDIDATE = 'candidate',
   ACTIVE = 'active',
   DEGRADED = 'degraded',
   DISABLED = 'disabled',
+}
+
+export enum SourceMaturity {
+  CANDIDATE = 'candidate',
+  ACTIVE = 'active',
 }
 
 @Entity('sources')
@@ -41,14 +50,26 @@ export class Source {
   @Column({ type: 'enum', enum: SourceType })
   type: SourceType;
 
-  @Column({ type: 'enum', enum: SourceCategory })
-  category: SourceCategory;
+  // Role controls the default digest direction for machine-oriented sources.
+  @Column({ type: 'enum', enum: SourceRole, default: SourceRole.EDITORIAL })
+  role: SourceRole;
+
+  @Column({ type: 'jsonb', default: () => '\'["discover","protect"]\'' })
+  eligibleDirections: SourceDirection[];
+
+  // Preference guides direction selection without excluding the other eligible direction.
+  @Column({ type: 'enum', enum: SourceDirection, nullable: true, default: null })
+  preferredDirection: SourceDirection | null;
 
   @Column({ default: true })
   enabled: boolean;
 
   @Column({ type: 'enum', enum: SourceStatus, default: SourceStatus.ACTIVE })
   status: SourceStatus;
+
+  // Maturity is independent from operational health and changes only from evidence.
+  @Column({ type: 'enum', enum: SourceMaturity, default: SourceMaturity.ACTIVE })
+  maturity: SourceMaturity;
 
   @Column({ type: 'int', default: 0 })
   consecutiveFailures: number;

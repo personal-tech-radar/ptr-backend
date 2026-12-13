@@ -1,5 +1,11 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { SourceCategory, SourceStatus, SourceType } from '../entities/source.entity';
+import {
+  SourceDirection,
+  SourceMaturity,
+  SourceRole,
+  SourceStatus,
+  SourceType,
+} from '../entities/source.entity';
 import { WebConfigResponseDto } from './web-config.dto';
 
 export class SourceResponseDto {
@@ -15,14 +21,29 @@ export class SourceResponseDto {
   @ApiProperty({ enum: SourceType })
   type: SourceType;
 
-  @ApiProperty({ enum: SourceCategory })
-  category: SourceCategory;
+  @ApiProperty({ enum: SourceRole })
+  role: SourceRole;
+
+  @ApiProperty({ enum: SourceDirection, isArray: true })
+  eligibleDirections: SourceDirection[];
+
+  @ApiPropertyOptional({ enum: SourceDirection, nullable: true })
+  preferredDirection: SourceDirection | null;
 
   @ApiProperty()
   enabled: boolean;
 
   @ApiProperty({ enum: SourceStatus })
   status: SourceStatus;
+
+  @ApiProperty({ enum: SourceMaturity })
+  maturity: SourceMaturity;
+
+  @ApiPropertyOptional({ description: 'Distinct scheduled Daily articles observed for promotion' })
+  promotionEvidenceCount?: number;
+
+  @ApiPropertyOptional({ description: 'Promotion evidence progress, capped at three' })
+  promotionProgress?: number;
 
   @ApiProperty()
   consecutiveFailures: number;
@@ -47,9 +68,6 @@ export class SourceResponseDto {
 
   @ApiPropertyOptional({ type: [Object] })
   associatedInterests?: Array<{ id: string; name: string }>;
-
-  @ApiPropertyOptional({ type: [Object] })
-  associatedStreams?: Array<{ id: string; key: string }>;
 
   @ApiProperty()
   trustScore: number;

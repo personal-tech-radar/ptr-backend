@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { User, UserLevel } from '../entities/user.entity';
+import { User } from '../entities/user.entity';
 
 export class UserResponseDto {
   @ApiProperty({ example: '123e4567-e89b-12d3-a456-426614174000' })
@@ -20,15 +20,6 @@ export class UserResponseDto {
 
   @ApiPropertyOptional({ example: 'https://github.com/janedoe', nullable: true })
   githubUrl: string | null;
-
-  @ApiPropertyOptional({ enum: UserLevel, nullable: true })
-  level: UserLevel | null;
-
-  @ApiProperty({ example: false })
-  dailyDigestEnabled: boolean;
-
-  @ApiProperty({ example: false })
-  weeklyDigestEnabled: boolean;
 
   @ApiPropertyOptional({ nullable: true, description: 'When the email was verified' })
   emailVerifiedAt: Date | null;
@@ -51,9 +42,6 @@ export function toUserResponseDto(user: User): UserResponseDto {
     displayName: user.displayName,
     timezone: user.timezone,
     githubUrl: user.githubUrl,
-    level: user.level,
-    dailyDigestEnabled: user.dailyDigestEnabled,
-    weeklyDigestEnabled: user.weeklyDigestEnabled,
     emailVerifiedAt: user.emailVerifiedAt,
     onboardingCompletedAt: user.onboardingCompletedAt,
     createdAt: user.createdAt,

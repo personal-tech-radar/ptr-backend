@@ -6,6 +6,7 @@ import { SavedArticleService } from './saved-article.service';
 import { SavedArticle } from '../entities/saved-article.entity';
 import { UserSourcePreferenceService } from '../../sources/services/user-source-preference.service';
 import { DataSource } from 'typeorm';
+import { FeedCacheInvalidationService } from '../../feed/services/feed-cache-invalidation.service';
 
 const userId = '123e4567-e89b-12d3-a456-426614174000';
 const articleId = '223e4567-e89b-12d3-a456-426614174000';
@@ -23,6 +24,10 @@ const mockRepository = {
 
 const mockArticlesService = {
   findOne: jest.fn(),
+};
+
+const mockFeedCacheInvalidationService = {
+  invalidateForUser: jest.fn(),
 };
 
 describe('SavedArticleService', () => {
@@ -48,6 +53,7 @@ describe('SavedArticleService', () => {
           provide: UserSourcePreferenceService,
           useValue: { applySignal: jest.fn(), removeSignal: jest.fn() },
         },
+        { provide: FeedCacheInvalidationService, useValue: mockFeedCacheInvalidationService },
       ],
     }).compile();
 
@@ -131,6 +137,7 @@ describe('SavedArticleService', () => {
       expect(mockRepository.remove).toHaveBeenCalledWith(
         expect.objectContaining({ userId, articleId }),
       );
+      expect(mockFeedCacheInvalidationService.invalidateForUser).toHaveBeenCalledWith(userId);
     });
 
     it('is idempotent — no error when the article was not currently saved', async () => {
@@ -138,6 +145,7 @@ describe('SavedArticleService', () => {
 
       await expect(service.remove(userId, articleId)).resolves.toBeUndefined();
       expect(mockRepository.remove).not.toHaveBeenCalled();
+      expect(mockFeedCacheInvalidationService.invalidateForUser).not.toHaveBeenCalled();
     });
   });
 

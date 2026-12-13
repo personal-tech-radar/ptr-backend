@@ -3,6 +3,7 @@ import { TechnologyInterestCommandService } from './technology-interest-command.
 import { TechnologyInterestResolverService } from './technology-interest-resolver.service';
 import { TechnologyInterest, TechnologyInterestKind } from '../entities/technology-interest.entity';
 import { UserTechnologyInterest } from '../entities/user-technology-interest.entity';
+import { TaxonomySourceDiscoveryRequest } from '../entities/taxonomy-source-discovery-request.entity';
 
 describe('TechnologyInterestCommandService', () => {
   let service: TechnologyInterestCommandService;
@@ -25,20 +26,28 @@ describe('TechnologyInterestCommandService', () => {
   };
 
   const mockUserTechnologyInterestRepo = {
-    findOne: jest.fn(),
-    create: jest.fn((data: unknown) => data),
-    save: jest.fn((data: Partial<UserTechnologyInterest>) => Promise.resolve(data)),
+    createQueryBuilder: jest.fn(),
   };
 
   const mockResolverService = {
     resolve: jest.fn(),
   };
 
-  const mockQueueService = {
-    addTaxonomySourceDiscoveryJob: jest.fn(),
+  const mockDiscoveryScheduler = {
+    schedule: jest.fn(),
+  };
+
+  const mockLinkInsert = {
+    insert: jest.fn().mockReturnThis(),
+    into: jest.fn().mockReturnThis(),
+    values: jest.fn().mockReturnThis(),
+    orIgnore: jest.fn().mockReturnThis(),
+    returning: jest.fn().mockReturnThis(),
+    execute: jest.fn(),
   };
 
   const mockManager = {
+    createQueryBuilder: jest.fn(() => mockLinkInsert),
     findOne: jest.fn(),
     find: jest.fn(),
     update: jest.fn(),
@@ -52,12 +61,13 @@ describe('TechnologyInterestCommandService', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    mockUserTechnologyInterestRepo.createQueryBuilder.mockReturnValue(mockLinkInsert);
+    mockLinkInsert.execute.mockResolvedValue({ raw: [{ id: 'link-1' }] });
     service = new TechnologyInterestCommandService(
       mockTechnologyInterestRepo as any,
       mockUserTechnologyInterestRepo as any,
       mockResolverService as any,
-      { reserve: jest.fn() } as any,
-      mockQueueService as any,
+      mockDiscoveryScheduler as any,
       mockDataSource as any,
     );
   });
@@ -65,9 +75,8 @@ describe('TechnologyInterestCommandService', () => {
   describe('createOrReuse', () => {
     const entity = { id: 'ti-1' } as TechnologyInterest;
 
-    it('links a reused (non-new) entity to the user without enqueueing a discovery job', async () => {
+    it('links a reused entity and requests cooldown-aware discovery', async () => {
       mockResolverService.resolve.mockResolvedValue({ entity, created: false });
-      mockUserTechnologyInterestRepo.findOne.mockResolvedValue(null);
 
       const result = await service.createOrReuse(
         'user-1',
@@ -76,28 +85,46 @@ describe('TechnologyInterestCommandService', () => {
       );
 
       expect(result).toBe(entity);
-      expect(mockUserTechnologyInterestRepo.save).toHaveBeenCalledWith(
-        expect.objectContaining({ userId: 'user-1', technologyInterestId: 'ti-1' }),
-      );
-      expect(mockQueueService.addTaxonomySourceDiscoveryJob).not.toHaveBeenCalled();
+      expect(mockLinkInsert.values).toHaveBeenCalledWith({
+        userId: 'user-1',
+        technologyInterestId: 'ti-1',
+      });
+      expect(mockDiscoveryScheduler.schedule).toHaveBeenCalledWith('ti-1', 'user-1', false);
+      expect(mockLinkInsert.into).toHaveBeenCalledWith(TaxonomySourceDiscoveryRequest);
     });
 
     it('does not create a duplicate link when the user is already linked (upsert-ignore)', async () => {
       mockResolverService.resolve.mockResolvedValue({ entity, created: false });
-      mockUserTechnologyInterestRepo.findOne.mockResolvedValue({ id: 'link-1' });
+      mockLinkInsert.execute.mockResolvedValue({ raw: [] });
 
       await service.createOrReuse('user-1', TechnologyInterestKind.TECHNOLOGY, 'Node.js');
 
-      expect(mockUserTechnologyInterestRepo.save).not.toHaveBeenCalled();
+      expect(mockDiscoveryScheduler.schedule).toHaveBeenCalledWith('ti-1', 'user-1', true);
+    });
+
+    it('revisits durable scheduling intent when enqueue failed after the link was committed', async () => {
+      mockResolverService.resolve.mockResolvedValue({ entity, created: false });
+      mockDiscoveryScheduler.schedule.mockRejectedValueOnce(new Error('Request read failed'));
+
+      await expect(
+        service.createOrReuse('user-1', TechnologyInterestKind.TECHNOLOGY, 'Node.js'),
+      ).resolves.toBe(entity);
+      expect(mockLinkInsert.into).toHaveBeenCalledWith(TaxonomySourceDiscoveryRequest);
+      mockLinkInsert.execute.mockResolvedValueOnce({ raw: [] });
+      await expect(
+        service.createOrReuse('user-1', TechnologyInterestKind.TECHNOLOGY, 'Node.js'),
+      ).resolves.toBe(entity);
+
+      expect(mockDiscoveryScheduler.schedule).toHaveBeenNthCalledWith(1, 'ti-1', 'user-1', false);
+      expect(mockDiscoveryScheduler.schedule).toHaveBeenNthCalledWith(2, 'ti-1', 'user-1', true);
     });
 
     it('enqueues a discovery job only when a genuinely new entity was created', async () => {
       mockResolverService.resolve.mockResolvedValue({ entity, created: true });
-      mockUserTechnologyInterestRepo.findOne.mockResolvedValue(null);
 
       await service.createOrReuse('user-1', TechnologyInterestKind.TECHNOLOGY, 'Zig');
 
-      expect(mockQueueService.addTaxonomySourceDiscoveryJob).toHaveBeenCalledWith('ti-1', 'user-1');
+      expect(mockDiscoveryScheduler.schedule).toHaveBeenCalledWith('ti-1', 'user-1', false);
     });
   });
 
@@ -114,7 +141,7 @@ describe('TechnologyInterestCommandService', () => {
         TechnologyInterestKind.TECHNOLOGY,
         'OpenTelemetry',
       );
-      expect(mockQueueService.addTaxonomySourceDiscoveryJob).toHaveBeenCalledWith('ti-new');
+      expect(mockDiscoveryScheduler.schedule).toHaveBeenCalledWith('ti-new');
     });
 
     it('returns an existing taxonomy entry without queueing duplicate discovery', async () => {
@@ -125,7 +152,7 @@ describe('TechnologyInterestCommandService', () => {
         service.createForAdmin(TechnologyInterestKind.INTEREST, 'Platform engineering'),
       ).resolves.toEqual({ entity, created: false });
 
-      expect(mockQueueService.addTaxonomySourceDiscoveryJob).not.toHaveBeenCalled();
+      expect(mockDiscoveryScheduler.schedule).not.toHaveBeenCalled();
     });
   });
 

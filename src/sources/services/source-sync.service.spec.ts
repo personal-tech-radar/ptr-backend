@@ -12,7 +12,7 @@ import * as path from 'path';
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import { fetchAndValidateFeed } from '../../common/util/feed-validator.util';
 import { SourceCandidateStatus } from '../entities/source-candidate.entity';
-import { SourceCategory, SourceType } from '../entities/source.entity';
+import { SourceDirection, SourceRole, SourceType } from '../entities/source.entity';
 import {
   ManifestEntryV2,
   SourceSyncService,
@@ -31,7 +31,6 @@ function rssEntry(overrides: Partial<ManifestEntryV2> = {}): ManifestEntryV2 {
     name: 'Example Feed',
     seedUrl: 'https://example.com/feed.xml',
     sourceType: SourceType.RSS,
-    category: SourceCategory.BACKEND_ARCHITECTURE_INFRA,
     trustScore: 80,
     enabled: true,
     discovery: { mode: 'rss', entryUrls: ['https://example.com/feed.xml'], allowAiFallback: false },
@@ -69,7 +68,6 @@ describe('loadManifest', () => {
         name: 'InfoQ Architecture',
         url: 'https://feed.infoq.com/architecture',
         type: 'rss',
-        category: 'backend_architecture_infra',
         enabled: true,
         trustScore: 82,
       },
@@ -84,7 +82,6 @@ describe('loadManifest', () => {
         name: 'InfoQ Architecture',
         seedUrl: 'https://feed.infoq.com/architecture',
         sourceType: 'rss',
-        category: 'backend_architecture_infra',
         trustScore: 82,
         enabled: true,
         discovery: {
@@ -102,7 +99,6 @@ describe('loadManifest', () => {
         name: 'Cloudflare Blog',
         url: 'https://blog.cloudflare.com/rss/',
         type: 'rss',
-        category: 'backend_architecture_infra',
         enabled: true,
         trustScore: 92,
       },
@@ -198,7 +194,6 @@ describe('SourceSyncService', () => {
 
       expect(mockSourcesService.update).toHaveBeenCalledWith('existing-id', {
         name: entry.name,
-        category: entry.category,
         url: entry.seedUrl,
       });
     });
@@ -215,7 +210,6 @@ describe('SourceSyncService', () => {
 
       expect(mockSourcesService.update).toHaveBeenCalledWith('existing-id', {
         name: entry.name,
-        category: entry.category,
         url: entry.seedUrl,
         enabled: false,
         trustScore: 10,
@@ -297,16 +291,22 @@ describe('SourceSyncService', () => {
     });
   });
 
-  describe('sourceType handling for feed-mode entries', () => {
-    it('uses the manifest sourceType directly (e.g. github_release) rather than sniffing it', async () => {
-      const entry = rssEntry({ sourceType: SourceType.GITHUB_RELEASE });
-
-      await service.syncAll([entry]);
-
-      expect(mockSourcesService.createOrReuse).toHaveBeenCalledWith(
-        expect.objectContaining({ type: SourceType.GITHUB_RELEASE }),
-      );
+  it('syncs GitHub Releases manifest entries as Protect-only operational sources', async () => {
+    const entry = rssEntry({
+      seedUrl: 'https://github.com/nestjs/nest/releases.atom',
+      sourceType: SourceType.RSS,
     });
+
+    const summary = await service.syncAll([entry]);
+
+    expect(summary.failed).toEqual([]);
+    expect(mockSourcesService.createOrReuse).toHaveBeenCalledWith(
+      expect.objectContaining({
+        role: SourceRole.OPERATIONAL,
+        eligibleDirections: [SourceDirection.PROTECT],
+      }),
+    );
+    expect(mockSourceCandidatesService.create).not.toHaveBeenCalled();
   });
 
   describe('manifest entry validation', () => {
@@ -319,20 +319,6 @@ describe('SourceSyncService', () => {
         {
           seedKey: 'example-feed',
           reason: expect.stringContaining('trustScore must be a number between 0 and 100'),
-        },
-      ]);
-      expect(mockSourcesService.createOrReuse).not.toHaveBeenCalled();
-    });
-
-    it('rejects an invalid category before ever calling SourcesService.create', async () => {
-      const entry = rssEntry({ category: 'not_a_real_category' as SourceCategory });
-
-      const summary = await service.syncAll([entry]);
-
-      expect(summary.failed).toEqual([
-        {
-          seedKey: 'example-feed',
-          reason: expect.stringContaining('is not a valid SourceCategory'),
         },
       ]);
       expect(mockSourcesService.createOrReuse).not.toHaveBeenCalled();

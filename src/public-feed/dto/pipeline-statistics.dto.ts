@@ -23,4 +23,7 @@ export class PipelineStatisticsDto {
       'Articles selected by the submitted preview profile. Null for the standalone statistics endpoint.',
   })
   selectedForRadar: number | null;
+
+  @ApiProperty({ example: 14, description: 'Sources currently awaiting maturity promotion.' })
+  candidateSources: number;
 }

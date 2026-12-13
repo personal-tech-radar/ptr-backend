@@ -41,11 +41,11 @@ export class DigestSweepService {
       const timezone = user.timezone!;
       const parts = getLocalTimeParts(now, timezone);
 
-      if (user.dailyDigestEnabled && this.isInDailyWindow(parts)) {
+      if (this.isInDailyWindow(parts)) {
         await this.maybeEnqueue(user, DigestType.DAILY, now, timezone);
       }
 
-      if (user.weeklyDigestEnabled && this.isInWeeklyWindow(parts)) {
+      if (this.isInWeeklyWindow(parts)) {
         await this.maybeEnqueue(user, DigestType.WEEKLY, now, timezone);
       }
     }

@@ -1,6 +1,10 @@
 /* eslint-disable @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-assignment */
 import { DigestType } from '../../digest/entities/digest.entity';
 import {
+  TaxonomySourceDiscoveryRequest,
+  TaxonomySourceDiscoveryStatus,
+} from '../../taxonomy/entities/taxonomy-source-discovery-request.entity';
+import {
   PLAYWRIGHT_QUEUE_CONCURRENCY,
   QUEUE_ARTICLE_ANALYSIS,
   QUEUE_DIGEST,
@@ -12,11 +16,19 @@ import {
 } from './queue.service';
 
 describe('QueueService', () => {
-  const mockFeedFetchQueue = { add: jest.fn() };
+  const mockFeedFetchQueue = { add: jest.fn(), getJobs: jest.fn(), getJob: jest.fn() };
   const mockArticleAnalysisQueue = { add: jest.fn(), getJob: jest.fn() };
-  const mockDigestQueue = { add: jest.fn(), getJob: jest.fn() };
-  const mockWebSourceBrowserFetchQueue = { add: jest.fn() };
+  const mockDigestQueue = { add: jest.fn(), getJob: jest.fn(), getJobs: jest.fn() };
+  const mockWebSourceBrowserFetchQueue = { add: jest.fn(), getJobs: jest.fn(), getJob: jest.fn() };
   const mockTaxonomySourceDiscoveryQueue = { add: jest.fn(), getJob: jest.fn() };
+  const request = {
+    status: TaxonomySourceDiscoveryStatus.QUEUED,
+    lastScheduledAt: new Date('2026-11-20T00:00:00Z'),
+  };
+  const manager = { findOne: jest.fn(), save: jest.fn() };
+  const dataSource = {
+    transaction: jest.fn((work: (manager: typeof manager) => unknown) => work(manager)),
+  };
 
   let service: QueueService;
 
@@ -28,12 +40,15 @@ describe('QueueService', () => {
       mockDigestQueue as any,
       mockWebSourceBrowserFetchQueue as any,
       mockTaxonomySourceDiscoveryQueue as any,
+      dataSource as any,
     );
     mockArticleAnalysisQueue.getJob.mockResolvedValue(null);
     mockArticleAnalysisQueue.add.mockResolvedValue({ id: 'article-article-1' });
     mockDigestQueue.getJob.mockResolvedValue(null);
     mockTaxonomySourceDiscoveryQueue.getJob.mockResolvedValue(null);
     mockTaxonomySourceDiscoveryQueue.add.mockResolvedValue({ id: 'taxonomy-tech-1' });
+    request.status = TaxonomySourceDiscoveryStatus.QUEUED;
+    manager.findOne.mockResolvedValue(request);
   });
 
   it.each(['completed', 'failed'])(
@@ -123,13 +138,63 @@ describe('QueueService', () => {
 
     expect(mockWebSourceBrowserFetchQueue.add).toHaveBeenCalledWith(
       'browser-fetch-source',
-      { sourceId: 'source-1', streamIds: [], attemptId: undefined },
+      { sourceId: 'source-1', attemptId: undefined },
       expect.objectContaining({ jobId: expect.stringContaining('browser-source-source-1-') }),
     );
     expect(mockFeedFetchQueue.add).not.toHaveBeenCalled();
     expect(mockArticleAnalysisQueue.add).not.toHaveBeenCalled();
     expect(mockDigestQueue.add).not.toHaveBeenCalled();
     expect(mockTaxonomySourceDiscoveryQueue.add).not.toHaveBeenCalled();
+  });
+
+  it('lists delayed jobs with typed metadata, filtering, and pagination', async () => {
+    const delayedJob = {
+      id: 'digest-1',
+      name: 'send-personal-digest',
+      data: { userId: 'user-1' },
+      timestamp: 2,
+      processedOn: undefined,
+      finishedOn: undefined,
+      attemptsMade: 0,
+      opts: { attempts: 3 },
+      failedReason: undefined,
+      getState: jest.fn().mockResolvedValue('delayed'),
+    };
+    mockDigestQueue.getJobs.mockResolvedValue([delayedJob]);
+    const result = await service.listJobs(QUEUE_DIGEST, 'delayed', 1, 20);
+    expect(result).toMatchObject({
+      data: [
+        {
+          queue: QUEUE_DIGEST,
+          id: 'digest-1',
+          type: 'send-personal-digest',
+          state: 'delayed',
+          reference: { type: 'user', id: 'user-1' },
+        },
+      ],
+      meta: { page: 1, limit: 20, total: 1, totalPages: 1 },
+    });
+  });
+
+  it('returns a typed job detail and null for unknown queue or job', async () => {
+    const job = {
+      id: 'digest-1',
+      name: 'send-personal-digest',
+      data: { digestId: 'digest-1' },
+      timestamp: 2,
+      attemptsMade: 1,
+      opts: { attempts: 3 },
+      getState: jest.fn().mockResolvedValue('waiting'),
+    };
+    mockDigestQueue.getJob.mockResolvedValue(job);
+    await expect(service.getJob(QUEUE_DIGEST, 'digest-1')).resolves.toMatchObject({
+      id: 'digest-1',
+      state: 'waiting',
+      reference: { type: 'digest', id: 'digest-1' },
+    });
+    mockDigestQueue.getJob.mockResolvedValue(null);
+    await expect(service.getJob(QUEUE_DIGEST, 'missing')).resolves.toBeNull();
+    await expect(service.getJob('unknown', 'digest-1')).resolves.toBeNull();
   });
 
   it('enqueues a discover-technology-source job onto only its own queue', async () => {
@@ -147,6 +212,31 @@ describe('QueueService', () => {
     expect(mockArticleAnalysisQueue.add).not.toHaveBeenCalled();
     expect(mockDigestQueue.add).not.toHaveBeenCalled();
     expect(mockWebSourceBrowserFetchQueue.add).not.toHaveBeenCalled();
+  });
+
+  it('reconciles an admin-cancelled pending discovery immediately without clearing cooldown', async () => {
+    const remove = jest.fn().mockResolvedValue(undefined);
+    mockTaxonomySourceDiscoveryQueue.getJob.mockResolvedValue({
+      name: 'discover-taxonomy-sources',
+      data: { technologyInterestId: 'tech-1' },
+      getState: jest.fn().mockResolvedValue('waiting'),
+      remove,
+    });
+
+    await expect(
+      service.cancelPendingJob(QUEUE_TAXONOMY_SOURCE_DISCOVERY, 'taxonomy-tech-1'),
+    ).resolves.toBe(true);
+    expect(remove).toHaveBeenCalledTimes(1);
+    expect(manager.findOne).toHaveBeenCalledWith(TaxonomySourceDiscoveryRequest, {
+      where: { technologyInterestId: 'tech-1' },
+      lock: { mode: 'pessimistic_write' },
+    });
+    expect(request).toMatchObject({
+      status: TaxonomySourceDiscoveryStatus.FAILED,
+      lastScheduledAt: new Date('2026-11-20T00:00:00Z'),
+      lastError: 'Cancelled by administrator',
+    });
+    expect(manager.save).toHaveBeenCalledWith(TaxonomySourceDiscoveryRequest, request);
   });
 
   it.each(['completed', 'failed'])(
@@ -226,5 +316,29 @@ describe('QueueService', () => {
 
     expect(remove).toHaveBeenCalledTimes(1);
     expect(mockDigestQueue.add).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports eventual retry success while retaining previous attempt diagnostics', async () => {
+    const job = {
+      id: 'article-1',
+      name: 'analyze-article',
+      data: { articleId: 'article-1' },
+      timestamp: 2,
+      processedOn: 3,
+      finishedOn: 4,
+      attemptsMade: 2,
+      opts: { attempts: 3 },
+      failedReason: 'stale first-attempt error',
+      stacktrace: ['first-attempt error'],
+      getState: jest.fn().mockResolvedValue('completed'),
+    };
+    mockArticleAnalysisQueue.getJob.mockResolvedValue(job);
+
+    await expect(service.getJob(QUEUE_ARTICLE_ANALYSIS, 'article-1')).resolves.toMatchObject({
+      state: 'completed',
+      failedReason: null,
+      attemptsMade: 2,
+      attemptErrors: ['first-attempt error'],
+    });
   });
 });

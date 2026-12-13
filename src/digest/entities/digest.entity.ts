@@ -14,7 +14,6 @@ import { User } from '../../users/entities/user.entity';
 import { DigestItem } from './digest-item.entity';
 import { DigestBuildDebug, DigestStats } from '../digest.types';
 import { Administrator } from '../../administrators/entities/administrator.entity';
-import { DigestStreamPage } from './digest-stream-page.entity';
 
 export enum DigestType {
   DAILY = 'daily',
@@ -102,9 +101,6 @@ export class Digest {
 
   @OneToMany(() => DigestItem, (item) => item.digest)
   items: DigestItem[];
-
-  @OneToMany(() => DigestStreamPage, (page) => page.digest)
-  streamPages: DigestStreamPage[];
 
   @DeleteDateColumn({ type: 'timestamp', nullable: true })
   deletedAt: Date | null;

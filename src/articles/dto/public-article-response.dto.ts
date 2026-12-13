@@ -1,17 +1,9 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ProtectContent } from '../../ai-analysis/entities/article-analysis.entity';
 
 export class PublicTaxonomyItemDto {
   @ApiProperty()
   id: string;
-  @ApiProperty()
-  name: string;
-}
-
-export class PublicStreamItemDto {
-  @ApiProperty()
-  id: string;
-  @ApiProperty()
-  key: string;
   @ApiProperty()
   name: string;
 }
@@ -21,6 +13,10 @@ export class PublicArticleResponseDto {
   id: string;
   @ApiProperty()
   title: string;
+  @ApiProperty({ description: 'Grounded readable headline for portal presentation.' })
+  displayHeadline: string;
+  @ApiPropertyOptional({ nullable: true })
+  affectedTechnology: string | null;
   @ApiProperty()
   originalUrl: string;
   @ApiProperty()
@@ -35,14 +31,14 @@ export class PublicArticleResponseDto {
   summary: string | null;
   @ApiPropertyOptional({ description: 'Detailed three-paragraph article-page summary.' })
   longSummary: string | null;
+  @ApiPropertyOptional({ nullable: true, description: 'Why this article matters to the reader.' })
+  whyItMatters: string | null;
+  @ApiPropertyOptional({ type: Object, nullable: true })
+  protectContent: ProtectContent | null;
   @ApiProperty({ type: [PublicTaxonomyItemDto] })
   technologies: PublicTaxonomyItemDto[];
   @ApiProperty({ type: [PublicTaxonomyItemDto] })
   interests: PublicTaxonomyItemDto[];
-  @ApiProperty({ type: [PublicStreamItemDto] })
-  streams: PublicStreamItemDto[];
-  @ApiPropertyOptional({ type: PublicStreamItemDto })
-  primaryStream: PublicStreamItemDto | null;
   @ApiPropertyOptional()
   complexity: string | null;
   @ApiPropertyOptional()

@@ -15,7 +15,6 @@ export enum PersonalArticleLinkContext {
   FEED = 'feed',
   DAILY_DIGEST = 'daily_digest',
   WEEKLY_DIGEST = 'weekly_digest',
-  DIGEST_STREAM_PAGE = 'digest_stream_page',
 }
 
 @Entity('personal_article_links')

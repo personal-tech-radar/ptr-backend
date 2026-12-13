@@ -5,16 +5,23 @@
 `SchedulerService` is the only cron orchestrator. Every five minutes it schedules due ingestion,
 digest sweeps, and technical-history cleanup. Heavy work runs in BullMQ processors.
 
+The same five-minute sweep checks taxonomy discovery. A taxonomy with no active source is a
+coverage gap and is eligible for discovery; otherwise a completed or failed request is eligible
+again after the seven-day discovery cooldown. The durable per-taxonomy request row and BullMQ
+job ID make the sweep idempotent, so an in-flight or recently scheduled request is reported as
+not scheduled rather than duplicated. Discovery diagnostics are emitted as
+`source_discovery_diagnostics_total` outcomes: `not_scheduled`, `scheduled`,
+`verified_candidate`, `ingestion_success`, and `article_rejection` (with a rejection code).
+
 ## Ingestion
 
-Intervals belong to streams: security 1 hour, industry pulse 2 hours, releases 3 hours, and
-engineering experience plus expert opinions 12 hours. A multi-stream source produces one job using
-the shortest interval and all due streams. Priorities are security, releases, industry pulse, then
-the two long-form streams.
+Ingestion cadence belongs to enabled sources and the scheduler's five-minute sweep; it is no
+longer partitioned by the retired content-stream catalog. A source produces one deterministic job
+for its due window. Source health and the last successful attempt control whether it is scheduled.
 
 The primary ingestion queue uses deterministic source/time-bucket IDs, persisted attempts, and
 idempotent article upserts. The browser queue is only an isolated Playwright sub-step. Analysis and
-digest queues remain separate. Pre-analysis checks stream and taxonomy relevance; skipped articles
+digest queues remain separate. Pre-analysis checks taxonomy relevance; skipped articles
 remain stored, while relevant articles continue to one global full-analysis row.
 
 ## Digests and timezones
@@ -28,9 +35,7 @@ Message links use the externally reachable `APP_URL` configured for the environm
 
 ## Cache and retention
 
-Each stream has a Redis version counter. Successful ingestion increments only completed streams;
-public and personal per-stream keys include that version, and combined personal keys include all
-selected versions plus the user profile version. Old entries expire by TTL.
+Feed cache versions are user-scoped and expire by TTL after invalidation.
 
 BullMQ handles completed/failed job retention. Scheduled cleanup removes technical records older than
 `TECHNICAL_HISTORY_RETENTION_DAYS`; articles, sources, final candidate outcomes, digests, openings,

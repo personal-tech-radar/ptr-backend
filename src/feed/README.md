@@ -8,10 +8,9 @@ service is also used by digests.
 
 ## Data flow and cache
 
-Selected streams are eligibility gates. Technology, interest, difficulty, quality, freshness, and
-the bounded personal source adjustment form the deterministic score documented in the main README.
-Redis keys combine the user's profile version with relevant per-stream versions; TTL removes
-unreachable entries after invalidation.
+Technology, interest, difficulty, quality, freshness, and the bounded personal source adjustment form
+the deterministic score documented in the main README. Redis keys combine the user profile version;
+TTL removes unreachable entries after invalidation.
 
 ## Invariants and extension
 

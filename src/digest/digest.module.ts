@@ -10,17 +10,18 @@ import { TaxonomyModule } from '../taxonomy/taxonomy.module';
 import { UserActionsModule } from '../user-actions/user-actions.module';
 import { UsersModule } from '../users/users.module';
 import { ArticleAnalysis } from '../ai-analysis/entities/article-analysis.entity';
-import { ArticleStream } from '../ai-analysis/entities/article-stream.entity';
 import { ArticleTechnologyInterest } from '../ai-analysis/entities/article-technology-interest.entity';
 import { AdminDigestController } from './controllers/admin-digest.controller';
-import { DigestStreamPageController } from './controllers/digest-stream-page.controller';
 import { DigestItem } from './entities/digest-item.entity';
 import { Digest } from './entities/digest.entity';
-import { DigestStreamPage } from './entities/digest-stream-page.entity';
+import { DigestDeliveryFact } from './entities/digest-delivery-fact.entity';
 import { Article } from '../articles/entities/article.entity';
 import { Source } from '../sources/entities/source.entity';
 import { SourceCandidate } from '../sources/entities/source-candidate.entity';
 import { SourceIngestionAttempt } from '../sources/entities/source-ingestion-attempt.entity';
+import { SourcePromotionEvidence } from '../sources/entities/source-promotion-evidence.entity';
+import { SourceTaxonomyObservation } from '../sources/entities/source-taxonomy-observation.entity';
+import { SourcePromotionService } from './services/source-promotion.service';
 import { DigestProcessor } from './processors/digest.processor';
 import { AiDigestService } from './services/ai-digest.service';
 import { DigestBootstrapService } from './services/digest-bootstrap.service';
@@ -28,21 +29,34 @@ import { DigestQueryService } from './services/digest-query.service';
 import { DigestSweepService } from './services/digest-sweep.service';
 import { EmailTemplateService } from './services/email-template.service';
 import { PersonalDigestBuilderService } from './services/personal-digest-builder.service';
-import { DigestStreamPageService } from './services/digest-stream-page.service';
+import { DigestArchive } from './entities/digest-archive.entity';
+import { DigestArchiveController } from './controllers/digest-archive.controller';
+import { AdminDigestArchiveController } from './controllers/admin-digest-archive.controller';
+import { DigestArchiveService } from './services/digest-archive.service';
+import { UserArticleDirection } from './entities/user-article-direction.entity';
+import { ArticleDirectionBackfillService } from './services/article-direction-backfill.service';
+import { User } from '../users/entities/user.entity';
+import { AdminDigestDeliveryService } from './services/admin-digest-delivery.service';
+import { AdminDigestReplayService } from './services/admin-digest-replay.service';
 
+// Wires digest generation, delivery, archive, and administrator surfaces.
 @Module({
   imports: [
     TypeOrmModule.forFeature([
       Digest,
       DigestItem,
       ArticleAnalysis,
-      ArticleStream,
       ArticleTechnologyInterest,
       Article,
       Source,
       SourceCandidate,
       SourceIngestionAttempt,
-      DigestStreamPage,
+      DigestDeliveryFact,
+      SourcePromotionEvidence,
+      SourceTaxonomyObservation,
+      DigestArchive,
+      UserArticleDirection,
+      User,
     ]),
     MailModule,
     QueueModule,
@@ -54,7 +68,7 @@ import { DigestStreamPageService } from './services/digest-stream-page.service';
     UserActionsModule,
     UsersModule,
   ],
-  controllers: [AdminDigestController, DigestStreamPageController],
+  controllers: [AdminDigestController, AdminDigestArchiveController, DigestArchiveController],
   providers: [
     AiDigestService,
     EmailTemplateService,
@@ -63,7 +77,11 @@ import { DigestStreamPageService } from './services/digest-stream-page.service';
     DigestQueryService,
     DigestProcessor,
     DigestBootstrapService,
-    DigestStreamPageService,
+    SourcePromotionService,
+    DigestArchiveService,
+    ArticleDirectionBackfillService,
+    AdminDigestDeliveryService,
+    AdminDigestReplayService,
   ],
   exports: [DigestQueryService],
 })

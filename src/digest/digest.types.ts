@@ -9,7 +9,6 @@ export interface PersonalDigestCandidate {
   technologyInterestIds: string[];
   technologyIds?: string[];
   interestIds?: string[];
-  streamIds: string[];
 }
 
 export interface PersonalDigestScoredCandidate {
@@ -19,7 +18,7 @@ export interface PersonalDigestScoredCandidate {
 
 export interface PersonalDigestConfig {
   periodHours: number;
-  articlesPerStream: number;
+  articlesPerDirection: number;
   subjectSuffix: string;
 }
 
@@ -56,4 +55,5 @@ export interface DigestStats {
   publicationsIncluded: number;
   degradedSources: number;
   disabledSources: number;
+  candidateSources: number;
 }

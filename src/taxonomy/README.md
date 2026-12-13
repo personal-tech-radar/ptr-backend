@@ -2,26 +2,29 @@
 
 ## Purpose
 
-This module owns the global `TechnologyInterest` catalog, five fixed content streams, and user
-selection tables. Technologies and interests share one table and are distinguished by `kind`.
+This module owns the global `TechnologyInterest` catalog and user selection tables. Technologies and
+interests share one table and are distinguished by `kind`.
 
 ## Discovery flow
 
 1. `TechnologyInterestCommandService.createOrReuse` passes the name to the resolver.
 2. Resolution checks normalized same-kind names, aliases, and similarity matches before creating a
    row.
-3. A new user-created row reserves quota and enqueues one deterministic `taxonomy-{id}` BullMQ job.
-   `POST /admin/technology-interests` uses the same resolver and queue without a user quota;
-   existing matches return the catalog entry without enqueuing duplicate discovery.
+3. A new catalog row or a user's newly added selection can schedule one deterministic
+   `taxonomy-{id}` BullMQ job. A durable per-taxonomy timestamp limits automatic discovery to
+   once per seven days, and a locked taxonomy row prevents concurrent scheduling. Existing
+   selections do not retrigger discovery unless they recover committed, unscheduled intent or a
+   missing queued job after cooldown. User links and their initial intent commit atomically.
+   Cancelling a pending job marks its request failed immediately while retaining the cooldown;
+   administrator retry remains a separate manual action.
 4. `TaxonomySourceDiscoveryProcessor` asks the configured LLM for structured source proposals.
-5. Technologies use all five streams; interests use industry pulse, engineering experience, and
-   expert opinions and practices only.
+5. Technologies and interests are used as taxonomy signals for source discovery and personalization.
 6. Every proposal enters the shared sources candidate coordinator for normalization, deduplication,
    retries, extraction, relevance validation, activation, or terminal rejection.
-7. The active source retains only the taxonomy and stream relationship that caused discovery.
+7. The active source retains only the taxonomy relationship that caused discovery.
 8. Normal ingestion persists publications; pre-analysis skips unsupported items and relevant items
    continue to one global analysis row and deterministic score.
-9. The initiating user's feed becomes eligible when its taxonomy and streams match the article.
+9. The initiating user's feed becomes eligible when its taxonomy matches the article.
 
 Discovery requests are business records, not one row per retry. Their lifecycle is `queued` →
 `running` → `completed` or `failed`; retry count and last error remain on the same row.
@@ -33,7 +36,9 @@ Discovery requests are business records, not one row per retry. Their lifecycle 
 - Interests never discover releases or security.
 - No manual candidate approval is required.
 - Failed candidates retain a terminal reason.
-- Existing selection consumes no quota and enqueues no discovery.
+- Repeated selection consumes no quota and only recovers failed enqueue intent or cancelled
+  queued work after cooldown; a newly added existing selection can schedule discovery only after
+  cooldown and without an in-flight job.
 
 ## Extension points
 

@@ -1,12 +1,16 @@
 import { Injectable } from '@nestjs/common';
 import { DigestStats } from '../digest.types';
+import { DigestDirection } from '../entities/digest-item.entity';
+import { ProtectContent } from '../../ai-analysis/entities/article-analysis.entity';
 
 export interface DigestEmailItem {
-  position: number;
   title: string;
+  displayHeadline?: string;
+  affectedTechnology?: string | null;
   sourceName: string;
   shortSummary: string;
   whyItMatters?: string;
+  protectContent?: ProtectContent | null;
   trackingUrl: string;
   originalUrl: string;
   openUrl: string;
@@ -14,11 +18,7 @@ export interface DigestEmailItem {
   notUsefulUrl: string;
   matchedInterests?: string[];
   saveUrl?: string;
-}
-
-export interface DigestEmailStreamLink {
-  name: string;
-  url: string;
+  direction?: DigestDirection | null;
 }
 
 const FONT_STACK =
@@ -44,10 +44,10 @@ export class EmailTemplateService {
     intro: string,
     items: DigestEmailItem[],
     stats?: DigestStats,
-    streamLinks: DigestEmailStreamLink[] = [],
+    viewAllUrl?: string,
   ): string {
-    const cadence = /weekly/i.test(subject) ? 'Weekly digest' : 'Daily digest';
-    const renderedItems = items.map((item) => this.renderItemHtml(item)).join('');
+    const digestLabel = this.digestLabel(subject);
+    const renderedItems = this.renderSectionsHtml(items);
 
     return `<!DOCTYPE html>
 <html lang="en">
@@ -66,19 +66,17 @@ export class EmailTemplateService {
   <div style="background:${COLORS.background};color:${COLORS.text};padding:40px 16px;box-sizing:border-box;min-height:100vh;">
     <div style="max-width:640px;margin:0 auto;">
       <div style="font-size:22px;font-weight:700;color:${COLORS.text};letter-spacing:-0.01em;margin-bottom:8px;">Personal Tech Radar<span>_</span></div>
-      <div style="font-size:12px;color:${COLORS.cyan};margin-bottom:28px;">${cadence}</div>
+      <div style="font-size:12px;color:${COLORS.cyan};margin-bottom:28px;">${escapeHtml(digestLabel)}</div>
       <div style="border-top:1px dashed ${COLORS.line};margin-bottom:28px;"></div>
 
       <p style="font-size:13.5px;line-height:1.85;color:${COLORS.muted};margin:0 0 36px;">${escapeHtml(intro)}</p>
-      ${this.renderStreamLinksHtml(streamLinks)}
+      ${viewAllUrl ? this.renderCallToActionHtml(viewAllUrl) : ''}
       ${renderedItems}
       ${stats ? this.renderStatsHtml(stats) : ''}
 
-      <div style="border-top:1px dashed ${COLORS.line};margin:8px 0 28px;"></div>
-      <div style="font-size:11.5px;color:${COLORS.muted};text-align:center;line-height:1.8;">
-        <span>You receive this because your radar is configured for a ${cadence.toLowerCase()}.</span><br>
-        <span>© 2026 Personal Tech Radar</span>
-      </div>
+      <footer style="border-top:1px dashed ${COLORS.line};padding-top:24px;margin-top:8px;font-size:11.5px;color:${COLORS.muted};text-align:center;line-height:1.8;">
+        <span>Personal Tech Radar · © 2026</span>
+      </footer>
     </div>
   </div>
 </body>
@@ -90,25 +88,51 @@ export class EmailTemplateService {
     intro: string,
     items: DigestEmailItem[],
     stats?: DigestStats,
-    streamLinks: DigestEmailStreamLink[] = [],
+    viewAllUrl?: string,
   ): string {
-    const lines: string[] = ['Personal Tech Radar', subject, '', intro, ''];
-    if (streamLinks.length > 0) {
-      lines.push('Browse by stream');
-      for (const stream of streamLinks) lines.push(`${stream.name}: ${stream.url}`);
-      lines.push('');
-    }
-    for (const item of items) {
-      lines.push(`${item.position}. ${item.title}`, item.sourceName, item.shortSummary);
-      if (item.whyItMatters) lines.push(item.whyItMatters);
-      if (item.matchedInterests?.length) lines.push(`Topics: ${item.matchedInterests.join(', ')}`);
-      lines.push(
-        `Publication: ${item.trackingUrl}`,
-        `Useful: ${item.usefulUrl}`,
-        `Not useful: ${item.notUsefulUrl}`,
-      );
-      if (item.saveUrl) lines.push(`Save: ${item.saveUrl}`);
-      lines.push('');
+    const lines: string[] = ['Personal Tech Radar', this.digestLabel(subject), '', intro, ''];
+    if (viewAllUrl) lines.push(`View all: ${viewAllUrl}`, '');
+    const groups = items.some((item) => item.direction)
+      ? (
+          [
+            [DigestDirection.DISCOVER, 'Discover'],
+            [DigestDirection.PROTECT, 'Protect'],
+          ] as const
+        ).map(([direction, heading]) => ({
+          heading,
+          items: items.filter((item) => item.direction === direction),
+        }))
+      : [{ heading: undefined, items }];
+    for (const group of groups) {
+      if (group.items.length === 0) continue;
+      if (group.heading) lines.push(group.heading);
+      for (const item of group.items) {
+        lines.push(item.displayHeadline ?? item.title);
+        lines.push(
+          item.direction === DigestDirection.PROTECT
+            ? `Source: ${item.sourceName}`
+            : item.sourceName,
+        );
+        if (item.direction === DigestDirection.PROTECT && item.affectedTechnology) {
+          lines.push(`Technology: ${item.affectedTechnology}`);
+        }
+        if (item.direction === DigestDirection.PROTECT && item.protectContent) {
+          lines.push(`Protect: ${item.protectContent.summary}`);
+          item.protectContent.evidence.forEach((value) => lines.push(`Evidence: ${value}`));
+          item.protectContent.actions.forEach((value) => lines.push(`Action: ${value}`));
+        } else {
+          lines.push(item.shortSummary);
+        }
+        if (item.matchedInterests?.length)
+          lines.push(`Topics: ${item.matchedInterests.join(', ')}`);
+        lines.push(
+          `Publication: ${item.trackingUrl}`,
+          `Useful: ${item.usefulUrl}`,
+          `Not useful: ${item.notUsefulUrl}`,
+        );
+        if (item.saveUrl) lines.push(`Save: ${item.saveUrl}`);
+        lines.push('');
+      }
     }
     if (stats) {
       const label = stats.windowHours >= 168 ? 'Last 7 days' : `Last ${stats.windowHours}h`;
@@ -117,10 +141,8 @@ export class EmailTemplateService {
         `${stats.totalSourcesActive} active sources`,
         `${stats.publicationsProcessed} articles collected`,
         `${stats.articlesAnalyzed} articles analyzed`,
+        `${stats.candidateSources} candidate sources`,
         `${stats.publicationsIncluded} selected for your radar`,
-        `${stats.articlesIngested} ingested · ${stats.articlesPassedPreanalysis} passed pre-analysis · ${stats.articlesAnalyzed} fully analyzed`,
-        `DB: ${stats.totalArticlesInDb} total articles · ${stats.totalSourcesActive} active sources`,
-        `Sources: ${stats.feedSourcesActive} feed active · ${stats.webSourcesActive} web active · ${stats.degradedSources} degraded · ${stats.disabledSources} disabled · ${stats.sourceCandidatesPending} candidates pending`,
         '',
       );
     }
@@ -131,10 +153,11 @@ export class EmailTemplateService {
   private renderItemHtml(item: DigestEmailItem): string {
     return `
       <div style="margin-bottom:28px;padding-bottom:24px;border-bottom:1px dashed ${COLORS.line};">
-        <a href="${escapeAttribute(item.trackingUrl)}" style="display:block;text-decoration:none;color:${COLORS.text};font-size:16px;font-weight:600;line-height:1.5;margin-bottom:4px;">${item.position}. ${escapeHtml(item.title)}</a>
-        <div style="font-size:11.5px;color:${COLORS.purple};margin-bottom:8px;">${escapeHtml(item.sourceName)}</div>
-        <p style="font-size:13px;line-height:1.8;color:${COLORS.muted};margin:0 0 12px;">${escapeHtml(item.shortSummary)}</p>
-        ${item.whyItMatters ? `<p style="font-size:12px;line-height:1.7;color:${COLORS.steel};margin:0 0 12px;">${escapeHtml(item.whyItMatters)}</p>` : ''}
+        <a href="${escapeAttribute(item.trackingUrl)}" style="display:block;text-decoration:none;color:${COLORS.text};font-size:18px;font-weight:700;line-height:1.45;margin-bottom:6px;">${escapeHtml(item.displayHeadline ?? item.title)}</a>
+        <div style="font-size:11.5px;color:${item.direction === DigestDirection.PROTECT ? COLORS.cyan : COLORS.purple};margin-bottom:8px;">${escapeHtml(item.direction === DigestDirection.PROTECT ? `Source: ${item.sourceName}` : item.sourceName)}</div>
+        ${item.direction === DigestDirection.PROTECT && item.affectedTechnology ? `<div style="font-size:11.5px;color:${COLORS.cyan};margin:0 0 8px;">Technology: ${escapeHtml(item.affectedTechnology)}</div>` : ''}
+        ${this.renderMainSummaryHtml(item)}
+        ${item.direction === DigestDirection.PROTECT ? this.renderProtectDetailsHtml(item.protectContent) : ''}
         ${item.matchedInterests?.length ? `<div style="font-size:11.5px;color:${COLORS.cyan};margin:0 0 12px;">${escapeHtml(item.matchedInterests.join(' · '))}</div>` : ''}
         <div style="font-size:11.5px;line-height:1.8;margin-bottom:12px;">
           <a href="${escapeAttribute(item.trackingUrl)}" style="color:${COLORS.blue};word-break:break-all;">${escapeHtml(item.originalUrl)}</a>
@@ -147,15 +170,37 @@ export class EmailTemplateService {
       </div>`;
   }
 
-  private renderStreamLinksHtml(streamLinks: DigestEmailStreamLink[]): string {
-    if (streamLinks.length === 0) return '';
-    const links = streamLinks
-      .map(
-        (stream) =>
-          `<a href="${escapeAttribute(stream.url)}" style="color:${COLORS.blue};">${escapeHtml(stream.name)}</a>`,
-      )
-      .join(' &nbsp;·&nbsp; ');
-    return `<div style="margin:0 0 28px;padding:14px 16px;background:${COLORS.surface};border:1px solid ${COLORS.line};font-size:11.5px;line-height:1.8;"><strong style="color:${COLORS.steel};">Browse by stream</strong><br>${links}</div>`;
+  private renderSectionsHtml(items: DigestEmailItem[]): string {
+    if (!items.some((item) => item.direction)) {
+      return items.map((item) => this.renderItemHtml(item)).join('');
+    }
+    const section = (direction: DigestDirection, title: string) => {
+      const selected = items.filter((item) => item.direction === direction);
+      if (selected.length === 0) return '';
+      return `<h2 style="font-size:19px;line-height:1.4;color:${COLORS.cyan};margin:32px 0 18px;">${title}</h2>${selected.map((item) => this.renderItemHtml(item)).join('')}`;
+    };
+    return `${section(DigestDirection.DISCOVER, 'Discover')}${section(DigestDirection.PROTECT, 'Protect')}`;
+  }
+
+  private renderMainSummaryHtml(item: DigestEmailItem): string {
+    const summary =
+      item.direction === DigestDirection.PROTECT && item.protectContent?.summary
+        ? item.protectContent.summary
+        : item.shortSummary;
+    return `<p style="font-size:13px;line-height:1.8;color:${COLORS.muted};margin:0 0 12px;">${escapeHtml(summary)}</p>`;
+  }
+
+  private renderProtectDetailsHtml(content?: ProtectContent | null): string {
+    if (!content) return '';
+    const list = (items: string[]) =>
+      items.length
+        ? `<ul style="margin:6px 0 12px;padding-left:22px;">${items.map((item) => `<li style="margin:4px 0;">${escapeHtml(item)}</li>`).join('')}</ul>`
+        : '';
+    return `<div style="font-size:12px;line-height:1.7;color:${COLORS.steel};margin:0 0 12px;"><strong>Evidence</strong>${list(content.evidence)}${content.actions.length ? `<strong>What to do</strong>${list(content.actions)}` : ''}</div>`;
+  }
+
+  private renderCallToActionHtml(viewAllUrl: string): string {
+    return `<p style="margin:0 0 32px;"><a href="${escapeAttribute(viewAllUrl)}" style="display:inline-block;background:${COLORS.purple};color:${COLORS.background};font-size:13px;font-weight:700;text-decoration:none;padding:9px 14px;border:1px solid ${COLORS.purple};">View all on your radar</a></p>`;
   }
 
   private renderStatsHtml(stats: DigestStats): string {
@@ -167,11 +212,16 @@ export class EmailTemplateService {
       ${row(stats.totalSourcesActive, 'active sources')}
       ${row(stats.publicationsProcessed, 'articles collected')}
       ${row(stats.articlesAnalyzed, 'articles analyzed')}
+      ${row(stats.candidateSources, 'candidate sources')}
       ${row(stats.publicationsIncluded, 'selected for your radar')}
-      <div style="font-size:11.5px;line-height:1.8;color:${COLORS.muted};margin-top:10px;">${stats.articlesIngested} ingested · ${stats.articlesPassedPreanalysis} passed pre-analysis · ${stats.articlesAnalyzed} fully analyzed</div>
-      <div style="font-size:11.5px;line-height:1.8;color:${COLORS.muted};">DB: ${stats.totalArticlesInDb} total articles · ${stats.totalSourcesActive} active sources</div>
-      <div style="font-size:11.5px;line-height:1.8;color:${COLORS.muted};">Sources: ${stats.feedSourcesActive} feed active · ${stats.webSourcesActive} web active · ${stats.degradedSources} degraded · ${stats.disabledSources} disabled · ${stats.sourceCandidatesPending} candidates pending</div>
     </div>`;
+  }
+
+  private digestLabel(subject: string): string {
+    const match = subject.match(/^(Daily|Weekly) Digest \/ (\d{4}\.\d{2}\.\d{2})/i);
+    return match
+      ? `${match[1][0].toUpperCase()}${match[1].slice(1).toLowerCase()} Digest · ${match[2]}`
+      : subject;
   }
 }
 

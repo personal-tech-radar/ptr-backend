@@ -8,14 +8,16 @@ import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
 import { validate as uuidValidate } from 'uuid';
 import { LoggingService } from '../../common/logging/logging.service';
-import { DiscoveryOperationType } from '../../sources/entities/discovery-quota-record.entity';
-import { DiscoveryQuotaService } from '../../sources/services/discovery-quota.service';
-import { QueueService } from '../../queue/services/queue.service';
 import { UpdateTechnologyInterestDto } from '../dto/update-technology-interest.dto';
 import { TechnologyInterest, TechnologyInterestKind } from '../entities/technology-interest.entity';
+import {
+  TaxonomySourceDiscoveryRequest,
+  TaxonomySourceDiscoveryStatus,
+} from '../entities/taxonomy-source-discovery-request.entity';
 import { UserTechnologyInterest } from '../entities/user-technology-interest.entity';
 import { normalizeTechnologyInterestName } from '../util/normalize-technology-interest-name.util';
 import { TechnologyInterestResolverService } from './technology-interest-resolver.service';
+import { TaxonomySourceDiscoverySchedulerService } from './taxonomy-source-discovery-scheduler.service';
 
 @Injectable()
 export class TechnologyInterestCommandService {
@@ -27,43 +29,62 @@ export class TechnologyInterestCommandService {
     @InjectRepository(UserTechnologyInterest)
     private readonly userTechnologyInterestRepo: Repository<UserTechnologyInterest>,
     private readonly resolverService: TechnologyInterestResolverService,
-    private readonly discoveryQuotaService: DiscoveryQuotaService,
-    private readonly queueService: QueueService,
+    private readonly discoveryScheduler: TaxonomySourceDiscoverySchedulerService,
     @InjectDataSource()
     private readonly dataSource: DataSource,
   ) {}
 
-  // Resolve the catalog row, link it to the user, and discover sources only for new rows.
+  // A new catalog row or user selection may trigger discovery. Saving the user's taxonomy is not
+  // blocked by the source-discovery quota; discovery is background work and may be deferred.
   async createOrReuse(
     userId: string,
     kind: TechnologyInterestKind,
     name: string,
+    excludedIds: string[] = [],
   ): Promise<TechnologyInterest> {
     const { entity, created } = await this.resolverService.resolve(
       kind,
       name,
-      async (normalized) => {
-        await this.discoveryQuotaService.reserve(
-          userId,
-          kind === TechnologyInterestKind.TECHNOLOGY
-            ? DiscoveryOperationType.TECHNOLOGY
-            : DiscoveryOperationType.INTEREST,
-          `${kind}:${normalized}`,
-        );
-      },
+      undefined,
+      excludedIds,
     );
 
-    const existingLink = await this.userTechnologyInterestRepo.findOne({
-      where: { userId, technologyInterestId: entity.id },
+    // Commit the link and its recoverable scheduling intent together.
+    const newSelection = await this.dataSource.transaction(async (manager) => {
+      const inserted = await manager
+        .createQueryBuilder()
+        .insert()
+        .into(UserTechnologyInterest)
+        .values({ userId, technologyInterestId: entity.id })
+        .orIgnore()
+        .returning('id')
+        .execute();
+      const selected = created || (Array.isArray(inserted.raw) && inserted.raw.length > 0);
+      if (selected) {
+        await manager
+          .createQueryBuilder()
+          .insert()
+          .into(TaxonomySourceDiscoveryRequest)
+          .values({
+            technologyInterestId: entity.id,
+            status: TaxonomySourceDiscoveryStatus.FAILED,
+            lastScheduledAt: null,
+          })
+          .orIgnore()
+          .execute();
+      }
+      return selected;
     });
-    if (!existingLink) {
-      await this.userTechnologyInterestRepo.save(
-        this.userTechnologyInterestRepo.create({ userId, technologyInterestId: entity.id }),
-      );
-    }
-
-    if (created) {
-      await this.queueService.addTaxonomySourceDiscoveryJob(entity.id, userId);
+    try {
+      await this.discoveryScheduler.schedule(entity.id, userId, !newSelection);
+    } catch (error) {
+      // The durable request row remains recoverable by the discovery retry scheduler. A quota,
+      // queue, or Redis failure must not reject a successful taxonomy selection.
+      this.logger.warn('Taxonomy source discovery deferred after selection save', {
+        userId,
+        technologyInterestId: entity.id,
+        error: error instanceof Error ? error.message : String(error),
+      });
     }
 
     this.logger.info('Technology/interest resolved and linked to user', {
@@ -82,7 +103,7 @@ export class TechnologyInterestCommandService {
   ): Promise<{ entity: TechnologyInterest; created: boolean }> {
     const result = await this.resolverService.resolve(kind, name);
     if (result.created) {
-      await this.queueService.addTaxonomySourceDiscoveryJob(result.entity.id);
+      await this.discoveryScheduler.schedule(result.entity.id);
     }
     this.logger.info('Administrator taxonomy creation resolved', {
       technologyInterestId: result.entity.id,

@@ -7,6 +7,7 @@ import {
   UpdateDateColumn,
 } from 'typeorm';
 
+/** @deprecated Retained only for compiling historical fixtures; no column is mapped. */
 export enum UserLevel {
   JUNIOR = 'junior',
   MIDDLE = 'middle',
@@ -34,15 +35,12 @@ export class User {
   @Column({ type: 'varchar', nullable: true })
   githubUrl: string | null;
 
-  // Onboarding maps this profile level to article difficulty.
-  @Column({ type: 'enum', enum: UserLevel, nullable: true })
-  level: UserLevel | null;
-
-  @Column({ type: 'boolean', default: false })
-  dailyDigestEnabled: boolean;
-
-  @Column({ type: 'boolean', default: false })
-  weeklyDigestEnabled: boolean;
+  /** @deprecated Removed from persistence and API responses by the M7 cutover. */
+  level?: UserLevel | null;
+  /** @deprecated Scheduled digests are no longer opt-in. */
+  dailyDigestEnabled?: boolean;
+  /** @deprecated Scheduled digests are no longer opt-in. */
+  weeklyDigestEnabled?: boolean;
 
   @Column({ type: 'timestamp', nullable: true, default: null })
   emailVerifiedAt: Date | null;

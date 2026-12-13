@@ -6,7 +6,6 @@
       "name": "InfoQ Architecture",
       "seedUrl": "https://feed.infoq.com/architecture",
       "sourceType": "rss",
-      "category": "backend_architecture_infra",
       "trustScore": 82,
       "enabled": true,
       "discovery": {
@@ -22,7 +21,6 @@
       "name": "Martin Fowler",
       "seedUrl": "https://martinfowler.com/feed.atom",
       "sourceType": "atom",
-      "category": "backend_architecture_infra",
       "trustScore": 95,
       "enabled": true,
       "discovery": {
@@ -38,7 +36,6 @@
       "name": "Cloudflare Blog",
       "seedUrl": "https://blog.cloudflare.com/rss/",
       "sourceType": "rss",
-      "category": "backend_architecture_infra",
       "trustScore": 92,
       "enabled": true,
       "discovery": {
@@ -54,7 +51,6 @@
       "name": "GitHub Engineering",
       "seedUrl": "https://github.blog/category/engineering/feed/",
       "sourceType": "rss",
-      "category": "backend_architecture_infra",
       "trustScore": 90,
       "enabled": true,
       "discovery": {
@@ -70,7 +66,6 @@
       "name": "CNCF Blog",
       "seedUrl": "https://www.cncf.io/feed/",
       "sourceType": "rss",
-      "category": "backend_architecture_infra",
       "trustScore": 80,
       "enabled": true,
       "discovery": {
@@ -86,7 +81,6 @@
       "name": "Netflix TechBlog",
       "seedUrl": "https://netflixtechblog.com/feed",
       "sourceType": "rss",
-      "category": "engineering_deep_dives",
       "trustScore": 93,
       "enabled": true,
       "discovery": {
@@ -102,7 +96,6 @@
       "name": "Meta Engineering",
       "seedUrl": "https://engineering.fb.com/feed/",
       "sourceType": "rss",
-      "category": "engineering_deep_dives",
       "trustScore": 90,
       "enabled": true,
       "discovery": {
@@ -118,7 +111,6 @@
       "name": "ByteByteGo",
       "seedUrl": "https://blog.bytebytego.com/feed",
       "sourceType": "rss",
-      "category": "engineering_deep_dives",
       "trustScore": 85,
       "enabled": true,
       "discovery": {
@@ -134,7 +126,6 @@
       "name": "Discord Blog",
       "seedUrl": "https://discord.com/blog/rss.xml",
       "sourceType": "rss",
-      "category": "engineering_deep_dives",
       "trustScore": 82,
       "enabled": true,
       "discovery": {
@@ -150,7 +141,6 @@
       "name": "Dropbox Engineering",
       "seedUrl": "https://dropbox.tech/feed",
       "sourceType": "rss",
-      "category": "engineering_deep_dives",
       "trustScore": 80,
       "enabled": true,
       "discovery": {
@@ -166,7 +156,6 @@
       "name": "Node.js Releases",
       "seedUrl": "https://nodejs.org/en/feed/releases.xml",
       "sourceType": "rss",
-      "category": "node_typescript_nestjs",
       "trustScore": 88,
       "enabled": true,
       "discovery": {
@@ -182,7 +171,6 @@
       "name": "TypeScript Blog",
       "seedUrl": "https://devblogs.microsoft.com/typescript/feed/",
       "sourceType": "rss",
-      "category": "node_typescript_nestjs",
       "trustScore": 90,
       "enabled": true,
       "discovery": {
@@ -194,59 +182,10 @@
       }
     },
     {
-      "seedKey": "nestjs-releases",
-      "name": "NestJS Releases",
-      "seedUrl": "https://github.com/nestjs/nest/releases.atom",
-      "sourceType": "github_release",
-      "category": "node_typescript_nestjs",
-      "trustScore": 75,
-      "enabled": true,
-      "discovery": {
-        "mode": "rss",
-        "entryUrls": [
-          "https://github.com/nestjs/nest/releases.atom"
-        ],
-        "allowAiFallback": false
-      }
-    },
-    {
-      "seedKey": "typeorm-releases",
-      "name": "TypeORM Releases",
-      "seedUrl": "https://github.com/typeorm/typeorm/releases.atom",
-      "sourceType": "github_release",
-      "category": "node_typescript_nestjs",
-      "trustScore": 72,
-      "enabled": true,
-      "discovery": {
-        "mode": "rss",
-        "entryUrls": [
-          "https://github.com/typeorm/typeorm/releases.atom"
-        ],
-        "allowAiFallback": false
-      }
-    },
-    {
-      "seedKey": "prisma-releases",
-      "name": "Prisma Releases",
-      "seedUrl": "https://github.com/prisma/prisma/releases.atom",
-      "sourceType": "github_release",
-      "category": "node_typescript_nestjs",
-      "trustScore": 72,
-      "enabled": true,
-      "discovery": {
-        "mode": "rss",
-        "entryUrls": [
-          "https://github.com/prisma/prisma/releases.atom"
-        ],
-        "allowAiFallback": false
-      }
-    },
-    {
       "seedKey": "simon-willison",
       "name": "Simon Willison",
       "seedUrl": "https://simonwillison.net/atom/everything/",
       "sourceType": "atom",
-      "category": "ai_engineering",
       "trustScore": 60,
       "enabled": true,
       "discovery": {
@@ -262,7 +201,6 @@
       "name": "Hugging Face Blog",
       "seedUrl": "https://huggingface.co/blog/feed.xml",
       "sourceType": "rss",
-      "category": "ai_engineering",
       "trustScore": 82,
       "enabled": true,
       "discovery": {
@@ -278,7 +216,6 @@
       "name": "OpenAI Blog",
       "seedUrl": "https://openai.com/blog/rss.xml",
       "sourceType": "rss",
-      "category": "ai_engineering",
       "trustScore": 88,
       "enabled": true,
       "discovery": {
@@ -294,7 +231,6 @@
       "name": "Microservices.io",
       "seedUrl": "https://microservices.io/feed.xml",
       "sourceType": "rss",
-      "category": "backend_architecture_infra",
       "trustScore": 85,
       "enabled": true,
       "discovery": {
@@ -310,7 +246,6 @@
       "name": "Slack Engineering",
       "seedUrl": "https://slack.engineering/feed/",
       "sourceType": "rss",
-      "category": "engineering_deep_dives",
       "trustScore": 80,
       "enabled": true,
       "discovery": {
@@ -326,7 +261,6 @@
       "name": "Grab Engineering",
       "seedUrl": "https://engineering.grab.com/feed.xml",
       "sourceType": "rss",
-      "category": "engineering_deep_dives",
       "trustScore": 75,
       "enabled": true,
       "discovery": {
@@ -342,7 +276,6 @@
       "name": "Confluent Blog",
       "seedUrl": "https://www.confluent.io/rss.xml",
       "sourceType": "rss",
-      "category": "backend_architecture_infra",
       "trustScore": 75,
       "enabled": true,
       "discovery": {
@@ -358,7 +291,6 @@
       "name": "Elastic Blog",
       "seedUrl": "https://www.elastic.co/blog/feed",
       "sourceType": "rss",
-      "category": "backend_architecture_infra",
       "trustScore": 75,
       "enabled": true,
       "discovery": {
@@ -374,7 +306,6 @@
       "name": "Stripe Engineering",
       "seedUrl": "https://stripe.com/blog/feed.rss",
       "sourceType": "rss",
-      "category": "engineering_deep_dives",
       "trustScore": 85,
       "enabled": true,
       "discovery": {
@@ -389,7 +320,6 @@
       "seedKey": "thoughtworks-radar",
       "name": "Thoughtworks Radar",
       "seedUrl": "https://www.thoughtworks.com/radar",
-      "category": "backend_architecture_infra",
       "trustScore": 85,
       "enabled": true,
       "discovery": {
@@ -404,7 +334,6 @@
       "seedKey": "pragmatic-engineer",
       "name": "The Pragmatic Engineer",
       "seedUrl": "https://newsletter.pragmaticengineer.com/",
-      "category": "engineering_deep_dives",
       "trustScore": 88,
       "enabled": true,
       "discovery": {
@@ -419,7 +348,6 @@
       "seedKey": "high-scalability",
       "name": "High Scalability",
       "seedUrl": "https://highscalability.com/",
-      "category": "backend_architecture_infra",
       "trustScore": 78,
       "enabled": true,
       "discovery": {
@@ -434,7 +362,6 @@
       "seedKey": "aws-architecture-blog",
       "name": "AWS Architecture Blog",
       "seedUrl": "https://aws.amazon.com/blogs/architecture/",
-      "category": "backend_architecture_infra",
       "trustScore": 85,
       "enabled": true,
       "discovery": {
@@ -449,7 +376,6 @@
       "seedKey": "google-sre",
       "name": "Google SRE",
       "seedUrl": "https://sre.google/",
-      "category": "backend_architecture_infra",
       "trustScore": 88,
       "enabled": true,
       "discovery": {
@@ -464,7 +390,6 @@
       "seedKey": "uber-engineering",
       "name": "Uber Engineering",
       "seedUrl": "https://www.uber.com/blog/engineering/",
-      "category": "engineering_deep_dives",
       "trustScore": 85,
       "enabled": true,
       "discovery": {
@@ -479,7 +404,6 @@
       "seedKey": "shopify-engineering",
       "name": "Shopify Engineering",
       "seedUrl": "https://shopify.engineering/",
-      "category": "engineering_deep_dives",
       "trustScore": 83,
       "enabled": true,
       "discovery": {
@@ -494,7 +418,6 @@
       "seedKey": "anthropic-engineering",
       "name": "Anthropic Engineering",
       "seedUrl": "https://www.anthropic.com/engineering",
-      "category": "ai_engineering",
       "trustScore": 90,
       "enabled": true,
       "discovery": {
@@ -509,7 +432,6 @@
       "seedKey": "openai-research-news",
       "name": "OpenAI Research News",
       "seedUrl": "https://openai.com/news/research/",
-      "category": "ai_engineering",
       "trustScore": 88,
       "enabled": true,
       "discovery": {
@@ -524,7 +446,6 @@
       "seedKey": "huyen-chip",
       "name": "Huyen Chip",
       "seedUrl": "https://huyenchip.com/blog/",
-      "category": "ai_engineering",
       "trustScore": 85,
       "enabled": true,
       "discovery": {
@@ -539,7 +460,6 @@
       "seedKey": "eugene-yan",
       "name": "Eugene Yan",
       "seedUrl": "https://eugeneyan.com/writing/",
-      "category": "ai_engineering",
       "trustScore": 85,
       "enabled": true,
       "discovery": {
@@ -554,7 +474,6 @@
       "seedKey": "langchain-blog",
       "name": "LangChain Blog",
       "seedUrl": "https://blog.langchain.com/",
-      "category": "ai_engineering",
       "trustScore": 80,
       "enabled": true,
       "discovery": {
@@ -569,7 +488,6 @@
       "seedKey": "llamaindex-blog",
       "name": "LlamaIndex Blog",
       "seedUrl": "https://www.llamaindex.ai/blog",
-      "category": "ai_engineering",
       "trustScore": 78,
       "enabled": true,
       "discovery": {
@@ -584,7 +502,6 @@
       "seedKey": "databricks-blog",
       "name": "Databricks Blog",
       "seedUrl": "https://www.databricks.com/blog",
-      "category": "ai_engineering",
       "trustScore": 82,
       "enabled": true,
       "discovery": {
@@ -599,7 +516,6 @@
       "seedKey": "spotify-engineering",
       "name": "Spotify Engineering",
       "seedUrl": "https://engineering.atspotify.com/",
-      "category": "engineering_deep_dives",
       "trustScore": 83,
       "enabled": true,
       "discovery": {
@@ -614,7 +530,6 @@
       "seedKey": "figma-engineering",
       "name": "Figma Engineering",
       "seedUrl": "https://www.figma.com/blog/engineering/",
-      "category": "engineering_deep_dives",
       "trustScore": 80,
       "enabled": true,
       "discovery": {
@@ -629,7 +544,6 @@
       "seedKey": "reddit-engineering",
       "name": "Reddit Engineering",
       "seedUrl": "https://www.redditinc.com/blog/topic/engineering",
-      "category": "engineering_deep_dives",
       "trustScore": 75,
       "enabled": true,
       "discovery": {
@@ -644,7 +558,6 @@
       "seedKey": "salesforce-engineering",
       "name": "Salesforce Engineering",
       "seedUrl": "https://engineering.salesforce.com/",
-      "category": "engineering_deep_dives",
       "trustScore": 75,
       "enabled": true,
       "discovery": {
@@ -659,7 +572,6 @@
       "seedKey": "mongodb-engineering",
       "name": "MongoDB Engineering",
       "seedUrl": "https://engineering.mongodb.com/",
-      "category": "backend_architecture_infra",
       "trustScore": 80,
       "enabled": true,
       "discovery": {
@@ -674,7 +586,6 @@
       "seedKey": "zalando-engineering",
       "name": "Zalando Engineering",
       "seedUrl": "https://engineering.zalando.com/",
-      "category": "engineering_deep_dives",
       "trustScore": 75,
       "enabled": true,
       "discovery": {
@@ -689,7 +600,6 @@
       "seedKey": "airbnb-engineering",
       "name": "Airbnb Engineering",
       "seedUrl": "https://medium.com/airbnb-engineering",
-      "category": "engineering_deep_dives",
       "trustScore": 85,
       "enabled": true,
       "discovery": {
@@ -704,7 +614,6 @@
       "seedKey": "pinterest-engineering",
       "name": "Pinterest Engineering",
       "seedUrl": "https://engineering.pinterest.com/",
-      "category": "engineering_deep_dives",
       "trustScore": 75,
       "enabled": true,
       "discovery": {
@@ -719,7 +628,6 @@
       "seedKey": "hashicorp-blog",
       "name": "HashiCorp Blog",
       "seedUrl": "https://www.hashicorp.com/blog",
-      "category": "backend_architecture_infra",
       "trustScore": 85,
       "enabled": true,
       "discovery": {
@@ -734,7 +642,6 @@
       "seedKey": "datadog-engineering",
       "name": "Datadog Engineering",
       "seedUrl": "https://www.datadoghq.com/blog/engineering/",
-      "category": "backend_architecture_infra",
       "trustScore": 85,
       "enabled": true,
       "discovery": {
@@ -749,7 +656,6 @@
       "seedKey": "planetscale-blog",
       "name": "PlanetScale Blog",
       "seedUrl": "https://planetscale.com/blog",
-      "category": "backend_architecture_infra",
       "trustScore": 80,
       "enabled": true,
       "discovery": {
@@ -764,7 +670,6 @@
       "seedKey": "vercel-blog",
       "name": "Vercel Blog",
       "seedUrl": "https://vercel.com/blog",
-      "category": "node_typescript_nestjs",
       "trustScore": 85,
       "enabled": true,
       "discovery": {
@@ -779,7 +684,6 @@
       "seedKey": "deno-blog",
       "name": "Deno Blog",
       "seedUrl": "https://deno.com/blog",
-      "category": "node_typescript_nestjs",
       "trustScore": 82,
       "enabled": true,
       "discovery": {
@@ -794,7 +698,6 @@
       "seedKey": "sentry-blog",
       "name": "Sentry Blog",
       "seedUrl": "https://blog.sentry.io/",
-      "category": "engineering_deep_dives",
       "trustScore": 82,
       "enabled": true,
       "discovery": {
@@ -809,7 +712,6 @@
       "seedKey": "canva-engineering",
       "name": "Canva Engineering",
       "seedUrl": "https://www.canva.dev/blog/engineering/",
-      "category": "engineering_deep_dives",
       "trustScore": 80,
       "enabled": true,
       "discovery": {
@@ -824,7 +726,6 @@
       "seedKey": "pinecone-blog",
       "name": "Pinecone Blog",
       "seedUrl": "https://www.pinecone.io/blog/",
-      "category": "ai_engineering",
       "trustScore": 78,
       "enabled": true,
       "discovery": {
@@ -839,7 +740,6 @@
       "seedKey": "weights-and-biases-blog",
       "name": "Weights and Biases Blog",
       "seedUrl": "https://wandb.ai/site/blog",
-      "category": "ai_engineering",
       "trustScore": 82,
       "enabled": true,
       "discovery": {

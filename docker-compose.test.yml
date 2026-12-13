@@ -19,8 +19,10 @@ services:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
       POSTGRES_DB: ptr
-    # No host port published: the app reaches this over the compose network by service name.
-    # Avoids colliding with a developer's own local Postgres on 5432.
+    # Host E2E suites run outside Compose, so expose an isolated port rather than relying on
+    # the developer's local Postgres (or colliding with the ptr-local stack on 5432).
+    ports:
+      - '127.0.0.1:55432:5432'
     healthcheck:
       test: ['CMD-SHELL', 'pg_isready -U postgres']
       interval: 2s
@@ -29,8 +31,9 @@ services:
 
   redis:
     image: redis:7-alpine
-    # No host port published — same reasoning as postgres above (avoids colliding with a
-    # developer's own local Redis on 6379).
+    # Host E2E suites also need Redis; keep it isolated from the ptr-local stack.
+    ports:
+      - '127.0.0.1:56379:6379'
     healthcheck:
       test: ['CMD', 'redis-cli', 'ping']
       interval: 2s
@@ -68,11 +71,13 @@ services:
           });
         }).listen(4000, () => console.log('mock mail server listening on 4000'));
     ports:
-      - '3400:4000'
+      - '127.0.0.1:3400:4000'
 
   app:
     image: node:20-alpine
     working_dir: /app
+    env_file:
+      - .env
     volumes:
       - .:/app
       # Named (not anonymous) volume: this project's qa-runner pass needs several separate
@@ -86,56 +91,17 @@ services:
       - node_modules:/app/node_modules
     command: sh -c "npm ci && npm run build && npm run migration:run && npm run start:prod"
     environment:
-      APP_NAME: ptr-backend
-      NODE_ENV: development
-      PORT: 3000
+      # Use local .env credentials/config, but route service hosts through this Compose network.
       DB_HOST: postgres
-      DB_PORT: 5432
-      DB_USER: postgres
-      DB_PASSWORD: postgres
-      DB_NAME: ptr
       REDIS_HOST: redis
-      REDIS_PORT: 6379
-      REDIS_PASSWORD: ''
-      API_KEY: local-test-api-key
-      APP_URL: ${APP_URL:-http://localhost:3300}
-      FRONT_APP_URL: ${FRONT_APP_URL:-http://localhost:4000}
-      SWAGGER_SERVER_URL: ${SWAGGER_SERVER_URL:-http://localhost:3300}
-      JWT_SECRET: local-test-jwt-secret
-      JWT_EXPIRES_IN: 15m
-      JWT_REFRESH_EXPIRES_IN: 30d
-      EMAIL_VERIFICATION_TOKEN_TTL_HOURS: 48
-      PASSWORD_RESET_TOKEN_TTL_HOURS: 2
-      # Separate administrator-domain bootstrap requires both values.
-      ADMIN_EMAIL: ${ADMIN_EMAIL:-miter.sidorov.ps@gmail.com}
-      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-local-test-admin-password}
-      ADMIN_JWT_EXPIRES_IN: 15m
-      OPENAI_API_KEY: ${OPENAI_API_KEY:-sk-local-test-placeholder}
-      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o-mini}
-      PLAYWRIGHT_ENABLED: ${PLAYWRIGHT_ENABLED:-false}
-      TAXONOMY_SIMILARITY_THRESHOLD: 0.6
-      TAXONOMY_SOURCE_DISCOVERY_QUEUE_CONCURRENCY: 2
-      RESEND_API_KEY: re_local_test_placeholder
+      # Keep mail local even when .env contains a real Resend API key.
       RESEND_BASE_URL: http://mock-mail:4000
-      DIGEST_FROM_EMAIL: digest@example.com
       DAILY_DIGEST_ARTICLES_LIMIT: 3
       WEEKLY_DIGEST_ARTICLES_LIMIT: 5
       DIGEST_QUEUE_CONCURRENCY: 5
-      # Tightened from the app default (*/15 * * * *) to every minute, only in this local
-      # verification harness, so Phase 10's sweep pipeline can be observed live within a short
-      # window instead of waiting up to 15 minutes for a tick.
-      # Overridden per-run to match whatever real local send-time window this verification pass
-      # needs to land in — see the qa-runner's report for the exact value used and why. Set to 22
-      # for this run: at time of writing (2026-07-30, ~15:42 UTC), Asia/Kolkata (UTC+5:30) hits its
-      # next :00-:15 local-minute window at 22:00-22:14 local == 16:30-16:44 UTC.
-      FEED_CACHE_TTL_SECONDS: 600
-      FEED_MAX_DAYS: 30
-      PUBLIC_FEED_CACHE_TTL_SECONDS: 600
-      TECHNICAL_HISTORY_RETENTION_DAYS: ${TECHNICAL_HISTORY_RETENTION_DAYS:-30}
     ports:
-      # Published to a non-default host port: 3000 is already bound locally on this machine
-      # (another running stack). Poll http://localhost:3300/health, not :3000, from the host.
-      - '3300:3000'
+      # Publish on the standard local backend port. Poll http://localhost:3000/health.
+      - '3000:3000'
     depends_on:
       postgres:
         condition: service_healthy

@@ -163,6 +163,175 @@ describe('SourceDiscoveryService', () => {
       expect(result.entryUrls).toHaveLength(20);
     });
 
+    it('uses the configured sitemap, filters paths before the 20-item cap, and keeps newest entries', async () => {
+      const urls = Array.from(
+        { length: 24 },
+        (_, index) =>
+          `<url><loc>https://example.com/blog/post-${index}-with-a-long-slug</loc><lastmod>2020-01-${String(index + 1).padStart(2, '0')}</lastmod></url>`,
+      ).join('');
+      mockHttpService.getText.mockImplementation((url: string) => {
+        if (url === 'https://example.com/robots.txt') return textResponse(404, '');
+        if (url === 'https://example.com/custom.xml') {
+          return textResponse(
+            200,
+            `<?xml version="1.0"?><urlset>${urls}<url><loc>https://example.com/docs/old-archive-page</loc><lastmod>2026-01-01</lastmod></url></urlset>`,
+          );
+        }
+        if (url === 'https://example.com/sitemap.xml') {
+          throw new Error('fallback sitemap must not be fetched when configured sitemap works');
+        }
+        return textResponse(404, '');
+      });
+
+      const result = await service.runDiscoveryMethod(
+        WebDiscoveryMethod.SITEMAP,
+        'https://example.com',
+        {
+          sitemapUrl: 'https://example.com/custom.xml',
+          allowedPathPatterns: ['/blog/*'],
+        },
+      );
+
+      expect(result.entryUrls).toHaveLength(20);
+      expect(result.entryUrls).not.toContain('https://example.com/docs/old-archive-page');
+      expect(result.entryUrls).toContain('https://example.com/blog/post-23-with-a-long-slug');
+      expect(result.entryUrls).not.toContain('https://example.com/blog/post-0-with-a-long-slug');
+      expect(mockHttpService.getText).toHaveBeenCalledWith(
+        'https://example.com/custom.xml',
+        undefined,
+        expect.objectContaining({ timeout: 5000, retries: 0 }),
+      );
+    });
+
+    it('rejects a cross-host configured sitemap before fetching it and reaches later nested sections', async () => {
+      const laterSection = Array.from(
+        { length: 2 },
+        (_, index) =>
+          `<url><loc>https://example.com/blog/later-section-${index}-article</loc><lastmod>2026-01-0${index + 1}</lastmod></url>`,
+      ).join('');
+      mockHttpService.getText.mockImplementation((url: string) => {
+        if (url === 'https://example.com/robots.txt') return textResponse(404, '');
+        if (url === 'https://example.com/sitemap-index.xml') {
+          return textResponse(
+            200,
+            `<sitemapindex><sitemap><loc>https://example.com/first.xml</loc></sitemap><sitemap><loc>https://example.com/second.xml</loc></sitemap><sitemap><loc>https://other.example/evil.xml</loc></sitemap></sitemapindex>`,
+          );
+        }
+        if (url === 'https://example.com/first.xml') {
+          return textResponse(
+            200,
+            `<urlset>${Array.from({ length: 21 }, (_, index) => `<url><loc>https://example.com/blog/first-section-${index}-article</loc></url>`).join('')}</urlset>`,
+          );
+        }
+        if (url === 'https://example.com/second.xml')
+          return textResponse(200, `<urlset>${laterSection}</urlset>`);
+        if (url === 'https://other.example/evil.xml')
+          throw new Error('cross-host sitemap must not be fetched');
+        return textResponse(404, '');
+      });
+
+      const result = await service.runDiscoveryMethod(
+        WebDiscoveryMethod.SITEMAP,
+        'https://example.com',
+        { sitemapUrl: 'https://example.com/sitemap-index.xml' },
+      );
+
+      expect(result.success).toBe(true);
+      expect(result.entryUrls).toEqual(
+        expect.arrayContaining([
+          'https://example.com/blog/later-section-0-article',
+          'https://example.com/blog/later-section-1-article',
+        ]),
+      );
+      expect(mockHttpService.getText).not.toHaveBeenCalledWith('https://other.example/evil.xml');
+    });
+
+    it('filters cross-host article locs from a same-host sitemap before returning them', async () => {
+      mockHttpService.getText.mockImplementation((url: string) => {
+        if (url === 'https://example.com/robots.txt') return textResponse(404, '');
+        if (url === 'https://example.com/sitemap.xml') {
+          return textResponse(
+            200,
+            '<urlset><url><loc>https://evil.example/external-article-title</loc></url><url><loc>https://example.com/blog/owned-article-title</loc></url></urlset>',
+          );
+        }
+        return textResponse(404, '');
+      });
+
+      const result = await service.runDiscoveryMethod(
+        WebDiscoveryMethod.SITEMAP,
+        'https://example.com',
+      );
+
+      expect(result.entryUrls).toEqual(['https://example.com/blog/owned-article-title']);
+    });
+
+    it('ranks nested sitemap children by lastmod before the 12-child bound', async () => {
+      const children = Array.from(
+        { length: 51 },
+        (_, index) =>
+          `<sitemap><loc>https://example.com/section-${index}.xml</loc><lastmod>2020-01-${String((index % 28) + 1).padStart(2, '0')}</lastmod></sitemap>`,
+      );
+      children[50] =
+        '<sitemap><loc>https://example.com/newest.xml</loc><lastmod>2026-12-01</lastmod></sitemap>';
+
+      mockHttpService.getText.mockImplementation((url: string) => {
+        if (url === 'https://example.com/robots.txt') return textResponse(404, '');
+        if (url === 'https://example.com/sitemap.xml') {
+          return textResponse(200, `<sitemapindex>${children.join('')}</sitemapindex>`);
+        }
+        if (url === 'https://example.com/newest.xml') {
+          return textResponse(
+            200,
+            '<urlset><url><loc>https://example.com/blog/newest-child-article-title</loc></url></urlset>',
+          );
+        }
+        return textResponse(404, '');
+      });
+
+      const result = await service.runDiscoveryMethod(
+        WebDiscoveryMethod.SITEMAP,
+        'https://example.com',
+      );
+
+      expect(result.entryUrls).toContain('https://example.com/blog/newest-child-article-title');
+      expect(mockHttpService.getText).toHaveBeenCalledWith(
+        'https://example.com/newest.xml',
+        undefined,
+        expect.objectContaining({ timeout: 5000, retries: 0 }),
+      );
+    });
+
+    it('bounds nested sitemap traversal when an index has no usable articles', async () => {
+      const children = Array.from(
+        { length: 20 },
+        (_, index) => `<sitemap><loc>https://example.com/section-${index}.xml</loc></sitemap>`,
+      ).join('');
+      mockHttpService.getText.mockImplementation((url: string) => {
+        if (url === 'https://example.com/robots.txt') return textResponse(404, '');
+        if (url === 'https://example.com/sitemap.xml') {
+          return textResponse(200, `<sitemapindex>${children}</sitemapindex>`);
+        }
+        if (url.startsWith('https://example.com/section-')) {
+          return textResponse(
+            200,
+            '<urlset><url><loc>https://example.com/about</loc></url></urlset>',
+          );
+        }
+        return textResponse(404, '');
+      });
+
+      const result = await service.runDiscoveryMethod(
+        WebDiscoveryMethod.SITEMAP,
+        'https://example.com',
+      );
+
+      expect(result.success).toBe(false);
+      expect(
+        mockHttpService.getText.mock.calls.filter(([url]) => url.includes('/section-')),
+      ).toHaveLength(12);
+    });
+
     it('reports failure when no sitemap can be found at all', async () => {
       mockHttpService.getText.mockResolvedValue(textResponse(404, ''));
 

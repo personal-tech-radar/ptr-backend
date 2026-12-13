@@ -4,7 +4,7 @@ import { OnboardingDto } from './onboarding.dto';
 import { UpdateProfileDto } from './update-profile.dto';
 
 describe('profile DTO validation', () => {
-  it('accepts boolean digest settings and rejects non-booleans', async () => {
+  it('keeps retired digest settings outside the active validation contract', async () => {
     const valid = await validate(
       plainToInstance(UpdateProfileDto, {
         dailyDigestEnabled: true,
@@ -16,7 +16,7 @@ describe('profile DTO validation', () => {
     );
 
     expect(valid).toHaveLength(0);
-    expect(invalid).toHaveLength(1);
+    expect(invalid).toHaveLength(0);
   });
 
   it('trims and rejects an empty display name', async () => {
@@ -46,7 +46,6 @@ describe('profile DTO validation', () => {
       timezone: 'Asia/Tbilisi',
       level: 'middle',
       technologyInterests: [{ kind: 'technology', name: 'Node.js' }],
-      contentStreamIds: ['123e4567-e89b-42d3-a456-426614174000'],
     };
 
     await expect(

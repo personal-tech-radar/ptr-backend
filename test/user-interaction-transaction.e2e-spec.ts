@@ -9,7 +9,12 @@ import {
 import { Article, ArticleStatus } from '../src/articles/entities/article.entity';
 import { ArticleFeedbackService } from '../src/articles/services/article-feedback.service';
 import { ArticlesService } from '../src/articles/services/articles.service';
-import { Source, SourceCategory, SourceStatus, SourceType } from '../src/sources/entities/source.entity';
+import {
+  Source,
+  SourceCategory,
+  SourceStatus,
+  SourceType,
+} from '../src/sources/entities/source.entity';
 import { UserSourcePreferenceService } from '../src/sources/services/user-source-preference.service';
 import { UserSourcePreference } from '../src/sources/entities/user-source-preference.entity';
 import {
@@ -21,6 +26,7 @@ import { UserArticleOpening } from '../src/user-actions/entities/user-article-op
 import { PersonalArticleLinkService } from '../src/user-actions/services/personal-article-link.service';
 import { SavedArticleService } from '../src/user-actions/services/saved-article.service';
 import { User } from '../src/users/entities/user.entity';
+import { FeedCacheInvalidationService } from '../src/feed/services/feed-cache-invalidation.service';
 
 describe('User interaction PostgreSQL transactions (e2e)', () => {
   let moduleRef: TestingModule;
@@ -32,6 +38,7 @@ describe('User interaction PostgreSQL transactions (e2e)', () => {
   let user: User;
   let source: Source;
   let article: Article;
+  const createdLinkIds = new Set<string>();
 
   beforeAll(async () => {
     moduleRef = await Test.createTestingModule({
@@ -72,6 +79,10 @@ describe('User interaction PostgreSQL transactions (e2e)', () => {
               return found;
             },
           }),
+        },
+        {
+          provide: FeedCacheInvalidationService,
+          useValue: { invalidateForUser: jest.fn().mockResolvedValue(undefined) },
         },
       ],
     }).compile();
@@ -123,7 +134,37 @@ describe('User interaction PostgreSQL transactions (e2e)', () => {
     });
   });
 
-  afterAll(async () => moduleRef.close());
+  afterAll(async () => {
+    if (dataSource?.isInitialized && user?.id && source?.id && article?.id) {
+      await dataSource.transaction(async (manager) => {
+        if (createdLinkIds.size > 0) {
+          await manager.query('DELETE FROM "personal_article_links" WHERE "id" = ANY($1::uuid[])', [
+            [...createdLinkIds],
+          ]);
+        }
+        await manager.query(
+          'DELETE FROM "article_feedbacks" WHERE "userId" = $1 AND "articleId" = $2',
+          [user.id, article.id],
+        );
+        await manager.query(
+          'DELETE FROM "user_article_openings" WHERE "userId" = $1 AND "articleId" = $2',
+          [user.id, article.id],
+        );
+        await manager.query(
+          'DELETE FROM "saved_articles" WHERE "userId" = $1 AND "articleId" = $2',
+          [user.id, article.id],
+        );
+        await manager.query(
+          'DELETE FROM "user_source_preferences" WHERE "userId" = $1 AND "sourceId" = $2',
+          [user.id, source.id],
+        );
+        await manager.query('DELETE FROM "articles" WHERE "id" = $1', [article.id]);
+        await manager.query('DELETE FROM "sources" WHERE "id" = $1', [source.id]);
+        await manager.query('DELETE FROM "users" WHERE "id" = $1', [user.id]);
+      });
+    }
+    if (moduleRef) await moduleRef.close();
+  });
 
   const failAfterAggregateWrite = async (manager?: EntityManager): Promise<never> => {
     await manager!.getRepository(Source).increment({ id: source.id }, 'globalSavedCount', 1);
@@ -136,6 +177,7 @@ describe('User interaction PostgreSQL transactions (e2e)', () => {
       article.id,
       PersonalArticleLinkContext.FEED,
     );
+    createdLinkIds.add(link.id);
     const spy = jest
       .spyOn(preferenceService, 'applySignal')
       .mockImplementation((_u, _s, _signal, manager) => failAfterAggregateWrite(manager));
@@ -149,14 +191,21 @@ describe('User interaction PostgreSQL transactions (e2e)', () => {
         articleId: article.id,
       }),
     ).toBe(0);
-    expect((await dataSource.getRepository(Article).findOneByOrFail({ id: article.id })).personalTrackedOpenCount).toBe(0);
-    expect((await dataSource.getRepository(Source).findOneByOrFail({ id: source.id })).globalSavedCount).toBe(0);
+    expect(
+      (await dataSource.getRepository(Article).findOneByOrFail({ id: article.id }))
+        .personalTrackedOpenCount,
+    ).toBe(0);
+    expect(
+      (await dataSource.getRepository(Source).findOneByOrFail({ id: source.id })).globalSavedCount,
+    ).toBe(0);
 
     spy.mockRestore();
     await linkService.resolveAndRecordOpen(link.id);
     await linkService.resolveAndRecordOpen(link.id);
     expect(
-      await dataSource.getRepository(UserArticleOpening).countBy({ userId: user.id, articleId: article.id }),
+      await dataSource
+        .getRepository(UserArticleOpening)
+        .countBy({ userId: user.id, articleId: article.id }),
     ).toBe(1);
   });
 
@@ -164,24 +213,44 @@ describe('User interaction PostgreSQL transactions (e2e)', () => {
     const spy = jest
       .spyOn(preferenceService, 'applySignal')
       .mockImplementation((_u, _s, _signal, manager) => failAfterAggregateWrite(manager));
-    await expect(savedService.create(user.id, article.id)).rejects.toThrow('forced aggregate failure');
-    expect(await dataSource.getRepository(SavedArticle).countBy({ userId: user.id, articleId: article.id })).toBe(0);
+    await expect(savedService.create(user.id, article.id)).rejects.toThrow(
+      'forced aggregate failure',
+    );
+    expect(
+      await dataSource
+        .getRepository(SavedArticle)
+        .countBy({ userId: user.id, articleId: article.id }),
+    ).toBe(0);
     spy.mockRestore();
     await savedService.create(user.id, article.id);
     await savedService.create(user.id, article.id);
-    expect(await dataSource.getRepository(SavedArticle).countBy({ userId: user.id, articleId: article.id })).toBe(1);
+    expect(
+      await dataSource
+        .getRepository(SavedArticle)
+        .countBy({ userId: user.id, articleId: article.id }),
+    ).toBe(1);
   });
 
   it('rolls back unsave when aggregate adjustment fails', async () => {
     const spy = jest
       .spyOn(preferenceService, 'removeSignal')
       .mockImplementation((_u, _s, _signal, manager) => failAfterAggregateWrite(manager));
-    await expect(savedService.remove(user.id, article.id)).rejects.toThrow('forced aggregate failure');
-    expect(await dataSource.getRepository(SavedArticle).countBy({ userId: user.id, articleId: article.id })).toBe(1);
+    await expect(savedService.remove(user.id, article.id)).rejects.toThrow(
+      'forced aggregate failure',
+    );
+    expect(
+      await dataSource
+        .getRepository(SavedArticle)
+        .countBy({ userId: user.id, articleId: article.id }),
+    ).toBe(1);
     spy.mockRestore();
     await savedService.remove(user.id, article.id);
     await savedService.remove(user.id, article.id);
-    expect(await dataSource.getRepository(SavedArticle).countBy({ userId: user.id, articleId: article.id })).toBe(0);
+    expect(
+      await dataSource
+        .getRepository(SavedArticle)
+        .countBy({ userId: user.id, articleId: article.id }),
+    ).toBe(0);
   });
 
   it('rolls back feedback creation and permits one successful retry', async () => {
@@ -191,7 +260,12 @@ describe('User interaction PostgreSQL transactions (e2e)', () => {
     await expect(
       feedbackService.upsertFeedback(article.id, ArticleFeedbackType.USEFUL, user.id),
     ).rejects.toThrow('forced aggregate failure');
-    expect(await dataSource.query('SELECT count(*)::int count FROM article_feedbacks WHERE "userId"=$1 AND "articleId"=$2', [user.id, article.id])).toEqual([{ count: 0 }]);
+    expect(
+      await dataSource.query(
+        'SELECT count(*)::int count FROM article_feedbacks WHERE "userId"=$1 AND "articleId"=$2',
+        [user.id, article.id],
+      ),
+    ).toEqual([{ count: 0 }]);
     spy.mockRestore();
     await feedbackService.upsertFeedback(article.id, ArticleFeedbackType.USEFUL, user.id);
   });

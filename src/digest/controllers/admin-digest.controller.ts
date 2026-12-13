@@ -21,6 +21,13 @@ import { DigestQueryService } from '../services/digest-query.service';
 import { QueueService } from '../../queue/services/queue.service';
 import { TriggerDigestDto } from '../dto/digest-response.dto';
 import { DigestBootstrapService } from '../services/digest-bootstrap.service';
+import {
+  AdminSendDailyDigestDto,
+  AdminSendDailyRevisionDigestDto,
+} from '../dto/admin-send-daily-digest.dto';
+import { AdminDigestDeliveryService } from '../services/admin-digest-delivery.service';
+import { AdminDigestReplayService } from '../services/admin-digest-replay.service';
+import { AdminReplayDailyDigestDto, AdminReplayDigestDto } from '../dto/admin-replay-digest.dto';
 
 @ApiTags('Admin - Digests')
 @ApiBearerAuth('administrator-bearer')
@@ -32,19 +39,95 @@ export class AdminDigestController {
     private readonly digestQueryService: DigestQueryService,
     private readonly queueService: QueueService,
     private readonly digestBootstrapService: DigestBootstrapService,
+    private readonly adminDigestDeliveryService: AdminDigestDeliveryService,
+    private readonly adminDigestReplayService: AdminDigestReplayService,
   ) {}
 
   @Get()
   @ApiOperation({
     summary: 'List digests with pagination and filtering',
     description:
-      'Returns scheduled and administrator-preview digest records, statuses, periods, recipients, delivery mode, and temporary per-stream page links with pagination and operational filters.',
+      'Returns scheduled and administrator-preview digest records, statuses, periods, recipients, delivery mode, with pagination and operational filters.',
   })
   @ApiResponse({ status: 200, type: PaginatedResponseDto })
   @ApiResponse({ status: 401, type: ErrorResponseDto })
   @ApiResponse({ status: 403, type: ErrorResponseDto })
   findAll(@Query() query: AdminQueryDigestDto): Promise<PaginatedResponseDto<DigestResponseDto>> {
     return this.digestQueryService.findAll(query);
+  }
+
+  @Post('replay-daily')
+  @ApiOperation({
+    summary: 'Preview and send one dated Daily Digest to this administrator',
+    description:
+      'Builds the exact local-calendar day for the target user, including an explicit empty preview when applicable, and queues delivery only to the authenticated administrator. The date must be real and not future in the target user timezone.',
+  })
+  @ApiResponse({ status: 201, description: 'Daily preview stored and delivery queued' })
+  @ApiResponse({ status: 400, type: ErrorResponseDto })
+  async replayDaily(
+    @Body() dto: AdminReplayDailyDigestDto,
+    @CurrentAdmin() administrator: CurrentAdministrator,
+  ) {
+    return this.adminDigestReplayService.replayDaily(
+      dto.userId,
+      dto.date,
+      administrator.id,
+      administrator.email,
+    );
+  }
+
+  @Post('replay-workweek')
+  @ApiOperation({
+    summary: 'Replay a completed workweek to this administrator',
+    description:
+      'Builds exact local-calendar Daily previews for Monday through Friday and a Friday Weekly preview from those five snapshots. All six messages are addressed only to the authenticated administrator and never create scheduled delivery facts.',
+  })
+  @ApiResponse({ status: 201, description: 'Workweek previews stored and delivery queued' })
+  @ApiResponse({ status: 400, type: ErrorResponseDto })
+  async replayWorkweek(
+    @Body() dto: AdminReplayDigestDto,
+    @CurrentAdmin() administrator: CurrentAdministrator,
+  ) {
+    return this.adminDigestReplayService.replayWorkweek(
+      dto.userId,
+      dto.friday,
+      administrator.id,
+      administrator.email,
+    );
+  }
+
+  @Post('send-daily')
+  @ApiOperation({
+    summary: 'Send one scheduled Daily Digest to an eligible user',
+    description:
+      'Builds the normal scheduled Daily Digest for the selected user and period, sends it only to that user, and records the scheduled delivery fact. It does not enqueue scheduler or preview work.',
+  })
+  @ApiResponse({ status: 201, description: 'Daily Digest sent or skipped because it was empty' })
+  @ApiResponse({ status: 400, type: ErrorResponseDto })
+  @ApiResponse({ status: 401, type: ErrorResponseDto })
+  @ApiResponse({ status: 403, type: ErrorResponseDto })
+  @ApiResponse({ status: 409, type: ErrorResponseDto })
+  sendDaily(@Body() dto: AdminSendDailyDigestDto) {
+    return this.adminDigestDeliveryService.sendDaily(dto.userId, dto.periodKey);
+  }
+
+  @Post('send-daily-revision')
+  @ApiOperation({
+    summary: 'Rebuild and send a changed Daily Digest to one user',
+    description:
+      'Rebuilds today’s Daily Digest with the current classifier, compares it with the sent scheduled digest, and sends a deterministic non-scheduled revision only when the selection changed.',
+  })
+  @ApiResponse({ status: 201, description: 'Revision sent or skipped as empty/unchanged' })
+  @ApiResponse({ status: 400, type: ErrorResponseDto })
+  @ApiResponse({ status: 401, type: ErrorResponseDto })
+  @ApiResponse({ status: 403, type: ErrorResponseDto })
+  @ApiResponse({ status: 409, type: ErrorResponseDto })
+  sendDailyRevision(@Body() dto: AdminSendDailyRevisionDigestDto) {
+    return this.adminDigestDeliveryService.sendDailyRevision(
+      dto.userId,
+      dto.periodKey,
+      dto.previewOnly ?? false,
+    );
   }
 
   @Post('trigger')
@@ -72,7 +155,7 @@ export class AdminDigestController {
   @ApiOperation({
     summary: 'Get a single digest with its items',
     description:
-      'Returns the stored digest snapshot, selected article items, period, delivery state, statistics, temporary per-stream page links, and preview metadata when applicable.',
+      'Returns the stored digest snapshot, selected article items, period, delivery state, statistics, and preview metadata when applicable.',
   })
   @ApiResponse({ status: 200, type: DigestDetailResponseDto })
   @ApiResponse({ status: 401, type: ErrorResponseDto })

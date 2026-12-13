@@ -1,8 +1,8 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, IsNull, Repository } from 'typeorm';
 import { ArticleAnalysis } from '../../ai-analysis/entities/article-analysis.entity';
-import { ArticleStream } from '../../ai-analysis/entities/article-stream.entity';
+import { safeDisplayHeadline } from '../../ai-analysis/utils/display-headline.util';
 import { ArticleTechnologyInterest } from '../../ai-analysis/entities/article-technology-interest.entity';
 import { ArticleStatus } from '../../articles/entities/article.entity';
 import { LoggingService } from '../../common/logging/logging.service';
@@ -14,10 +14,9 @@ import {
 } from '../../common/util/timezone.util';
 import { RelevanceScoringService } from '../../scoring/services/relevance-scoring.service';
 import { UserScoringProfileService } from '../../scoring/services/user-scoring-profile.service';
-import { Source } from '../../sources/entities/source.entity';
-import { ContentStream } from '../../taxonomy/entities/content-stream.entity';
+import { Source, SourceDirection, SourceRole } from '../../sources/entities/source.entity';
+import { ArticleMaterialType } from '../../ai-analysis/entities/article-analysis.entity';
 import { TechnologyInterestKind } from '../../taxonomy/entities/technology-interest.entity';
-import { ContentStreamQueryService } from '../../taxonomy/services/content-stream-query.service';
 import { TechnologyInterestQueryService } from '../../taxonomy/services/technology-interest-query.service';
 import { PersonalArticleLinkContext } from '../../user-actions/entities/personal-article-link.entity';
 import { SavedArticle } from '../../user-actions/entities/saved-article.entity';
@@ -28,14 +27,14 @@ import { FeedDayGroupDto } from '../dto/feed-day-group.dto';
 import { FeedResponseDto } from '../dto/feed-response.dto';
 import { QueryFeedDto } from '../dto/query-feed.dto';
 import { FeedCandidate, FeedScoredCandidate } from '../feed.types';
+import { UserArticleDirection } from '../../digest/entities/user-article-direction.entity';
+import { DigestDirection } from '../../digest/entities/digest-item.entity';
 
 const DEFAULT_DAYS = 7;
 const DEFAULT_MAX_DAYS = 30;
-const PER_STREAM_DAILY_CAP = 50;
 const DAY_TOTAL_CAP = 100;
 
 interface ResolvedFeedFilters {
-  streamIds: string[];
   technologyInterestIds: string[];
   sourceIds: string[];
 }
@@ -47,20 +46,20 @@ export class FeedQueryService {
   constructor(
     @InjectRepository(ArticleAnalysis)
     private readonly analysisRepo: Repository<ArticleAnalysis>,
-    @InjectRepository(ArticleStream)
-    private readonly articleStreamRepo: Repository<ArticleStream>,
     @InjectRepository(ArticleTechnologyInterest)
     private readonly articleTechnologyInterestRepo: Repository<ArticleTechnologyInterest>,
     @InjectRepository(Source)
     private readonly sourceRepo: Repository<Source>,
     @InjectRepository(SavedArticle)
     private readonly savedArticleRepo: Repository<SavedArticle>,
-    private readonly contentStreamQueryService: ContentStreamQueryService,
     private readonly technologyInterestQueryService: TechnologyInterestQueryService,
     private readonly userQueryService: UserQueryService,
     private readonly userScoringProfileService: UserScoringProfileService,
     private readonly relevanceScoringService: RelevanceScoringService,
     private readonly personalArticleLinkService: PersonalArticleLinkService,
+    @Optional()
+    @InjectRepository(UserArticleDirection)
+    private readonly directionRepo?: Repository<UserArticleDirection>,
   ) {}
 
   async getFeed(userId: string, query: QueryFeedDto): Promise<FeedResponseDto> {
@@ -69,12 +68,11 @@ export class FeedQueryService {
 
     const user = await this.userQueryService.findById(userId);
 
-    const [streamIds, technologyInterestIds, sourceIds] = await Promise.all([
-      this.resolveStreamFilter(query.stream),
+    const [technologyInterestIds, sourceIds] = await Promise.all([
       this.resolveTechnologyInterestFilter(query.technology, query.interest),
       this.resolveSourceFilter(query.source),
     ]);
-    const filters: ResolvedFeedFilters = { streamIds, technologyInterestIds, sourceIds };
+    const filters: ResolvedFeedFilters = { technologyInterestIds, sourceIds };
 
     const maxDays = Number(process.env.FEED_MAX_DAYS) || DEFAULT_MAX_DAYS;
     const days = Math.min(query.days ?? DEFAULT_DAYS, maxDays);
@@ -111,20 +109,12 @@ export class FeedQueryService {
 
     const scored = await this.scoreCandidates(userId, analyses, isSaved);
 
-    let selectedStreams: ContentStream[] = [];
-    if (!isSaved && streamIds.length === 0) {
-      selectedStreams = await this.contentStreamQueryService.findSelectedByUser(userId);
-    }
-
     const dayStrings = this.buildDayRange(beforeDateStr, effectiveDays);
     const byDay = this.groupByLocalDay(scored, timezone);
-
     const rawDayGroups = dayStrings.map((date) => ({
       date,
       items: this.capAndDistributeForDay(byDay.get(date) ?? [], {
         isSaved,
-        streamFilterIds: streamIds,
-        selectedStreams,
       }),
     }));
 
@@ -143,14 +133,13 @@ export class FeedQueryService {
 
   private validateFilterCombination(query: QueryFeedDto, isSaved: boolean): void {
     const hasTopicalFilter =
-      (query.stream?.length ?? 0) > 0 ||
       (query.technology?.length ?? 0) > 0 ||
       (query.interest?.length ?? 0) > 0 ||
       (query.source?.length ?? 0) > 0;
 
     if (isSaved && hasTopicalFilter) {
       throw new BadRequestException(
-        'saved=true cannot be combined with stream/technology/interest/source filters',
+        'saved=true cannot be combined with technology/interest/source filters',
       );
     }
 
@@ -165,19 +154,6 @@ export class FeedQueryService {
     const from = Date.UTC(fromYear, fromMonth - 1, fromDay);
     const to = Date.UTC(toYear, toMonth - 1, toDay);
     return Math.floor((to - from) / (24 * 60 * 60 * 1000)) + 1;
-  }
-
-  private async resolveStreamFilter(streamKeys?: string[]): Promise<string[]> {
-    if (!streamKeys || streamKeys.length === 0) return [];
-    const uniqueKeys = [...new Set(streamKeys)];
-    const resolved = await Promise.all(
-      uniqueKeys.map((key) => this.contentStreamQueryService.findByKey(key)),
-    );
-    const missing = uniqueKeys.filter((_, i) => !resolved[i]);
-    if (missing.length > 0) {
-      throw new BadRequestException(`Unknown content stream key(s): ${missing.join(', ')}`);
-    }
-    return resolved.map((cs) => (cs as ContentStream).id);
   }
 
   private async resolveTechnologyInterestFilter(
@@ -219,6 +195,10 @@ export class FeedQueryService {
       .innerJoinAndSelect('a.source', 's')
       .where('aa.deletedAt IS NULL')
       .andWhere('aa.fullAnalysisAt IS NOT NULL')
+      .andWhere('aa.invalidatedAt IS NULL')
+      .andWhere(
+        `NOT ((COALESCE(a."contentExtractionConfig"->>'method', '') IN ('opengraph', 'json_ld')) AND COALESCE(length(a."rawContent"), 0) < 240)`,
+      )
       .andWhere('aa.preScreenIsRelevant = true')
       .andWhere('a.deletedAt IS NULL')
       .andWhere('s.deletedAt IS NULL')
@@ -230,10 +210,6 @@ export class FeedQueryService {
       qb.andWhere('a.sourceId IN (:...sourceIds)', { sourceIds: filters.sourceIds });
     }
 
-    // Subquery/join against article_technology_interests rather than a SQL filter on `stream`
-    // (that one is applied as an in-memory post-filter on resolved streamIds — see
-    // capAndDistributeForDay — because it also drives the per-day distribution algorithm, not
-    // just membership).
     if (filters.technologyInterestIds.length > 0) {
       qb.andWhere(
         `EXISTS (SELECT 1 FROM article_technology_interests ati ` +
@@ -271,6 +247,10 @@ export class FeedQueryService {
       .innerJoinAndSelect('a.source', 's')
       .where('aa.deletedAt IS NULL')
       .andWhere('aa.fullAnalysisAt IS NOT NULL')
+      .andWhere('aa.invalidatedAt IS NULL')
+      .andWhere(
+        `NOT ((COALESCE(a."contentExtractionConfig"->>'method', '') IN ('opengraph', 'json_ld')) AND COALESCE(length(a."rawContent"), 0) < 240)`,
+      )
       .andWhere('aa.preScreenIsRelevant = true')
       .andWhere('a.status = :status', { status: ArticleStatus.ANALYZED })
       .andWhere('aa.articleId IN (:...articleIds)', { articleIds })
@@ -288,12 +268,7 @@ export class FeedQueryService {
     const sourceIds = [...new Set(analyses.map((a) => a.article.sourceId))];
 
     const [
-      {
-        streamIdsByArticle,
-        technologyInterestIdsByArticle,
-        technologyIdsByArticle,
-        interestIdsByArticle,
-      },
+      { technologyInterestIdsByArticle, technologyIdsByArticle, interestIdsByArticle },
       profile,
     ] = await Promise.all([
       this.buildScorableMaps(articleIds),
@@ -305,7 +280,6 @@ export class FeedQueryService {
       technologyInterestIds: technologyInterestIdsByArticle.get(analysis.articleId) ?? [],
       technologyIds: technologyIdsByArticle.get(analysis.articleId) ?? [],
       interestIds: interestIdsByArticle.get(analysis.articleId) ?? [],
-      streamIds: streamIdsByArticle.get(analysis.articleId) ?? [],
       alwaysInclude: isSaved,
     }));
 
@@ -317,49 +291,31 @@ export class FeedQueryService {
       .filter((item) => item.candidate.alwaysInclude || item.result.eligible);
   }
 
-  // Batched, two-query lookup (streams + technology/interests) rather than N+1 per candidate —
-  // mirrors DigestBuilderService.buildMatchedInterestsMap's pattern.
+  // Batch-load article taxonomy once so feed scoring stays independent of retired stream tables.
   private async buildScorableMaps(articleIds: string[]): Promise<{
-    streamIdsByArticle: Map<string, string[]>;
     technologyInterestIdsByArticle: Map<string, string[]>;
     technologyIdsByArticle: Map<string, string[]>;
     interestIdsByArticle: Map<string, string[]>;
   }> {
-    const [streams, technologyInterests] = await Promise.all([
-      this.articleStreamRepo.find({ where: { articleId: In(articleIds) } }),
-      this.articleTechnologyInterestRepo.find({
-        where: { articleId: In(articleIds) },
-        relations: { technologyInterest: true },
-      }),
-    ]);
-
-    const streamIdsByArticle = new Map<string, string[]>();
-    for (const s of streams) {
-      const list = streamIdsByArticle.get(s.articleId) ?? [];
-      list.push(s.streamId);
-      streamIdsByArticle.set(s.articleId, list);
-    }
-
+    const technologyInterests = await this.articleTechnologyInterestRepo.find({
+      where: { articleId: In(articleIds) },
+      relations: { technologyInterest: true },
+    });
     const technologyInterestIdsByArticle = new Map<string, string[]>();
     const technologyIdsByArticle = new Map<string, string[]>();
     const interestIdsByArticle = new Map<string, string[]>();
     for (const t of technologyInterests) {
-      const list = technologyInterestIdsByArticle.get(t.articleId) ?? [];
-      list.push(t.technologyInterestId);
-      technologyInterestIdsByArticle.set(t.articleId, list);
+      technologyInterestIdsByArticle.set(t.articleId, [
+        ...(technologyInterestIdsByArticle.get(t.articleId) ?? []),
+        t.technologyInterestId,
+      ]);
       const target =
         t.technologyInterest.kind === TechnologyInterestKind.TECHNOLOGY
           ? technologyIdsByArticle
           : interestIdsByArticle;
       target.set(t.articleId, [...(target.get(t.articleId) ?? []), t.technologyInterestId]);
     }
-
-    return {
-      streamIdsByArticle,
-      technologyInterestIdsByArticle,
-      technologyIdsByArticle,
-      interestIdsByArticle,
-    };
+    return { technologyInterestIdsByArticle, technologyIdsByArticle, interestIdsByArticle };
   }
 
   // Descending, most-recent-first — [beforeDate, beforeDate-1, ..., beforeDate-(days-1)].
@@ -392,91 +348,12 @@ export class FeedQueryService {
 
   private capAndDistributeForDay(
     dayCandidates: FeedScoredCandidate[],
-    ctx: { isSaved: boolean; streamFilterIds: string[]; selectedStreams: ContentStream[] },
+    ctx: { isSaved: boolean },
   ): FeedScoredCandidate[] {
-    let selected: FeedScoredCandidate[];
-
-    if (ctx.isSaved) {
-      selected = this.sortByScoreDesc(dayCandidates).slice(0, DAY_TOTAL_CAP);
-    } else if (ctx.streamFilterIds.length > 0) {
-      const matching = dayCandidates.filter((item) =>
-        item.candidate.streamIds.some((id) => ctx.streamFilterIds.includes(id)),
-      );
-      selected = this.sortByScoreDesc(matching).slice(0, PER_STREAM_DAILY_CAP);
-    } else if (ctx.selectedStreams.length === 0) {
-      // Defensive fallback — onboarding requires at least one selected stream, so this shouldn't
-      // occur in practice, but a user with zero selections still gets a sane top-N result rather
-      // than an empty feed.
-      selected = this.sortByScoreDesc(dayCandidates).slice(0, DAY_TOTAL_CAP);
-    } else {
-      selected = this.distributeAcrossStreams(dayCandidates, ctx.selectedStreams);
-    }
-
-    return this.sortByScoreDesc(selected);
-  }
-
-  // Per coder.md's capping/distribution algorithm:
-  //  1. Build one capped (top 50), score-sorted sub-list ("queue") per user-selected stream,
-  //     stream order stable by ContentStream.sortOrder.
-  //  2. Round-robin merge: one item at a time per stream per round, duplicates allowed, until
-  //     every queue is exhausted or DAY_TOTAL_CAP items have been collected.
-  //  3. Dedup by articleId, keeping the first occurrence — an article matching 2+ streams only
-  //     appears once.
-  //  4. Backfill the slots freed by dedup from the highest-scored, not-yet-selected candidate
-  //     remaining across ALL streams' capped sub-lists (not just the stream that had the
-  //     duplicate), up to DAY_TOTAL_CAP.
-  private distributeAcrossStreams(
-    dayCandidates: FeedScoredCandidate[],
-    selectedStreams: ContentStream[],
-  ): FeedScoredCandidate[] {
-    const orderedStreams = [...selectedStreams].sort((a, b) => a.sortOrder - b.sortOrder);
-
-    const queues = orderedStreams.map((stream) => {
-      const matches = dayCandidates.filter((item) => item.candidate.streamIds.includes(stream.id));
-      return this.sortByScoreDesc(matches).slice(0, PER_STREAM_DAILY_CAP);
-    });
-
-    const cursors = queues.map(() => 0);
-    const merged: FeedScoredCandidate[] = [];
-    let anyRemaining = true;
-    while (merged.length < DAY_TOTAL_CAP && anyRemaining) {
-      anyRemaining = false;
-      for (let i = 0; i < queues.length; i++) {
-        if (merged.length >= DAY_TOTAL_CAP) break;
-        if (cursors[i] < queues[i].length) {
-          merged.push(queues[i][cursors[i]]);
-          cursors[i]++;
-          if (cursors[i] < queues[i].length) anyRemaining = true;
-        }
-      }
-    }
-
-    const seen = new Set<string>();
-    const deduped: FeedScoredCandidate[] = [];
-    for (const item of merged) {
-      const id = item.candidate.analysis.articleId;
-      if (seen.has(id)) continue;
-      seen.add(id);
-      deduped.push(item);
-    }
-
-    const freedSlots = DAY_TOTAL_CAP - deduped.length;
-    if (freedSlots > 0) {
-      const leftoverSeen = new Set<string>();
-      const leftoverPool = queues.flat().filter((item) => {
-        const id = item.candidate.analysis.articleId;
-        if (seen.has(id) || leftoverSeen.has(id)) return false;
-        leftoverSeen.add(id);
-        return true;
-      });
-      const backfill = this.sortByScoreDesc(leftoverPool).slice(0, freedSlots);
-      for (const item of backfill) {
-        seen.add(item.candidate.analysis.articleId);
-        deduped.push(item);
-      }
-    }
-
-    return deduped;
+    return this.sortByScoreDesc(dayCandidates).slice(
+      0,
+      ctx.isSaved ? DAY_TOTAL_CAP : DAY_TOTAL_CAP,
+    );
   }
 
   private sortByScoreDesc(items: FeedScoredCandidate[]): FeedScoredCandidate[] {
@@ -501,12 +378,19 @@ export class FeedQueryService {
             PersonalArticleLinkContext.FEED,
           )
         : new Map<string, string>();
+    const directions =
+      finalArticleIds.length && this.directionRepo
+        ? await this.directionRepo.find({ where: { userId, articleId: In(finalArticleIds) } })
+        : [];
+    const directionByArticle = new Map(directions.map((row) => [row.articleId, row.direction]));
 
     const appUrl = process.env.APP_URL ?? '';
 
     return rawDayGroups.map((group) => ({
       date: group.date,
-      articles: group.items.map((item) => this.toFeedArticleItemDto(item, linkMap, appUrl)),
+      articles: group.items.map((item) =>
+        this.toFeedArticleItemDto(item, linkMap, appUrl, directionByArticle),
+      ),
     }));
   }
 
@@ -514,21 +398,61 @@ export class FeedQueryService {
     item: FeedScoredCandidate,
     linkMap: Map<string, string>,
     appUrl: string,
+    directionByArticle: Map<string, DigestDirection>,
   ): FeedArticleItemDto {
     const { analysis } = item.candidate;
     const linkId = linkMap.get(analysis.articleId);
     return {
       articleId: analysis.articleId,
       title: analysis.article.title,
+      displayHeadline: safeDisplayHeadline(analysis.displayHeadline, analysis.article.title),
+      affectedTechnology: analysis.affectedTechnology,
       // Falls back to the raw URL only if the batch link call somehow didn't cover this article
       // id — should never happen since finalArticleIds is built from the same rawDayGroups.
       url: linkId ? `${appUrl}/r/${linkId}` : analysis.article.url,
       sourceName: analysis.article.source?.name ?? '',
       publishedAt: analysis.article.publishedAt as Date,
       shortSummary: analysis.shortSummary ?? '',
+      whyItMatters: analysis.whyItMatters ?? null,
+      protectContent: analysis.protectContent,
       complexityLevel: analysis.complexityLevel,
       materialType: analysis.materialType,
       score: item.result.score,
+      direction: this.isDiscoverExcluded(analysis)
+        ? DigestDirection.PROTECT
+        : (directionByArticle.get(analysis.articleId) ?? this.inferDirection(analysis)),
     };
+  }
+
+  private inferDirection(analysis: ArticleAnalysis): DigestDirection {
+    if (this.isDiscoverExcluded(analysis)) return DigestDirection.PROTECT;
+    const text = [
+      analysis.article.title,
+      analysis.shortSummary,
+      ...(analysis.tags ?? []),
+      JSON.stringify(analysis.securityData ?? {}),
+    ]
+      .join(' ')
+      .toLowerCase();
+    return /security|vulnerab|breach|exploit|cve[- ]?\d|attack|threat|outage|incident|deprecat|patch|bug|backup|disaster|hardening|compliance/.test(
+      text,
+    )
+      ? DigestDirection.PROTECT
+      : DigestDirection.DISCOVER;
+  }
+
+  private isDiscoverExcluded(analysis: ArticleAnalysis): boolean {
+    const source = analysis.article.source;
+    const eligibleDirections = source?.eligibleDirections;
+    const isProtectOnlySource =
+      source?.role === SourceRole.OPERATIONAL ||
+      (Array.isArray(eligibleDirections) &&
+        eligibleDirections.length > 0 &&
+        !eligibleDirections.includes(SourceDirection.DISCOVER));
+    return (
+      isProtectOnlySource ||
+      analysis.materialType === ArticleMaterialType.RELEASE_NOTES ||
+      analysis.releaseData != null
+    );
   }
 }

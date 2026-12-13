@@ -13,6 +13,7 @@ import {
 import { SavedArticle } from '../entities/saved-article.entity';
 import { UserSourcePreferenceService } from '../../sources/services/user-source-preference.service';
 import { Article } from '../../articles/entities/article.entity';
+import { FeedCacheInvalidationService } from '../../feed/services/feed-cache-invalidation.service';
 
 @Injectable()
 export class SavedArticleService {
@@ -24,6 +25,7 @@ export class SavedArticleService {
     private readonly dataSource: DataSource,
     private readonly articlesService: ArticlesService,
     private readonly userSourcePreferenceService: UserSourcePreferenceService,
+    private readonly feedCacheInvalidationService: FeedCacheInvalidationService,
   ) {}
 
   // Saving an existing article returns the existing row.
@@ -77,6 +79,7 @@ export class SavedArticleService {
       return true;
     });
     if (!removed) return;
+    await this.feedCacheInvalidationService.invalidateForUser(userId);
     this.logger.info('Article unsaved', { userId, articleId });
   }
 

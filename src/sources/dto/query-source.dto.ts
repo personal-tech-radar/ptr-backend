@@ -1,7 +1,7 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type, TransformFnParams } from 'class-transformer';
 import { IsBoolean, IsEnum, IsInt, IsOptional, Max, Min } from 'class-validator';
-import { SourceCategory, SourceStatus, SourceType } from '../entities/source.entity';
+import { SourceStatus, SourceType } from '../entities/source.entity';
 
 // Reads the raw value from `obj[key]` rather than the pipeline-provided `value`. The global
 // ValidationPipe's `enableImplicitConversion` runs class-transformer's own Boolean(value) coercion
@@ -9,7 +9,7 @@ import { SourceCategory, SourceStatus, SourceType } from '../entities/source.ent
 // and Boolean('false') is `true` — any non-empty string is truthy. Reading obj[key] bypasses that
 // already-corrupted `value` and parses the original query string directly.
 const toBoolean = ({ obj, key }: TransformFnParams): boolean | undefined => {
-  const raw = obj[key];
+  const raw = (obj as Record<string, unknown>)[key];
   if (raw === undefined) return undefined;
   if (typeof raw === 'boolean') return raw;
   return raw === 'true';
@@ -41,11 +41,6 @@ export class QuerySourceDto {
   @IsOptional()
   @IsEnum(SourceType)
   type?: SourceType;
-
-  @ApiPropertyOptional({ description: 'Filter by source category', enum: SourceCategory })
-  @IsOptional()
-  @IsEnum(SourceCategory)
-  category?: SourceCategory;
 
   @ApiPropertyOptional({ description: 'Filter by lifecycle status', enum: SourceStatus })
   @IsOptional()

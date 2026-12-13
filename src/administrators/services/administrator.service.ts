@@ -104,7 +104,7 @@ export class AdministratorService {
   }
 
   private issueToken(administrator: Administrator) {
-    const ttl = process.env.ADMIN_JWT_EXPIRES_IN || '15m';
+    const ttl = process.env.ADMIN_JWT_EXPIRES_IN || '7d';
     const jti = randomUUID();
     const accessToken = this.jwtService.sign(
       {
@@ -115,7 +115,30 @@ export class AdministratorService {
       },
       { audience: ADMIN_JWT_AUDIENCE, expiresIn: ttl as never, jwtid: jti },
     );
-    return { accessToken, tokenType: 'Bearer' as const, expiresIn: 900 };
+    return {
+      accessToken,
+      tokenType: 'Bearer' as const,
+      expiresIn: this.parseDurationToSeconds(ttl),
+    };
+  }
+
+  private parseDurationToSeconds(duration: string): number {
+    const match = /^(\d+)\s*(s|m|h|d)$/.exec(duration.trim());
+    if (!match) return 7 * 24 * 60 * 60;
+
+    const value = Number(match[1]);
+    switch (match[2]) {
+      case 's':
+        return value;
+      case 'm':
+        return value * 60;
+      case 'h':
+        return value * 60 * 60;
+      case 'd':
+        return value * 24 * 60 * 60;
+      default:
+        return 7 * 24 * 60 * 60;
+    }
   }
 
   private toResponse(administrator: Administrator) {

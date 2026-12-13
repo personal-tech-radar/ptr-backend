@@ -4,13 +4,18 @@ import { Repository } from 'typeorm';
 import { PaginatedResponseDto } from '../../common/dto/paginated-response.dto';
 import { AdminQueryDigestDto } from '../dto/admin-query-digest.dto';
 import { DigestResponseDto, toDigestResponseDto } from '../dto/digest-response.dto';
-import { Digest, DigestStatus } from '../entities/digest.entity';
+import { Digest, DigestDeliveryMode, DigestStatus } from '../entities/digest.entity';
+import { DigestDeliveryFact } from '../entities/digest-delivery-fact.entity';
+import { SourcePromotionService } from './source-promotion.service';
 
 @Injectable()
 export class DigestQueryService {
   constructor(
     @InjectRepository(Digest)
     private readonly digestRepo: Repository<Digest>,
+    @InjectRepository(DigestDeliveryFact)
+    private readonly deliveryFactRepo: Repository<DigestDeliveryFact>,
+    private readonly sourcePromotionService: SourcePromotionService,
   ) {}
 
   async findById(id: string): Promise<Digest> {
@@ -30,10 +35,7 @@ export class DigestQueryService {
     // nullable on the entity even though every row created going forward always has one.
     const qb = this.digestRepo
       .createQueryBuilder('digest')
-      .leftJoinAndSelect('digest.user', 'user')
-      .leftJoinAndSelect('digest.streamPages', 'streamPage')
-      .leftJoinAndSelect('streamPage.stream', 'stream');
-
+      .leftJoinAndSelect('digest.user', 'user');
     if (query.type) {
       qb.andWhere('digest.type = :type', { type: query.type });
     }
@@ -59,7 +61,7 @@ export class DigestQueryService {
   async findByIdWithItems(id: string): Promise<Digest> {
     const digest = await this.digestRepo.findOne({
       where: { id },
-      relations: ['items', 'items.article', 'user', 'streamPages', 'streamPages.stream'],
+      relations: ['items', 'items.article', 'user'],
     });
     if (!digest) {
       throw new NotFoundException(`Digest ${id} not found`);
@@ -67,10 +69,44 @@ export class DigestQueryService {
     return digest;
   }
 
-  async markSent(digestId: string): Promise<void> {
-    await this.digestRepo.update(digestId, {
-      status: DigestStatus.SENT,
-      sentAt: new Date(),
+  async markSent(digestId: string, recipientEmail?: string): Promise<void> {
+    const sentAt = new Date();
+    if (!recipientEmail) {
+      await this.digestRepo.update(digestId, {
+        status: DigestStatus.SENT,
+        sentAt,
+      });
+      return;
+    }
+
+    await this.digestRepo.manager.transaction(async (manager) => {
+      await manager.update(Digest, digestId, {
+        status: DigestStatus.SENT,
+        sentAt,
+      });
+      const digest = await manager.findOne(Digest, { where: { id: digestId } });
+      if (!digest || digest.deliveryMode !== DigestDeliveryMode.SCHEDULED || !digest.userId) return;
+
+      const deliveryFactInsert = await manager
+        .getRepository(DigestDeliveryFact)
+        .createQueryBuilder()
+        .insert()
+        .into(DigestDeliveryFact)
+        .values({
+          digestId: digest.id,
+          userId: digest.userId,
+          type: digest.type,
+          periodKey: digest.periodKey,
+          targetRecipientEmail: recipientEmail,
+          firstSucceededAt: sentAt,
+        })
+        .orIgnore()
+        .execute();
+      // PostgreSQL may still expose an identifier for an ON CONFLICT DO NOTHING insert.
+      // Only a newly affected row represents the first successful scheduled delivery.
+      if (deliveryFactInsert?.raw?.length === 1 && this.sourcePromotionService) {
+        await this.sourcePromotionService.recordDailyDelivery(manager, digest);
+      }
     });
   }
 

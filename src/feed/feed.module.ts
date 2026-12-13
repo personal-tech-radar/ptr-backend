@@ -1,7 +1,6 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { ArticleAnalysis } from '../ai-analysis/entities/article-analysis.entity';
-import { ArticleStream } from '../ai-analysis/entities/article-stream.entity';
 import { ArticleTechnologyInterest } from '../ai-analysis/entities/article-technology-interest.entity';
 import { Article } from '../articles/entities/article.entity';
 import { ScoringModule } from '../scoring/scoring.module';
@@ -17,16 +16,17 @@ import { FeedCacheService } from './services/feed-cache.service';
 import { FeedQueryService } from './services/feed-query.service';
 import { PersonalFeedStatisticsService } from './services/personal-feed-statistics.service';
 import { PublicFeedModule } from '../public-feed/public-feed.module';
+import { UserArticleDirection } from '../digest/entities/user-article-direction.entity';
 
 @Module({
   imports: [
     TypeOrmModule.forFeature([
       Article,
       ArticleAnalysis,
-      ArticleStream,
       ArticleTechnologyInterest,
       Source,
       SavedArticle,
+      UserArticleDirection,
     ]),
     ScoringModule,
     TaxonomyModule,

@@ -6,9 +6,10 @@ import { Repository } from 'typeorm';
 import { LoggingService } from '../../common/logging/logging.service';
 import { fetchAndValidateFeed } from '../../common/util/feed-validator.util';
 import { normalizeUrl } from '../../common/util/url-normalize.util';
+import { isDisallowedSourcePath, isOperationalSourceUrl } from './source-url-policy.util';
 import { UpdateSourceDto } from '../dto/update-source.dto';
 import { SourceCandidate, SourceCandidateStatus } from '../entities/source-candidate.entity';
-import { Source, SourceCategory, SourceType } from '../entities/source.entity';
+import { Source, SourceDirection, SourceRole, SourceType } from '../entities/source.entity';
 import { CreateSourceCandidateInput, SourceCandidatesService } from './source-candidates.service';
 import { SourcesService } from './sources.service';
 
@@ -28,16 +29,12 @@ export interface ManifestEntryV2 {
   seedKey: string;
   name: string;
   seedUrl: string;
-  // Optional, and only meaningful for discovery.mode === 'rss': disambiguates rss/atom/
-  // github_release, which all resolve to the same discovery strategy ("require a working feed
-  // at seedUrl") but must still persist as the correct SourceType. Not part of the v2 shape
-  // sketched in the phase plan — see the judgment-call comment above SourceSyncService for why
-  // it was added. Ignored for 'auto'/'web': those modes derive the real SourceType from whatever
-  // discovery actually finds, never from this field.
+  // Optional, and only meaningful for discovery.mode === 'rss': disambiguates RSS from Atom.
   sourceType?: SourceType;
-  category: SourceCategory;
   trustScore: number;
   enabled: boolean;
+  role?: SourceRole;
+  preferredDirection?: SourceDirection | null;
   discovery: ManifestDiscoveryConfig;
 }
 
@@ -50,7 +47,6 @@ export interface LegacySeedEntry {
   name: string;
   url: string;
   type: SourceType;
-  category: SourceCategory;
   enabled?: boolean;
   trustScore?: number;
 }
@@ -135,7 +131,6 @@ function fromLegacyEntry(entry: LegacySeedEntry): ManifestEntryV2 {
     name: entry.name,
     seedUrl: entry.url,
     sourceType: entry.type,
-    category: entry.category,
     trustScore: entry.trustScore ?? 50,
     enabled: entry.enabled ?? true,
     discovery: { mode: 'rss', entryUrls: [entry.url], allowAiFallback: false },
@@ -158,7 +153,7 @@ const DISCOVERY_MODES: ManifestDiscoveryMode[] = ['auto', 'rss', 'web'];
 
 // isV2ManifestShape only confirms the top-level { version, sources: [...] } envelope — it says
 // nothing about whether each entry actually has the fields SourceSyncService assumes. Without this
-// check, a malformed entry (missing discovery, an out-of-range trustScore, an invalid category)
+// check, a malformed entry (missing discovery or an out-of-range trustScore)
 // would either throw a cryptic TypeError deep in resolveAndCreate or — worse, for fields
 // CreateSourceDto normally validates via the global ValidationPipe — sail straight through, since
 // this sync path builds the DTO by hand and calls SourcesService.create() directly, never through
@@ -177,9 +172,6 @@ export function validateManifestEntry(entry: ManifestEntryV2): void {
   if (!entry.name || typeof entry.name !== 'string') fail('name is required and must be a string');
   if (!entry.seedUrl || typeof entry.seedUrl !== 'string')
     fail('seedUrl is required and must be a string');
-  if (!Object.values(SourceCategory).includes(entry.category)) {
-    fail(`category "${String(entry.category)}" is not a valid SourceCategory`);
-  }
   if (
     typeof entry.trustScore !== 'number' ||
     !Number.isFinite(entry.trustScore) ||
@@ -199,6 +191,16 @@ export function validateManifestEntry(entry: ManifestEntryV2): void {
   }
   if (entry.sourceType !== undefined && !Object.values(SourceType).includes(entry.sourceType)) {
     fail(`sourceType "${String(entry.sourceType)}" is not a valid SourceType`);
+  }
+  if (entry.role !== undefined && !Object.values(SourceRole).includes(entry.role)) {
+    fail(`role "${String(entry.role)}" is not a valid SourceRole`);
+  }
+  if (
+    entry.preferredDirection !== undefined &&
+    entry.preferredDirection !== null &&
+    !Object.values(SourceDirection).includes(entry.preferredDirection)
+  ) {
+    fail(`preferredDirection "${String(entry.preferredDirection)}" is not a valid SourceDirection`);
   }
 }
 
@@ -281,6 +283,11 @@ export class SourceSyncService {
     summary: SyncSummary,
   ): Promise<void> {
     validateManifestEntry(entry);
+    if (isDisallowedSourcePath(entry.seedUrl)) {
+      throw new BadRequestException(
+        'Legal, agreement, privacy, policy, and cookie pages are not supported as manifest sources',
+      );
+    }
     const matchKey = normalizeUrl(entry.seedUrl);
     const existing = existingByNormalizedUrl.get(matchKey);
 
@@ -300,7 +307,7 @@ export class SourceSyncService {
     summary.candidatesCreated.push(entry.seedKey);
   }
 
-  // Declarative fields (name, category, url) always sync. Operational fields (enabled,
+  // Declarative fields (name, url) always sync. Operational fields (enabled,
   // trustScore) only sync with --force — omitting them from the update DTO entirely (rather than
   // passing them as `undefined`) relies on SourcesService.update's Object.assign(source, dto),
   // which only overwrites keys actually present on `dto`. This is how a re-run leaves an
@@ -312,9 +319,14 @@ export class SourceSyncService {
   ): Promise<void> {
     const updateDto: UpdateSourceDto = {
       name: entry.name,
-      category: entry.category,
       url: entry.seedUrl,
     };
+    const role =
+      entry.role ?? (isOperationalSourceUrl(entry.seedUrl) ? SourceRole.OPERATIONAL : undefined);
+    if (role) updateDto.role = role;
+    if (role === SourceRole.OPERATIONAL) updateDto.eligibleDirections = [SourceDirection.PROTECT];
+    if (entry.preferredDirection !== undefined)
+      updateDto.preferredDirection = entry.preferredDirection;
     if (force) {
       updateDto.enabled = entry.enabled;
       updateDto.trustScore = entry.trustScore;
@@ -344,9 +356,17 @@ export class SourceSyncService {
       name: entry.name,
       url: entry.seedUrl,
       type: entry.sourceType ?? this.sniffFeedType(validation.rawText),
-      category: entry.category,
       enabled: entry.enabled,
       trustScore: entry.trustScore,
+      role:
+        entry.role ?? (isOperationalSourceUrl(entry.seedUrl) ? SourceRole.OPERATIONAL : undefined),
+      preferredDirection: entry.preferredDirection,
+      eligibleDirections:
+        (entry.role ??
+          (isOperationalSourceUrl(entry.seedUrl) ? SourceRole.OPERATIONAL : undefined)) ===
+        SourceRole.OPERATIONAL
+          ? [SourceDirection.PROTECT]
+          : undefined,
     });
     return { ok: true };
   }
@@ -363,9 +383,18 @@ export class SourceSyncService {
         name: entry.name,
         url: entry.seedUrl,
         type: entry.sourceType ?? this.sniffFeedType(feedValidation.rawText),
-        category: entry.category,
         enabled: entry.enabled,
         trustScore: entry.trustScore,
+        role:
+          entry.role ??
+          (isOperationalSourceUrl(entry.seedUrl) ? SourceRole.OPERATIONAL : undefined),
+        preferredDirection: entry.preferredDirection,
+        eligibleDirections:
+          (entry.role ??
+            (isOperationalSourceUrl(entry.seedUrl) ? SourceRole.OPERATIONAL : undefined)) ===
+          SourceRole.OPERATIONAL
+            ? [SourceDirection.PROTECT]
+            : undefined,
       });
       return { ok: true };
     }
@@ -387,9 +416,18 @@ export class SourceSyncService {
         name: entry.name,
         url: entry.seedUrl,
         type: SourceType.WEB,
-        category: entry.category,
         enabled: entry.enabled,
         trustScore: entry.trustScore,
+        role:
+          entry.role ??
+          (isOperationalSourceUrl(entry.seedUrl) ? SourceRole.OPERATIONAL : undefined),
+        preferredDirection: entry.preferredDirection,
+        eligibleDirections:
+          (entry.role ??
+            (isOperationalSourceUrl(entry.seedUrl) ? SourceRole.OPERATIONAL : undefined)) ===
+          SourceRole.OPERATIONAL
+            ? [SourceDirection.PROTECT]
+            : undefined,
         webConfig: {
           entryUrls: entry.discovery.entryUrls?.length
             ? entry.discovery.entryUrls
@@ -424,9 +462,22 @@ export class SourceSyncService {
       seedKey: entry.seedKey,
       proposedConfig: {
         name: entry.name,
-        category: entry.category,
         discoveryMode: entry.discovery.mode,
+        ...(entry.role
+          ? { role: entry.role }
+          : isOperationalSourceUrl(entry.seedUrl)
+            ? { role: SourceRole.OPERATIONAL }
+            : {}),
       },
+      role:
+        entry.role ?? (isOperationalSourceUrl(entry.seedUrl) ? SourceRole.OPERATIONAL : undefined),
+      preferredDirection: entry.preferredDirection,
+      eligibleDirections:
+        (entry.role ??
+          (isOperationalSourceUrl(entry.seedUrl) ? SourceRole.OPERATIONAL : undefined)) ===
+        SourceRole.OPERATIONAL
+          ? [SourceDirection.PROTECT]
+          : undefined,
     };
     const candidate = await this.sourceCandidatesService.create(input);
     await this.sourceCandidateRepo.update(candidate.id, {

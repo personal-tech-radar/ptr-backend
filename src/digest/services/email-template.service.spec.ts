@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { DigestStats } from '../digest.types';
 import { DigestEmailItem, EmailTemplateService } from './email-template.service';
+import { DigestDirection } from '../entities/digest-item.entity';
 
 const longSummary =
   'This article walks through how a mid-sized engineering team migrated their monolithic ' +
@@ -15,7 +16,6 @@ const longSummary =
   'production system toward asynchronous, event-driven communication.';
 
 const item: DigestEmailItem = {
-  position: 1,
   title: 'Migrating to event-driven architecture with Kafka',
   sourceName: 'Engineering Blog',
   shortSummary: longSummary,
@@ -48,6 +48,28 @@ describe('EmailTemplateService', () => {
       expect(html).toContain(item.sourceName);
       expect(html).toContain(item.originalUrl);
     });
+
+    it('renders a prominent purple full-width radar CTA and visible subject heading', () => {
+      const html = service.renderHtml(
+        'Daily Digest / 2026.12.08',
+        'Intro text',
+        [item],
+        undefined,
+        'https://app.example.com/radar',
+      );
+
+      expect(html).toContain('Daily Digest · 2026.12.08');
+      expect(html).not.toContain('<h1');
+      expect(html).toContain('View all on your radar');
+      expect(html).not.toContain('item.position');
+      expect(html).not.toContain('>1.</div>');
+      expect(html).toContain('font-size:18px');
+      expect(html).toContain('display:inline-block');
+      expect(html).not.toContain('width:100%');
+      expect(html).toContain('background:#C87DBB');
+      expect(html).toContain('<footer');
+      expect(html).not.toContain('You receive this because');
+    });
   });
 
   describe('renderText', () => {
@@ -61,33 +83,15 @@ describe('EmailTemplateService', () => {
     });
   });
 
-  describe('whyItMatters rendering', () => {
-    const dailyItem: DigestEmailItem = { ...item, whyItMatters: undefined };
-    const weeklyItem: DigestEmailItem = { ...item, whyItMatters: 'It matters a lot.' };
+  it('never renders whyItMatters in digest cards', () => {
+    const withWhy: DigestEmailItem = { ...item, whyItMatters: 'It matters a lot.' };
 
-    it('omits the whyItMatters block in HTML when not present (daily digest)', () => {
-      const html = service.renderHtml('Subject', 'Intro text', [dailyItem]);
-
-      expect(html).not.toContain('It matters a lot.');
-    });
-
-    it('includes the whyItMatters block in HTML when present (weekly digest)', () => {
-      const html = service.renderHtml('Subject', 'Intro text', [weeklyItem]);
-
-      expect(html).toContain('It matters a lot.');
-    });
-
-    it('omits the whyItMatters line in plain text when not present (daily digest)', () => {
-      const text = service.renderText('Subject', 'Intro text', [dailyItem]);
-
-      expect(text).not.toContain('It matters a lot.');
-    });
-
-    it('includes the whyItMatters line in plain text when present (weekly digest)', () => {
-      const text = service.renderText('Subject', 'Intro text', [weeklyItem]);
-
-      expect(text).toContain('It matters a lot.');
-    });
+    expect(service.renderHtml('Subject', 'Intro text', [withWhy])).not.toContain(
+      'It matters a lot.',
+    );
+    expect(service.renderText('Subject', 'Intro text', [withWhy])).not.toContain(
+      'It matters a lot.',
+    );
   });
 
   describe('footer statistics block', () => {
@@ -106,32 +110,30 @@ describe('EmailTemplateService', () => {
       publicationsIncluded: 4,
       degradedSources: 2,
       disabledSources: 1,
+      candidateSources: 14,
     };
 
     it('renders the feed/web/candidate counts in HTML alongside the existing pipeline stats block', () => {
       const html = service.renderHtml('Subject', 'Intro text', [item], stats);
 
-      // Existing pipeline block (pre-MVP3-phase-5) must still be present, not replaced.
-      expect(html).toContain('12');
-      expect(html).toContain('passed pre-analysis');
-      expect(html).toContain('500');
-
-      // New footer block, sitting alongside it.
-      expect(html).toContain('20');
-      expect(html).toContain('feed active');
-      expect(html).toContain('3');
-      expect(html).toContain('web active');
-      expect(html).toContain('7');
-      expect(html).toContain('candidates pending');
+      expect(html).toContain('23');
+      expect(html).toContain('articles collected');
+      expect(html).toContain('4');
+      expect(html).toContain('articles analyzed');
+      expect(html).toContain('selected for your radar');
+      expect(html).not.toContain('feed active');
+      expect(html).not.toContain('candidates pending');
     });
 
     it('renders the feed/web/candidate counts in the plain-text variant alongside the existing pipeline stats', () => {
       const text = service.renderText('Subject', 'Intro text', [item], stats);
 
-      expect(text).toContain('DB: 500 total articles · 23 active sources');
-      expect(text).toContain(
-        'Sources: 20 feed active · 3 web active · 2 degraded · 1 disabled · 7 candidates pending',
-      );
+      expect(text).toContain('23 active sources');
+      expect(text).toContain('12 articles collected');
+      expect(text).toContain('4 articles analyzed');
+      expect(text).toContain('4 selected for your radar');
+      expect(text).not.toContain('feed active');
+      expect(text).not.toContain('candidates pending');
     });
 
     it('omits the footer block entirely when no stats are provided', () => {
@@ -141,6 +143,39 @@ describe('EmailTemplateService', () => {
       expect(html).not.toContain('candidates pending');
       expect(text).not.toContain('candidates pending');
     });
+  });
+
+  it('keeps the full subject in the document title and puts the cadence/date under the logo', () => {
+    const subject = 'Daily Digest / 2026.12.08 A useful first sentence.';
+    const html = service.renderHtml(subject, 'A useful first sentence.', [item]);
+    const text = service.renderText(subject, 'A useful first sentence.', [item]);
+
+    expect(html).toContain(`<title>${subject}</title>`);
+    expect(html).toContain('Daily Digest · 2026.12.08');
+    expect(html).not.toContain('<h1');
+    expect(text).toContain(
+      'Personal Tech Radar\nDaily Digest · 2026.12.08\n\nA useful first sentence.',
+    );
+    expect(text).not.toContain(subject);
+  });
+
+  it('formats Protect source and technology labels while keeping Discover source identity only', () => {
+    const html = service.renderHtml('Daily Digest / 2026.12.12', 'Intro text', [
+      { ...item, direction: DigestDirection.DISCOVER, affectedTechnology: 'NestJS' },
+      { ...item, direction: DigestDirection.PROTECT, affectedTechnology: 'Express.js' },
+    ]);
+    const text = service.renderText('Daily Digest / 2026.12.12', 'Intro text', [
+      { ...item, direction: DigestDirection.DISCOVER, affectedTechnology: 'NestJS' },
+      { ...item, direction: DigestDirection.PROTECT, affectedTechnology: 'Express.js' },
+    ]);
+
+    expect(html).toContain('Source: Engineering Blog');
+    expect(html).toContain('Technology: Express.js');
+    expect(html).not.toContain('Technology: NestJS');
+    expect(text).toContain('Engineering Blog');
+    expect(text).toContain('Source: Engineering Blog');
+    expect(text).toContain('Technology: Express.js');
+    expect(text).not.toContain('Technology: NestJS');
   });
 
   describe('saveUrl rendering (personal digests)', () => {
@@ -167,30 +202,102 @@ describe('EmailTemplateService', () => {
     });
   });
 
-  describe('digest stream page links', () => {
-    const streamLinks = [
-      { name: 'Security', url: 'https://app.example.com/digest-stream/security-page-id' },
-      { name: 'Industry pulse', url: 'https://app.example.com/digest-stream/industry-page-id' },
-    ];
+  describe('daily direction sections', () => {
+    it('renders Discover and Protect sections with the radar link', () => {
+      const html = service.renderHtml(
+        'Daily Brief',
+        'Intro text',
+        [
+          { ...item, direction: DigestDirection.DISCOVER },
+          { ...item, title: 'Protect article', direction: DigestDirection.PROTECT },
+        ],
+        undefined,
+        'https://app.example.com/radar',
+      );
 
-    it('renders every temporary stream page in HTML', () => {
-      const html = service.renderHtml('Subject', 'Intro text', [item], undefined, streamLinks);
+      expect(html).toContain('Discover');
+      expect(html).toContain('Protect');
+      expect(html).toContain('https://app.example.com/radar');
 
-      expect(html).toContain('Browse by stream');
-      for (const stream of streamLinks) {
-        expect(html).toContain(stream.name);
-        expect(html).toContain(stream.url);
-      }
+      const text = service.renderText(
+        'Daily Brief',
+        'Intro text',
+        [
+          { ...item, direction: DigestDirection.DISCOVER },
+          { ...item, title: 'Protect article', direction: DigestDirection.PROTECT },
+        ],
+        undefined,
+        'https://app.example.com/radar',
+      );
+      expect(text).toContain('Discover');
+      expect(text).toContain('Protect');
     });
 
-    it('renders every temporary stream page in plain text', () => {
-      const text = service.renderText('Subject', 'Intro text', [item], undefined, streamLinks);
+    it('keeps the same portal View all link for weekly direction sections', () => {
+      const portalRadarUrl = 'http://localhost:4300/radar';
+      const html = service.renderHtml(
+        'Weekly Brief',
+        'Intro text',
+        [
+          { ...item, direction: DigestDirection.DISCOVER },
+          { ...item, title: 'Protect article', direction: DigestDirection.PROTECT },
+        ],
+        undefined,
+        portalRadarUrl,
+      );
+      const text = service.renderText(
+        'Weekly Brief',
+        'Intro text',
+        [
+          { ...item, direction: DigestDirection.DISCOVER },
+          { ...item, title: 'Protect article', direction: DigestDirection.PROTECT },
+        ],
+        undefined,
+        portalRadarUrl,
+      );
 
-      expect(text).toContain('Browse by stream');
-      for (const stream of streamLinks) {
-        expect(text).toContain(`${stream.name}: ${stream.url}`);
-      }
+      expect(html).toContain(`href="${portalRadarUrl}"`);
+      expect(html.match(/View all on your radar/g)?.length).toBe(1);
+      expect(text).toContain(`View all: ${portalRadarUrl}`);
+      expect(html).not.toContain('http://localhost:3300/radar');
+      expect(text).not.toContain('http://localhost:3300/radar');
+      expect(`${html}\n${text}`).not.toMatch(/\b(?:Explore|Learn|Watch|Legacy)\b/);
     });
+  });
+
+  it('renders Protect editorial fields with readable technology and semantic evidence/action lists', () => {
+    const protectItem: DigestEmailItem = {
+      ...item,
+      title: 'Original feed title',
+      displayHeadline: 'ExpressJS vulnerability requires an upgrade',
+      affectedTechnology: 'Express.js',
+      direction: DigestDirection.PROTECT,
+      protectContent: {
+        summary: 'The issue may allow remote code execution.',
+        evidence: ['Remote code execution is described in the source.'],
+        actions: ['Upgrade Express.js and rotate credentials.'],
+      },
+    };
+
+    const html = service.renderHtml('Daily Digest / 2026.12.12', 'Intro text', [protectItem]);
+    const text = service.renderText('Daily Digest / 2026.12.12', 'Intro text', [protectItem]);
+
+    expect(html).toContain(protectItem.displayHeadline);
+    expect(html).toContain('Technology: Express.js');
+    expect(html).toContain(protectItem.protectContent.summary);
+    expect(html).not.toContain(protectItem.shortSummary);
+    expect(html).not.toContain('Protect</strong><p');
+    expect(html).toContain('<ul');
+    expect(html).toContain(
+      '<li style="margin:4px 0;">Remote code execution is described in the source.</li>',
+    );
+    expect(html).toContain('<strong>What to do</strong>');
+    expect(text).toContain('Technology: Express.js');
+    expect(text).toContain('Protect: The issue may allow remote code execution.');
+    expect(text).not.toContain(protectItem.shortSummary);
+    expect(text).toContain('Evidence: Remote code execution is described in the source.');
+    expect(text).toContain('Action: Upgrade Express.js and rotate credentials.');
+    expect(text).not.toContain('Original feed title');
   });
 
   describe('feedback buttons (dropped for personal digests)', () => {

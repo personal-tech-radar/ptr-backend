@@ -16,7 +16,6 @@ import { OnboardingCompletedGuard } from '../guards/onboarding-completed.guard';
 import { FeedCacheService } from '../services/feed-cache.service';
 import { FeedQueryService } from '../services/feed-query.service';
 import { PersonalFeedStatisticsService } from '../services/personal-feed-statistics.service';
-import { ContentStreamQueryService } from '../../taxonomy/services/content-stream-query.service';
 import { PipelineStatisticsDto } from '../../public-feed/dto/pipeline-statistics.dto';
 
 @ApiTags('Feed')
@@ -29,7 +28,6 @@ export class FeedController {
   constructor(
     private readonly feedQueryService: FeedQueryService,
     private readonly feedCacheService: FeedCacheService,
-    private readonly contentStreamQueryService: ContentStreamQueryService,
     private readonly personalFeedStatisticsService: PersonalFeedStatisticsService,
   ) {}
 
@@ -41,7 +39,11 @@ export class FeedController {
   })
   @ApiResponse({ status: 200, type: PipelineStatisticsDto })
   @ApiResponse({ status: 401, type: ErrorResponseDto })
-  @ApiResponse({ status: 403, type: ErrorResponseDto, description: 'Email unverified or onboarding incomplete' })
+  @ApiResponse({
+    status: 403,
+    type: ErrorResponseDto,
+    description: 'Email unverified or onboarding incomplete',
+  })
   async getStatistics(
     @CurrentUser() user: CurrentUserPayload,
     @Query() query: QueryFeedDto,
@@ -53,7 +55,7 @@ export class FeedController {
   @ApiOperation({
     summary: "Get the current user's personalized feed",
     description:
-      'Returns globally analyzed articles eligible for the user’s selected streams, scored by the shared deterministic personalization service and grouped by local calendar day. Supports stream, taxonomy, source, date, and saved filters; onboarding and email verification must both be complete.',
+      'Returns globally analyzed articles in a flat, personalized feed grouped by local calendar day. Supports taxonomy, source, date, and saved filters; onboarding and email verification must both be complete.',
   })
   @ApiResponse({ status: 200, type: FeedResponseDto })
   @ApiResponse({ status: 400, type: ErrorResponseDto })
@@ -76,18 +78,11 @@ export class FeedController {
     // local midnight in the user's timezone, be served up to FEED_CACHE_TTL_SECONDS stale across
     // that day boundary — bounded and self-healing via the existing TTL.
     const days = query.days ?? 7;
-    const selectedStreams = await this.contentStreamQueryService.findSelectedByUser(user.id);
-    const effectiveStreamIds = query.stream?.length
-      ? selectedStreams
-          .filter((stream) => query.stream?.includes(stream.key))
-          .map((stream) => stream.id)
-      : selectedStreams.map((stream) => stream.id);
     const cacheKey = await this.feedCacheService.buildVersionedKey(
       user.id,
       query,
       query.beforeDate ?? 'today',
       days,
-      effectiveStreamIds,
     );
 
     const cached = await this.feedCacheService.get(cacheKey);

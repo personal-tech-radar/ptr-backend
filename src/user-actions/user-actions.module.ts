@@ -15,6 +15,7 @@ import { PermanentArticleActionController } from './controllers/permanent-articl
 import { PermanentArticleActionService } from './services/permanent-article-action.service';
 import { PersonalArticleLinkService } from './services/personal-article-link.service';
 import { SavedArticleService } from './services/saved-article.service';
+import { FeedCacheModule } from '../feed/feed-cache.module';
 
 @Module({
   imports: [
@@ -28,6 +29,8 @@ import { SavedArticleService } from './services/saved-article.service';
     ArticlesModule,
     UsersModule,
     SourcesModule,
+    // Provides the user-scoped feed-cache invalidation used after removing a saved article.
+    FeedCacheModule,
   ],
   controllers: [
     SavedArticlesController,

@@ -54,18 +54,12 @@ export class UserCommandService {
   async updateProfile(id: string, dto: UpdateProfileDto): Promise<User> {
     const user = await this.getOrFail(id);
 
-    const feedAffectingChange =
-      (dto.timezone !== undefined && dto.timezone !== user.timezone) ||
-      (dto.level !== undefined && dto.level !== user.level);
+    const feedAffectingChange = dto.timezone !== undefined && dto.timezone !== user.timezone;
     const profileChanged =
       (dto.displayName !== undefined && dto.displayName !== user.displayName) ||
       (dto.timezone !== undefined && dto.timezone !== user.timezone) ||
       (dto.githubUrl !== undefined && dto.githubUrl !== user.githubUrl) ||
-      (dto.level !== undefined && dto.level !== user.level) ||
-      (dto.dailyDigestEnabled !== undefined &&
-        dto.dailyDigestEnabled !== user.dailyDigestEnabled) ||
-      (dto.weeklyDigestEnabled !== undefined &&
-        dto.weeklyDigestEnabled !== user.weeklyDigestEnabled);
+      false;
 
     if (!profileChanged) {
       return user;
@@ -74,13 +68,6 @@ export class UserCommandService {
     if (dto.displayName !== undefined) user.displayName = dto.displayName;
     if (dto.timezone !== undefined) user.timezone = dto.timezone;
     if (dto.githubUrl !== undefined) user.githubUrl = dto.githubUrl;
-    if (dto.level !== undefined) user.level = dto.level;
-    if (dto.dailyDigestEnabled !== undefined) {
-      user.dailyDigestEnabled = dto.dailyDigestEnabled;
-    }
-    if (dto.weeklyDigestEnabled !== undefined) {
-      user.weeklyDigestEnabled = dto.weeklyDigestEnabled;
-    }
 
     const saved = await this.userRepo.save(user);
     this.logger.info('User profile updated', { id: saved.id });

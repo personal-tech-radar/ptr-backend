@@ -7,14 +7,14 @@ import {
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm';
-import { SourceType } from './source.entity';
+import { SourceDirection, SourceRole, SourceType } from './source.entity';
 import { Source } from './source.entity';
 import { User } from '../../users/entities/user.entity';
 import { TechnologyInterest } from '../../taxonomy/entities/technology-interest.entity';
-import { ContentStream } from '../../taxonomy/entities/content-stream.entity';
 
 export enum SourceCandidateStatus {
   PENDING = 'pending',
+  VERIFIED = 'verified',
   REJECTED = 'rejected',
   ACTIVE = 'active',
 }
@@ -33,9 +33,9 @@ export enum SourceCandidateRejectionCode {
   NO_PUBLICATIONS = 'no_publications',
   EXTRACTION_FAILED = 'extraction_failed',
   TAXONOMY_MISMATCH = 'taxonomy_mismatch',
-  STREAM_MISMATCH = 'stream_mismatch',
   DUPLICATE = 'duplicate',
   PROCESSING_FAILED = 'processing_failed',
+  INVALID_ENTRY_POINT = 'invalid_entry_point',
 }
 
 export enum SourceCandidateDetectedType {
@@ -75,18 +75,20 @@ export class SourceCandidate {
   @JoinColumn({ name: 'technologyInterestId' })
   technologyInterest: TechnologyInterest | null;
 
-  @Column({ type: 'uuid', nullable: true, default: null })
-  contentStreamId: string | null;
-
-  @ManyToOne(() => ContentStream, { onDelete: 'SET NULL', nullable: true })
-  @JoinColumn({ name: 'contentStreamId' })
-  contentStream: ContentStream | null;
-
   @Column({ type: 'varchar', nullable: true, default: null })
   proposedName: string | null;
 
   @Column({ type: 'enum', enum: SourceType, nullable: true, default: null })
   expectedSourceType: SourceType | null;
+
+  @Column({ type: 'enum', enum: SourceRole, default: SourceRole.EDITORIAL })
+  role: SourceRole;
+
+  @Column({ type: 'jsonb', default: () => '\'["discover","protect"]\'' })
+  eligibleDirections: SourceDirection[];
+
+  @Column({ type: 'enum', enum: SourceDirection, nullable: true, default: null })
+  preferredDirection: SourceDirection | null;
 
   @Column({ type: 'text', nullable: true, default: null })
   relevanceReason: string | null;

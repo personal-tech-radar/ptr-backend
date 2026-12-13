@@ -57,7 +57,6 @@ describe('PlaywrightFetchProcessor', () => {
     processor = new PlaywrightFetchProcessor(
       mockSourcesService as any,
       mockWebSourceFetcherService as any,
-      { incrementStreams: jest.fn() } as any,
     );
   });
 

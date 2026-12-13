@@ -4,9 +4,11 @@ import { LoggingService } from '../../common/logging/logging.service';
 import { HttpService } from '../../common/http/http.service';
 import { normalizeUrl } from '../../common/util/url-normalize.util';
 import { ArticleStatus } from '../../articles/entities/article.entity';
+import { getArticleSkipReason } from '../../articles/article-date-policy';
 import { ArticlesService } from '../../articles/services/articles.service';
 import {
   ContentExtractionService,
+  hasTrustedPublicationDate,
   ExtractionMethod,
   toContentExtractionMethod,
   toWebExtractionMethod,
@@ -25,7 +27,6 @@ type SourceWithWebConfig = Source & { webConfig?: WebSourceConfig };
 
 const TITLE_DUPLICATE_WINDOW_DAYS = 7;
 const SUMMARY_PREVIEW_LENGTH = 500;
-const ANALYSIS_CUTOFF_HOURS = 78;
 
 /**
  * Fetches and ingests articles for a `Source` of type `web`. Tries the stored
@@ -48,11 +49,7 @@ export class WebSourceFetcherService {
     private readonly queueService: QueueService,
   ) {}
 
-  async fetchSource(
-    source: SourceWithWebConfig,
-    streamIds: string[] = [],
-    attemptId?: string,
-  ): Promise<number | null> {
+  async fetchSource(source: SourceWithWebConfig, attemptId?: string): Promise<number | null> {
     const config = source.webConfig;
     if (!config) {
       this.logger.error('Web source has no WebSourceConfig, skipping', null, {
@@ -66,7 +63,7 @@ export class WebSourceFetcherService {
 
     if (!result.success) {
       if (result.browserFallbackAvailable && isPlaywrightEnabled()) {
-        await this.queueService.addBrowserFetchSourceJob(source.id, streamIds, attemptId);
+        await this.queueService.addBrowserFetchSourceJob(source.id, attemptId);
         this.logger.info(
           'Deterministic discovery exhausted; queued isolated browser fallback fetch',
           { sourceId: source.id, name: source.name },
@@ -150,14 +147,12 @@ export class WebSourceFetcherService {
     }
 
     let newCount = 0;
-    for (const articleUrl of result.entryUrls) {
+    const eligibleEntryUrls = result.entryUrls.filter((url) =>
+      this.isAllowedArticleUrl(url, source.url, config),
+    );
+    for (const articleUrl of eligibleEntryUrls) {
       try {
-        const created = await this.tryIngestArticle(
-          source,
-          config,
-          articleUrl,
-          result.entryDates?.[articleUrl],
-        );
+        const created = await this.tryIngestArticle(source, config, articleUrl);
         if (created) newCount++;
       } catch (err) {
         this.logger.error(`Failed to process web article from ${source.name}`, err, {
@@ -174,11 +169,53 @@ export class WebSourceFetcherService {
     return newCount;
   }
 
+  private isAllowedArticleUrl(url: string, sourceUrl: string, config: WebSourceConfig): boolean {
+    let pathname: string;
+    try {
+      const article = new URL(url);
+      const source = new URL(sourceUrl);
+      if (!this.isSamePublicationHost(article, source)) {
+        return false;
+      }
+      pathname = article.pathname;
+    } catch {
+      return false;
+    }
+    const excluded = config.excludedPathPatterns?.filter(Boolean) ?? [];
+    const allowed = config.allowedPathPatterns?.filter(Boolean) ?? [];
+    if (excluded.some((pattern) => this.matchesPathPattern(pathname, pattern))) return false;
+    return (
+      allowed.length === 0 || allowed.some((pattern) => this.matchesPathPattern(pathname, pattern))
+    );
+  }
+
+  private isSamePublicationHost(article: URL, source: URL): boolean {
+    if (article.hostname.toLowerCase() !== source.hostname.toLowerCase()) return false;
+
+    const defaultPort = (protocol: string): string =>
+      protocol === 'https:' ? '443' : protocol === 'http:' ? '80' : '';
+    const articlePort = article.port || defaultPort(article.protocol);
+    const sourcePort = source.port || defaultPort(source.protocol);
+    if (article.protocol === source.protocol) return articlePort === sourcePort;
+
+    // A canonical source may be stored as HTTP while the publication upgrades article links to
+    // HTTPS. Allow only the standard-port upgrade; never relax the host/port boundary.
+    return (
+      source.protocol === 'http:' &&
+      article.protocol === 'https:' &&
+      (articlePort === sourcePort || (sourcePort === '80' && articlePort === '443'))
+    );
+  }
+
+  private matchesPathPattern(pathname: string, pattern: string): boolean {
+    const escaped = pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*');
+    return new RegExp(`^${escaped}$`, 'i').test(pathname);
+  }
+
   private async tryIngestArticle(
     source: Source,
     config: WebSourceConfig,
     articleUrl: string,
-    sitemapLastmod?: string,
   ): Promise<boolean> {
     const normalizedUrl = normalizeUrl(articleUrl);
     const urlHash = createHash('sha256').update(normalizedUrl).digest('hex');
@@ -206,6 +243,7 @@ export class WebSourceFetcherService {
     ) {
       this.logger.error('Web article extraction failed across the full ladder, skipping', null, {
         url: normalizedUrl,
+        reason: extraction.reason ?? 'unknown',
       });
       return false;
     }
@@ -216,8 +254,17 @@ export class WebSourceFetcherService {
       titleHash,
       TITLE_DUPLICATE_WINDOW_DAYS,
     );
-    const status = titleDuplicate ? ArticleStatus.DUPLICATE : ArticleStatus.NEW;
-    const publishedAt = this.resolvePublishedAt(sitemapLastmod, extraction.publishedAt);
+    // Sitemap lastmod describes a page change, not publication. It is never an article
+    // publication-date signal; unknown publication dates remain null.
+    const publishedAt = hasTrustedPublicationDate(extraction)
+      ? this.parseDate(extraction.publishedAt)
+      : null;
+    const skipReason = getArticleSkipReason(publishedAt);
+    const status = titleDuplicate
+      ? ArticleStatus.DUPLICATE
+      : skipReason
+        ? ArticleStatus.SKIPPED
+        : ArticleStatus.NEW;
 
     const article = await this.articlesService.create({
       sourceId: source.id,
@@ -228,6 +275,7 @@ export class WebSourceFetcherService {
       rawContent: extraction.content,
       summaryFromFeed: extraction.textContent?.slice(0, SUMMARY_PREVIEW_LENGTH) ?? null,
       publishedAt,
+      skipReason: titleDuplicate ? null : skipReason,
       status,
       contentExtractionMethod: toContentExtractionMethod(extraction.method),
       contentExtractionConfig: { method: extraction.method },
@@ -236,18 +284,12 @@ export class WebSourceFetcherService {
 
     await this.persistExtractionMethodIfChanged(source.id, config, extraction.method);
 
-    const cutoff = new Date(Date.now() - ANALYSIS_CUTOFF_HOURS * 60 * 60 * 1000);
-    if (status === ArticleStatus.NEW && publishedAt && publishedAt >= cutoff) {
+    if (status === ArticleStatus.NEW) {
       await this.articlesService.updateStatus(article.id, ArticleStatus.PENDING_ANALYSIS);
       await this.queueService.addAnalyzeArticleJob(article.id);
     }
 
     return true;
-  }
-
-  // Prefer sitemap dates, then structured-data dates; unknown dates remain null and are not queued.
-  private resolvePublishedAt(sitemapLastmod?: string, extractedDate?: string | null): Date | null {
-    return this.parseDate(sitemapLastmod) ?? this.parseDate(extractedDate);
   }
 
   private parseDate(value?: string | null): Date | null {

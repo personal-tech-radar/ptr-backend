@@ -8,6 +8,7 @@ describe('SourceCandidatesQueryService', () => {
   const validId = '123e4567-e89b-12d3-a456-426614174000';
 
   const mockQueryBuilder = {
+    leftJoinAndSelect: jest.fn().mockReturnThis(),
     andWhere: jest.fn().mockReturnThis(),
     orderBy: jest.fn().mockReturnThis(),
     skip: jest.fn().mockReturnThis(),

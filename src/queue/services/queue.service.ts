@@ -1,7 +1,20 @@
 import { InjectQueue } from '@nestjs/bullmq';
 import { Injectable } from '@nestjs/common';
-import { Queue } from 'bullmq';
+import { InjectDataSource } from '@nestjs/typeorm';
+import { Job, JobType, Queue } from 'bullmq';
+import { DataSource } from 'typeorm';
 import { DigestType } from '../../digest/entities/digest.entity';
+import {
+  ADMIN_JOB_STATES,
+  AdminJobDto,
+  AdminJobsResponseDto,
+  AdminJobsSummaryDto,
+  AdminQueueName,
+} from '../dto/admin-jobs.dto';
+import {
+  TaxonomySourceDiscoveryRequest,
+  TaxonomySourceDiscoveryStatus,
+} from '../../taxonomy/entities/taxonomy-source-discovery-request.entity';
 
 export const QUEUE_FEED_FETCH = 'feed-fetch';
 export const QUEUE_ARTICLE_ANALYSIS = 'article-analysis';
@@ -45,17 +58,17 @@ export class QueueService {
     private readonly webSourceBrowserFetchQueue: Queue,
     @InjectQueue(QUEUE_TAXONOMY_SOURCE_DISCOVERY)
     private readonly taxonomySourceDiscoveryQueue: Queue,
+    @InjectDataSource() private readonly dataSource: DataSource,
   ) {}
 
   async addFetchSourceJob(
     sourceId: string,
-    streamIds: string[] = [],
     priority = 4,
     bucket = Math.floor(Date.now() / 300_000),
   ): Promise<void> {
     await this.feedFetchQueue.add(
       'fetch-source',
-      { sourceId, streamIds },
+      { sourceId },
       { jobId: `source-${sourceId}-${bucket}`, priority },
     );
   }
@@ -126,14 +139,10 @@ export class QueueService {
     await this.digestQueue.add('send-personal-digest', { userId, type, periodKey }, { jobId });
   }
 
-  async addBrowserFetchSourceJob(
-    sourceId: string,
-    streamIds: string[] = [],
-    attemptId?: string,
-  ): Promise<void> {
+  async addBrowserFetchSourceJob(sourceId: string, attemptId?: string): Promise<void> {
     await this.webSourceBrowserFetchQueue.add(
       'browser-fetch-source',
-      { sourceId, streamIds, attemptId },
+      { sourceId, attemptId },
       {
         jobId: `browser-source-${sourceId}-${Math.floor(Date.now() / 300_000)}`,
       },
@@ -207,11 +216,14 @@ export class QueueService {
   }
 
   async addResendDigestJob(digestId: string): Promise<void> {
-    await this.digestQueue.add(
-      'resend-digest',
-      { digestId },
-      { jobId: `resend-${digestId}-${Date.now()}` },
-    );
+    const jobId = `resend-${digestId}`;
+    const retained = await this.digestQueue.getJob(jobId);
+    if (retained) {
+      const state = await retained.getState();
+      if (!['completed', 'failed'].includes(state)) return;
+      await retained.remove();
+    }
+    await this.digestQueue.add('resend-digest', { digestId }, { jobId });
   }
 
   async listFailedJobs(queueName?: string, page = 1, limit = 20) {
@@ -223,7 +235,7 @@ export class QueueService {
         queues.map(async ([name, queue]) =>
           (await queue.getFailed(start, end)).map((job) => ({
             queue: name,
-            id: job.id,
+            id: String(job.id),
             name: job.name,
             failedReason: job.failedReason,
             attemptsMade: job.attemptsMade,
@@ -235,6 +247,67 @@ export class QueueService {
     return { data, meta: { page, limit, total: data.length, totalPages: data.length ? page : 0 } };
   }
 
+  async listJobs(
+    queueName?: AdminQueueName,
+    state?: (typeof ADMIN_JOB_STATES)[number],
+    page = 1,
+    limit = 20,
+  ): Promise<AdminJobsResponseDto> {
+    const safePage = Math.max(1, page);
+    const safeLimit = Math.min(100, Math.max(1, limit));
+    const states = state ? [state] : [...ADMIN_JOB_STATES];
+    const entries = this.queueEntries().filter(([name]) => !queueName || name === queueName);
+    const jobs = (
+      await Promise.all(
+        entries.map(async ([queue, bullQueue]) => {
+          const records = await bullQueue.getJobs(states as JobType[], 0, -1);
+          return Promise.all(records.map((job) => this.toAdminJob(queue, job)));
+        }),
+      )
+    )
+      .flat()
+      .sort((a, b) => b.timestamp - a.timestamp || a.id.localeCompare(b.id));
+    const start = (safePage - 1) * safeLimit;
+    return {
+      data: jobs.slice(start, start + safeLimit),
+      meta: {
+        page: safePage,
+        limit: safeLimit,
+        total: jobs.length,
+        totalPages: jobs.length ? Math.ceil(jobs.length / safeLimit) : 0,
+      },
+    };
+  }
+
+  async getJob(queueName: string, jobId: string): Promise<AdminJobDto | null> {
+    const queue = this.queueEntries().find(([name]) => name === queueName)?.[1];
+    if (!queue) return null;
+    const job = await queue.getJob(jobId);
+    return job ? this.toAdminJob(queueName as AdminQueueName, job) : null;
+  }
+
+  async summarizeQueues(): Promise<AdminJobsSummaryDto> {
+    const entries = this.queueEntries();
+    const results = await Promise.all(
+      entries.map(
+        async ([name, queue]) =>
+          [
+            name,
+            await queue.getJobCounts(
+              'waiting',
+              'active',
+              'completed',
+              'failed',
+              'delayed',
+              'paused',
+              'prioritized',
+            ),
+          ] as const,
+      ),
+    );
+    return Object.fromEntries(results) as unknown as AdminJobsSummaryDto;
+  }
+
   async cancelPendingJob(queueName: string, jobId: string): Promise<boolean> {
     const queue = this.queueEntries().find(([name]) => name === queueName)?.[1];
     if (!queue) return false;
@@ -243,7 +316,68 @@ export class QueueService {
     const state = await job.getState();
     if (!['waiting', 'delayed', 'paused', 'prioritized'].includes(state)) return false;
     await job.remove();
+    const jobData: unknown = job.data;
+    const technologyInterestId =
+      typeof jobData === 'object' && jobData !== null && 'technologyInterestId' in jobData
+        ? jobData.technologyInterestId
+        : undefined;
+    if (
+      queueName === QUEUE_TAXONOMY_SOURCE_DISCOVERY &&
+      job.name === 'discover-taxonomy-sources' &&
+      typeof technologyInterestId === 'string'
+    ) {
+      await this.dataSource.transaction(async (manager) => {
+        const request = await manager.findOne(TaxonomySourceDiscoveryRequest, {
+          where: { technologyInterestId },
+          lock: { mode: 'pessimistic_write' },
+        });
+        if (request?.status === TaxonomySourceDiscoveryStatus.QUEUED) {
+          // Preserve lastScheduledAt so automatic discovery still observes its cooldown.
+          request.status = TaxonomySourceDiscoveryStatus.FAILED;
+          request.failedAt = new Date();
+          request.lastError = 'Cancelled by administrator';
+          await manager.save(TaxonomySourceDiscoveryRequest, request);
+        }
+      });
+    }
     return true;
+  }
+
+  private async toAdminJob(queue: string, job: Job): Promise<AdminJobDto> {
+    const data = job.data as unknown as Record<string, unknown>;
+    const reference = Object.entries({
+      source: data.sourceId,
+      article: data.articleId,
+      candidate: data.candidateId,
+      taxonomy: data.technologyInterestId,
+      digest: data.digestId,
+      user: data.userId,
+    }).find(([, id]) => typeof id === 'string');
+    const state = await job.getState();
+    const attemptErrors = Array.isArray(job.stacktrace)
+      ? job.stacktrace.filter((entry): entry is string => typeof entry === 'string')
+      : [];
+    return {
+      queue: queue as AdminQueueName,
+      id: String(job.id),
+      type: job.name,
+      name: job.name,
+      state: state as AdminJobDto['state'],
+      timestamp: job.timestamp,
+      processedOn: job.processedOn ?? null,
+      finishedOn: job.finishedOn ?? null,
+      attemptsMade: job.attemptsMade,
+      attempts: job.opts.attempts ?? 1,
+      // A retry that eventually completes is a success; stacktrace remains available as diagnostics.
+      failedReason: state === 'completed' ? null : (job.failedReason ?? null),
+      attemptErrors,
+      reference: reference
+        ? {
+            type: reference[0] as NonNullable<AdminJobDto['reference']>['type'],
+            id: reference[1] as string,
+          }
+        : null,
+    };
   }
 
   private queueEntries(): Array<[string, Queue]> {

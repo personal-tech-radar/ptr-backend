@@ -1,8 +1,17 @@
 import { BadRequestException } from '@nestjs/common';
+import { fetchAndValidateFeed } from '../../common/util/feed-validator.util';
 import { SourcesService } from './sources.service';
 import { CreateSourceDto } from '../dto/create-source.dto';
-import { SourceCategory, SourceType } from '../entities/source.entity';
+import { SourceMaturity, SourceStatus, SourceType } from '../entities/source.entity';
 import { WebDiscoveryMethod } from '../entities/web-source-config.entity';
+
+jest.mock('../../common/util/feed-validator.util', () => ({
+  fetchAndValidateFeed: jest.fn(),
+}));
+
+const mockFetchAndValidateFeed = fetchAndValidateFeed as jest.MockedFunction<
+  typeof fetchAndValidateFeed
+>;
 
 describe('SourcesService', () => {
   let service: SourcesService;
@@ -18,6 +27,8 @@ describe('SourcesService', () => {
 
   const mockSourceRepo = {
     findOne: jest.fn(),
+    create: jest.fn((value: unknown) => value),
+    save: jest.fn((value) => Promise.resolve({ id: 'generated-id', ...(value as object) })),
     createQueryBuilder: jest.fn(() => mockQueryBuilder),
   };
   const mockWebSourceConfigRepo = {
@@ -25,11 +36,24 @@ describe('SourcesService', () => {
     find: jest.fn().mockResolvedValue([]),
   };
   const mockSourceCoverageRepo = { find: jest.fn().mockResolvedValue([]) };
+  const mockPromotionEvidenceRepo = {
+    createQueryBuilder: jest.fn(() => ({
+      select: jest.fn().mockReturnThis(),
+      addSelect: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      groupBy: jest.fn().mockReturnThis(),
+      getRawMany: jest.fn().mockResolvedValue([]),
+    })),
+  };
   const mockSourceDiscoveryService = {
     discoverEntryPoints: jest.fn(),
   };
   const mockSourceStructureAiService = {
     suggestAndValidate: jest.fn(),
+  };
+  const mockSourceIdentityService = {
+    findEquivalent: jest.fn(),
+    resolveOrCreate: jest.fn(),
   };
   const mockManager = {
     create: jest.fn((_entity: unknown, data: unknown) => data),
@@ -45,13 +69,17 @@ describe('SourcesService', () => {
     name: 'Example Blog',
     url: 'https://example.com',
     type: SourceType.WEB,
-    category: SourceCategory.ENGINEERING_DEEP_DIVES,
   };
 
   beforeEach(() => {
     jest.clearAllMocks();
     mockSourceRepo.findOne.mockResolvedValue(null);
+    mockSourceRepo.save.mockImplementation((value) =>
+      Promise.resolve({ id: 'generated-id', ...(value as object) }),
+    );
     mockWebSourceConfigRepo.find.mockResolvedValue([]);
+    mockFetchAndValidateFeed.mockResolvedValue({ ok: true, rawText: '<rss></rss>' });
+    mockSourceIdentityService.findEquivalent.mockResolvedValue(null);
 
     mockSourceStructureAiService.suggestAndValidate.mockResolvedValue(null);
 
@@ -62,9 +90,10 @@ describe('SourcesService', () => {
       {} as any,
       {} as any,
       mockSourceCoverageRepo as any,
+      mockPromotionEvidenceRepo as any,
       mockSourceDiscoveryService as any,
       mockSourceStructureAiService as any,
-      {} as any,
+      mockSourceIdentityService as any,
       {} as any,
       {} as any,
       mockDataSource as any,
@@ -145,6 +174,72 @@ describe('SourcesService', () => {
     });
   });
 
+  describe('admin feed source policy', () => {
+    const githubReleaseDto = {
+      name: 'NestJS Releases',
+      url: 'https://github.com/nestjs/nest/releases.atom',
+      type: SourceType.ATOM,
+    } as CreateSourceDto;
+
+    it.each(['create', 'createOrReuse'] as const)(
+      '%s rejects GitHub Release URLs before lookup or fetch',
+      async (method) => {
+        await expect(service[method](githubReleaseDto)).rejects.toThrow(
+          'GitHub Releases are not supported as sources',
+        );
+        expect(mockFetchAndValidateFeed).not.toHaveBeenCalled();
+        expect(mockSourceRepo.findOne).not.toHaveBeenCalled();
+        expect(mockSourceIdentityService.findEquivalent).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each(['create', 'createOrReuse'] as const)(
+      '%s rejects legal and policy page URLs before lookup or fetch',
+      async (method) => {
+        const dto = {
+          name: 'Terms page',
+          url: 'https://example.com/terms-of-service',
+          type: SourceType.WEB,
+        } as CreateSourceDto;
+
+        await expect(service[method](dto)).rejects.toThrow(
+          'Legal and policy pages are not supported as sources',
+        );
+        expect(mockSourceRepo.findOne).not.toHaveBeenCalled();
+        expect(mockSourceIdentityService.findEquivalent).not.toHaveBeenCalled();
+        expect(mockSourceDiscoveryService.discoverEntryPoints).not.toHaveBeenCalled();
+        expect(mockDataSource.transaction).not.toHaveBeenCalled();
+      },
+    );
+
+    it('rejects GitHub Release URLs during retry validation before fetching', async () => {
+      mockSourceRepo.findOne.mockResolvedValue({
+        id: 'source-1',
+        url: githubReleaseDto.url,
+        type: SourceType.ATOM,
+      });
+
+      await expect(service.retryValidation('source-1')).rejects.toThrow(
+        'GitHub Releases are not supported as sources',
+      );
+      expect(mockFetchAndValidateFeed).not.toHaveBeenCalled();
+    });
+
+    it.each([SourceType.RSS, SourceType.ATOM])('accepts %s feeds', async (type) => {
+      const dto = {
+        ...githubReleaseDto,
+        name: `${type} feed`,
+        url: `https://example.com/${type}.xml`,
+        type,
+      };
+
+      const result = await service.create(dto);
+
+      expect(result).toMatchObject({ id: 'generated-id', url: dto.url, type });
+      expect(mockFetchAndValidateFeed).toHaveBeenCalledWith(dto.url);
+    });
+  });
+
   describe('updateWebSourceConfigRecipe', () => {
     it('updates the recipe fields and bumps lastValidatedAt', async () => {
       await service.updateWebSourceConfigRecipe('source-1', {
@@ -181,20 +276,16 @@ describe('SourcesService', () => {
       ]);
     });
 
-    it('applies type, category, and enabled filters', async () => {
+    it('applies type and enabled filters', async () => {
       mockQueryBuilder.getManyAndCount.mockResolvedValue([[], 0]);
 
       await service.findAll({
         type: SourceType.RSS,
-        category: SourceCategory.AI_ENGINEERING,
         enabled: true,
       });
 
       expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith('source.type = :type', {
         type: SourceType.RSS,
-      });
-      expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith('source.category = :category', {
-        category: SourceCategory.AI_ENGINEERING,
       });
       expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith('source.enabled = :enabled', {
         enabled: true,
@@ -241,6 +332,40 @@ describe('SourcesService', () => {
       expect(mockQueryBuilder.skip).toHaveBeenCalledWith(20);
       expect(mockQueryBuilder.take).toHaveBeenCalledWith(10);
       expect(result.meta).toEqual({ total: 45, page: 3, limit: 10, totalPages: 5 });
+    });
+  });
+
+  describe('findOne', () => {
+    it('returns source detail with separate maturity, health, and capped promotion progress', async () => {
+      const source = {
+        id: 'source-1',
+        type: SourceType.RSS,
+        maturity: SourceMaturity.CANDIDATE,
+        status: SourceStatus.DEGRADED,
+        consecutiveFailures: 3,
+      };
+      mockSourceRepo.findOne.mockResolvedValue(source);
+      mockSourceCoverageRepo.find.mockResolvedValue([]);
+      const evidenceQueryBuilder = mockPromotionEvidenceRepo.createQueryBuilder();
+      evidenceQueryBuilder.getRawMany.mockResolvedValue([{ sourceId: 'source-1', count: '5' }]);
+      mockPromotionEvidenceRepo.createQueryBuilder.mockReturnValue(evidenceQueryBuilder);
+
+      const result = await service.findOne('source-1');
+
+      expect(result).toMatchObject({
+        id: 'source-1',
+        maturity: SourceMaturity.CANDIDATE,
+        status: SourceStatus.DEGRADED,
+        consecutiveFailures: 3,
+        promotionEvidenceCount: 5,
+        promotionProgress: 3,
+      });
+    });
+
+    it('throws 404 when the source does not exist', async () => {
+      await expect(service.findOne('missing-source')).rejects.toThrow(
+        'Source missing-source not found',
+      );
     });
   });
 });

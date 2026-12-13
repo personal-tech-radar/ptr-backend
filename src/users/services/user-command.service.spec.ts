@@ -116,24 +116,7 @@ describe('UserCommandService', () => {
       expect(result.timezone).toBe('UTC');
     });
 
-    it('updates the level', async () => {
-      const existing = {
-        id: validId,
-        displayName: 'Old Name',
-        timezone: 'UTC',
-        githubUrl: null,
-        level: UserLevel.JUNIOR,
-      };
-      mockUserRepo.findOne.mockResolvedValue(existing);
-
-      const result = await service.updateProfile(validId, { level: UserLevel.SENIOR });
-
-      expect(result.level).toBe('senior');
-      expect(result.displayName).toBe('Old Name');
-      expect(mockFeedCacheInvalidationService.invalidateForUser).toHaveBeenCalledWith(validId);
-    });
-
-    it('updates digest flags without invalidating the feed cache', async () => {
+    it('ignores retired level and digest preference fields', async () => {
       mockUserRepo.findOne.mockResolvedValue({
         id: validId,
         displayName: 'Old Name',
@@ -146,8 +129,8 @@ describe('UserCommandService', () => {
         weeklyDigestEnabled: true,
       });
 
-      expect(result.dailyDigestEnabled).toBe(true);
-      expect(result.weeklyDigestEnabled).toBe(true);
+      expect(result.dailyDigestEnabled).toBe(false);
+      expect(result.weeklyDigestEnabled).toBe(false);
       expect(mockFeedCacheInvalidationService.invalidateForUser).not.toHaveBeenCalled();
     });
 

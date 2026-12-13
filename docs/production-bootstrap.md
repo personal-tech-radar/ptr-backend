@@ -14,15 +14,15 @@ released manifest causes this migration to fail visibly instead of silently chan
 
 - The legacy user is resolved by normalized email and created only when absent.
 - Technologies and interests are resolved by kind plus normalized name.
-- User taxonomy and stream links use unique natural-key relationships.
-- Streams are resolved by stable keys installed by earlier migrations.
+- User taxonomy links use unique natural-key relationships. Discover/Protect are digest directions
+  assigned at formation time, not user-selectable taxonomy rows.
 - Sources are resolved by manifest URL and receive their declarative type, category, state, trust,
   and extraction configuration.
 
-The manifest currently has no explicit taxonomy-to-source or stream-to-source coverage fields, so
-the migration does not invent provenance. The scheduler treats enabled uncovered legacy sources as
-operationally due across enabled streams. Personal relevance still comes from globally analyzed
-article taxonomy and each user's taxonomy and stream selections.
+The manifest currently has no explicit taxonomy-to-source coverage fields, so the migration does
+not invent provenance. Personal relevance comes from globally analyzed article taxonomy and each
+user's technology/interest selections. Source maturity is promoted only by three distinct
+publications in successfully sent scheduled Daily digests.
 
 ## Authentication policy
 

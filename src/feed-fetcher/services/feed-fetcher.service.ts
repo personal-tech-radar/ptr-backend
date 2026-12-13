@@ -3,21 +3,27 @@ import { createHash } from 'crypto';
 import RssParser = require('rss-parser');
 import { LoggingService } from '../../common/logging/logging.service';
 import { ArticleStatus } from '../../articles/entities/article.entity';
+import { getArticleSkipReason } from '../../articles/article-date-policy';
 import { ArticlesService } from '../../articles/services/articles.service';
 import { SourceType } from '../../sources/entities/source.entity';
 import { SourcesService } from '../../sources/services/sources.service';
 import { QueueService } from '../../queue/services/queue.service';
 import { WebSourceFetcherService } from './web-source-fetcher.service';
 import { MetricsService } from '../../common/metrics/metrics.service';
-import { FeedCacheVersionService } from '../../feed/services/feed-cache-version.service';
 import { parsePublicationDate } from '../../common/util/publication-date.util';
+import { HttpService } from '../../common/http/http.service';
+import {
+  ContentExtractionService,
+  hasTrustedPublicationDate,
+  toContentExtractionMethod,
+} from '../../sources/services/content-extraction.service';
 
 type FeedItem = RssParser.Item & {
   'content:encoded'?: string;
   summary?: string;
 };
 
-const ANALYSIS_CUTOFF_HOURS = 78;
+const MIN_SUBSTANTIVE_CONTENT_LENGTH = 400;
 
 @Injectable()
 export class FeedFetcherService {
@@ -42,23 +48,30 @@ export class FeedFetcherService {
     private readonly queueService: QueueService,
     private readonly webSourceFetcherService: WebSourceFetcherService,
     private readonly metricsService: MetricsService,
-    private readonly feedCacheVersionService: FeedCacheVersionService,
+    private readonly httpService: HttpService,
+    private readonly contentExtractionService: ContentExtractionService,
   ) {}
 
   async cleanupTechnicalHistory(): Promise<void> {
     await this.sourcesService.cleanupTechnicalHistory();
   }
 
-  async fetchSource(sourceId: string, streamIds: string[] = []): Promise<void> {
+  async fetchSource(sourceId: string): Promise<void> {
     const source = await this.sourcesService.findOne(sourceId);
+    if (
+      source.type !== SourceType.RSS &&
+      source.type !== SourceType.ATOM &&
+      source.type !== SourceType.WEB
+    ) {
+      throw new Error('Unsupported source type cannot be ingested');
+    }
     this.logger.info(`Fetching source: ${source.name}`, { url: source.url });
-    const attempt = await this.sourcesService.beginIngestionAttempt(sourceId, streamIds);
+    const attempt = await this.sourcesService.beginIngestionAttempt(sourceId);
     try {
       if (source.type === SourceType.WEB) {
-        const count = await this.webSourceFetcherService.fetchSource(source, streamIds, attempt.id);
+        const count = await this.webSourceFetcherService.fetchSource(source, attempt.id);
         if (count === null) return;
         await this.sourcesService.recordIngestionSuccess(sourceId, attempt.id, count);
-        await this.feedCacheVersionService.incrementStreams(streamIds);
         return;
       }
 
@@ -78,7 +91,6 @@ export class FeedFetcherService {
 
       await this.sourcesService.updateLastChecked(sourceId);
       await this.sourcesService.recordIngestionSuccess(sourceId, attempt.id, newCount);
-      await this.feedCacheVersionService.incrementStreams(streamIds);
       this.logger.info(`Finished fetching ${source.name}`, { newCount });
     } catch (err) {
       this.logger.error(`Failed to fetch source ${source.name}`, err);
@@ -102,12 +114,52 @@ export class FeedFetcherService {
 
     const titleDuplicate = await this.articlesService.findByTitleHashInLastDays(titleHash, 7);
 
-    const publishedAt = parsePublicationDate(item.isoDate ?? item.pubDate);
+    let publishedAt = parsePublicationDate(item.isoDate ?? item.pubDate);
+    let summaryFromFeed = (item as any).summary ?? item.contentSnippet ?? null;
+    let rawContent = (item as any)['content:encoded'] ?? item.content ?? null;
+    let contentExtractionMethod:
+      | import('../../articles/entities/article.entity').ContentExtractionMethod
+      | undefined;
 
-    const cutoff = new Date(Date.now() - ANALYSIS_CUTOFF_HOURS * 60 * 60 * 1000);
-    const isTooOldForAnalysis = !publishedAt || publishedAt < cutoff;
+    // RSS descriptions are frequently only teasers. Enrich them from the canonical article
+    // page, but keep the feed payload intact when the page is unavailable or non-substantive.
+    if (url && this.needsCanonicalEnrichment(summaryFromFeed, rawContent)) {
+      try {
+        const response = await this.httpService.request<string>({
+          method: 'GET',
+          url,
+          responseType: 'text',
+        });
+        const extraction = this.contentExtractionService.extract(response.data, url);
+        if (extraction.success && extraction.textContent) {
+          if (extraction.textContent.length > String(rawContent ?? '').length) {
+            rawContent = extraction.content ?? extraction.textContent;
+            summaryFromFeed = extraction.textContent.slice(0, 500);
+            contentExtractionMethod = toContentExtractionMethod(extraction.method!);
+          }
+          if (!publishedAt && hasTrustedPublicationDate(extraction)) {
+            publishedAt = parsePublicationDate(extraction.publishedAt);
+          }
+        } else {
+          this.logger.info('Canonical RSS article rejected during enrichment', {
+            url,
+            reason: extraction.reason ?? 'unknown',
+          });
+        }
+      } catch (err) {
+        this.logger.info('Canonical RSS article enrichment unavailable', {
+          url,
+          error: (err as Error).message,
+        });
+      }
+    }
 
-    const status = titleDuplicate ? ArticleStatus.DUPLICATE : ArticleStatus.NEW;
+    const skipReason = getArticleSkipReason(publishedAt);
+    const status = titleDuplicate
+      ? ArticleStatus.DUPLICATE
+      : skipReason
+        ? ArticleStatus.SKIPPED
+        : ArticleStatus.NEW;
 
     const article = await this.articlesService.create({
       sourceId,
@@ -117,16 +169,26 @@ export class FeedFetcherService {
       titleHash,
       author: (item as any).creator ?? (item as any).author ?? null,
       publishedAt,
-      summaryFromFeed: (item as any).summary ?? item.contentSnippet ?? null,
-      rawContent: (item as any)['content:encoded'] ?? item.content ?? null,
+      skipReason: titleDuplicate ? null : skipReason,
+      summaryFromFeed,
+      rawContent,
       status,
+      contentExtractionMethod,
     });
 
-    if (status === ArticleStatus.NEW && !isTooOldForAnalysis) {
+    if (status === ArticleStatus.NEW) {
       await this.articlesService.updateStatus(article.id, ArticleStatus.PENDING_ANALYSIS);
       await this.queueService.addAnalyzeArticleJob(article.id);
     }
 
     return true;
+  }
+
+  private needsCanonicalEnrichment(summary: string | null, rawContent: string | null): boolean {
+    const length = Math.max(
+      summary?.replace(/<[^>]+>/g, ' ').trim().length ?? 0,
+      rawContent?.replace(/<[^>]+>/g, ' ').trim().length ?? 0,
+    );
+    return length < MIN_SUBSTANTIVE_CONTENT_LENGTH;
   }
 }

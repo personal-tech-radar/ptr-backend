@@ -1,8 +1,6 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import {
-  IsBoolean,
-  IsEnum,
   IsNotEmpty,
   IsOptional,
   IsString,
@@ -49,22 +47,10 @@ export class UpdateProfileDto {
   )
   githubUrl?: string | null;
 
-  @ApiPropertyOptional({
-    description: 'Experience level. Also settable via the onboarding endpoint.',
-    enum: UserLevel,
-    example: UserLevel.MIDDLE,
-  })
-  @IsOptional()
-  @IsEnum(UserLevel)
+  /** @deprecated Ignored after the Discover/Protect cutover. */
   level?: UserLevel;
-
-  @ApiPropertyOptional({ description: 'Enable or disable the fixed-time daily digest' })
-  @IsOptional()
-  @IsBoolean()
+  /** @deprecated Scheduled digests are always enabled for eligible users. */
   dailyDigestEnabled?: boolean;
-
-  @ApiPropertyOptional({ description: 'Enable or disable the fixed-time weekly digest' })
-  @IsOptional()
-  @IsBoolean()
+  /** @deprecated Scheduled digests are always enabled for eligible users. */
   weeklyDigestEnabled?: boolean;
 }

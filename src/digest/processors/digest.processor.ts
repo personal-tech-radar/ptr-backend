@@ -37,6 +37,7 @@ export class DigestProcessor extends WorkerHost {
   }
 
   async process(job: Job): Promise<void> {
+    if (process.env.PTR_ARTICLE_REPAIR_MODE === '1') return;
     await this.metricsService.observeQueueLag(
       QUEUE_DIGEST,
       Math.max(0, Date.now() - job.timestamp),
@@ -76,7 +77,7 @@ export class DigestProcessor extends WorkerHost {
   private async trySend(digest: Digest, to: string): Promise<void> {
     try {
       await this.mailService.sendDigest(digest, to);
-      await this.digestQueryService.markSent(digest.id);
+      await this.digestQueryService.markSent(digest.id, to);
       await this.metricsService.increment('digests_total', { outcome: 'sent', type: digest.type });
     } catch (err) {
       this.logger.error('Failed to send digest', err, { digestId: digest.id });

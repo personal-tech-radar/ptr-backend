@@ -11,7 +11,7 @@ dotenv.config();
 
 // Bootstraps the *real* application graph (identical to main.ts), matching sync-sources.ts's
 // pattern, so LegacyUserSyncService and everything it delegates to (UserCommandService,
-// OnboardingService, ContentStreamQueryService, ArticleFeedbackService/UserSourcePreferenceService
+// OnboardingService, ArticleFeedbackService/UserSourcePreferenceService
 // for the legacy-row retag) resolve exactly as they do in the running server.
 // `app.close()` in the `finally` block tears everything down before the process exits.
 async function main(): Promise<void> {

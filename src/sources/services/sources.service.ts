@@ -8,27 +8,40 @@ import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { DataSource, In, LessThan, Not, Repository } from 'typeorm';
 import { LoggingService } from '../../common/logging/logging.service';
 import { fetchAndValidateFeed } from '../../common/util/feed-validator.util';
+import {
+  isDisallowedSourcePath,
+  isGithubReleaseFeedUrl,
+  isOperationalSourceUrl,
+} from './source-url-policy.util';
 import { PaginatedResponseDto } from '../../common/dto/paginated-response.dto';
 import { CreateSourceDto } from '../dto/create-source.dto';
 import { QuerySourceDto } from '../dto/query-source.dto';
 import { UpdateSourceDto } from '../dto/update-source.dto';
-import { Source, SourceStatus, SourceType } from '../entities/source.entity';
+import {
+  Source,
+  SourceDirection,
+  SourceRole,
+  SourceStatus,
+  SourceType,
+} from '../entities/source.entity';
 import { SourceIngestionAttempt } from '../entities/source-ingestion-attempt.entity';
 import { MetricsService } from '../../common/metrics/metrics.service';
 import { DiscoveryQuotaRecord } from '../entities/discovery-quota-record.entity';
 import { TaxonomySourceDiscoveryRequest } from '../../taxonomy/entities/taxonomy-source-discovery-request.entity';
+import { TechnologyInterestKind } from '../../taxonomy/entities/technology-interest.entity';
 import { QueueService } from '../../queue/services/queue.service';
 import { SourceCoverage } from '../entities/source-coverage.entity';
 import { WebSourceConfig } from '../entities/web-source-config.entity';
 import { SourceDiscoveryService } from './source-discovery.service';
 import { SourceStructureAiService } from './source-structure-ai.service';
 import { SourceIdentityService } from './source-identity.service';
+import { SourcePromotionEvidence } from '../entities/source-promotion-evidence.entity';
 
 type SourceWithWebConfig = Source & {
   webConfig?: WebSourceConfig;
   associatedTechnologies?: Array<{ id: string; name: string }>;
   associatedInterests?: Array<{ id: string; name: string }>;
-  associatedStreams?: Array<{ id: string; key: string }>;
+  promotionEvidenceCount?: number;
   nextScheduledFetchAt?: Date | null;
 };
 
@@ -49,6 +62,8 @@ export class SourcesService {
     private readonly discoveryRequestRepo: Repository<TaxonomySourceDiscoveryRequest>,
     @InjectRepository(SourceCoverage)
     private readonly sourceCoverageRepo: Repository<SourceCoverage>,
+    @InjectRepository(SourcePromotionEvidence)
+    private readonly promotionEvidenceRepo: Repository<SourcePromotionEvidence>,
     private readonly sourceDiscoveryService: SourceDiscoveryService,
     private readonly sourceStructureAiService: SourceStructureAiService,
     private readonly sourceIdentityService: SourceIdentityService,
@@ -59,6 +74,8 @@ export class SourcesService {
   ) {}
 
   async create(dto: CreateSourceDto): Promise<SourceWithWebConfig> {
+    this.rejectGithubReleaseUrl(dto.url, dto.role);
+    this.rejectDisallowedSourcePath(dto.url);
     const existing = await this.sourceRepo.findOne({ where: { url: dto.url } });
     if (existing) {
       throw new ConflictException('Source with this URL already exists');
@@ -76,6 +93,8 @@ export class SourcesService {
   }
 
   async createOrReuse(dto: CreateSourceDto): Promise<SourceWithWebConfig> {
+    this.rejectGithubReleaseUrl(dto.url, dto.role);
+    this.rejectDisallowedSourcePath(dto.url);
     const existing = await this.sourceIdentityService.findEquivalent(dto.url);
     if (existing) return existing;
     if (dto.type === SourceType.WEB) return this.createWebSource(dto, true);
@@ -194,8 +213,29 @@ export class SourcesService {
   }
 
   private toSourceFields(dto: CreateSourceDto): Omit<CreateSourceDto, 'webConfig'> {
-    const { name, url, type, category, enabled, trustScore } = dto;
-    return { name, url, type, category, enabled, trustScore };
+    const { name, url, type, enabled, trustScore, preferredDirection } = dto;
+    const role =
+      dto.role ?? (isOperationalSourceUrl(url) ? SourceRole.OPERATIONAL : SourceRole.EDITORIAL);
+    const eligibleDirections =
+      dto.eligibleDirections ??
+      (role === SourceRole.OPERATIONAL
+        ? [SourceDirection.PROTECT]
+        : [SourceDirection.DISCOVER, SourceDirection.PROTECT]);
+    const resolvedPreferredDirection =
+      preferredDirection ??
+      (role === SourceRole.OPERATIONAL || role === SourceRole.SPECIALIST
+        ? SourceDirection.PROTECT
+        : null);
+    return {
+      name,
+      url,
+      type,
+      enabled,
+      trustScore,
+      role,
+      eligibleDirections,
+      preferredDirection: resolvedPreferredDirection,
+    } as Omit<CreateSourceDto, 'webConfig'>;
   }
 
   private async validateFeedUrl(url: string): Promise<void> {
@@ -219,6 +259,18 @@ export class SourcesService {
     throw new BadRequestException(result.message);
   }
 
+  private rejectGithubReleaseUrl(url: string, role?: SourceRole): void {
+    if (isGithubReleaseFeedUrl(url) && role !== SourceRole.OPERATIONAL) {
+      throw new BadRequestException('GitHub Releases are not supported as sources');
+    }
+  }
+
+  private rejectDisallowedSourcePath(url: string): void {
+    if (isDisallowedSourcePath(url)) {
+      throw new BadRequestException('Legal and policy pages are not supported as sources');
+    }
+  }
+
   async findAll(query: QuerySourceDto): Promise<PaginatedResponseDto<SourceWithWebConfig>> {
     const page = query.page ?? 1;
     const limit = query.limit ?? 20;
@@ -229,9 +281,6 @@ export class SourcesService {
     }
     if (query.type) {
       qb.andWhere('source.type = :type', { type: query.type });
-    }
-    if (query.category) {
-      qb.andWhere('source.category = :category', { category: query.category });
     }
     if (query.enabled !== undefined) {
       qb.andWhere('source.enabled = :enabled', { enabled: query.enabled });
@@ -298,44 +347,44 @@ export class SourcesService {
     if (sources.length === 0) return [];
     const coverages = await this.sourceCoverageRepo.find({
       where: { sourceId: In(sources.map((source) => source.id)) },
-      relations: { technologyInterest: true, contentStream: true },
+      relations: { technologyInterest: true },
     });
+    const evidence = await this.promotionEvidenceRepo
+      .createQueryBuilder('evidence')
+      .select('evidence.sourceId', 'sourceId')
+      .addSelect('COUNT(evidence.id)', 'count')
+      .where('evidence.sourceId IN (:...sourceIds)', {
+        sourceIds: sources.map((source) => source.id),
+      })
+      .groupBy('evidence.sourceId')
+      .getRawMany<{ sourceId: string; count: string }>();
+    const evidenceCountBySourceId = new Map(
+      evidence.map((row) => [row.sourceId, Number(row.count)]),
+    );
     return sources.map((source) => {
       const sourceCoverages = coverages.filter((coverage) => coverage.sourceId === source.id);
       const technologies = sourceCoverages
-        .filter((coverage) => coverage.technologyInterest.kind === 'technology')
+        .filter(
+          (coverage) => coverage.technologyInterest.kind === TechnologyInterestKind.TECHNOLOGY,
+        )
         .map((coverage) => ({
           id: coverage.technologyInterestId,
           name: coverage.technologyInterest.name,
         }));
       const interests = sourceCoverages
-        .filter((coverage) => coverage.technologyInterest.kind === 'interest')
+        .filter((coverage) => coverage.technologyInterest.kind === TechnologyInterestKind.INTEREST)
         .map((coverage) => ({
           id: coverage.technologyInterestId,
           name: coverage.technologyInterest.name,
         }));
-      const streams = sourceCoverages.map((coverage) => ({
-        id: coverage.contentStreamId,
-        key: coverage.contentStream.key,
-      }));
-      const intervalHours = Math.min(
-        ...sourceCoverages.map(
-          (coverage) =>
-            ({
-              security: 1,
-              releases_and_changes: 3,
-              industry_pulse: 2,
-              engineering_experience: 12,
-              expert_opinions_and_practices: 12,
-            })[coverage.contentStream.key] ?? 12,
-        ),
-      );
+      const intervalHours = 12;
       const last = source.lastSuccessfulFetchAt ?? source.lastAttemptAt;
       return {
         ...source,
+        promotionEvidenceCount: evidenceCountBySourceId.get(source.id) ?? 0,
+        promotionProgress: Math.min(3, evidenceCountBySourceId.get(source.id) ?? 0),
         associatedTechnologies: uniqueById(technologies),
         associatedInterests: uniqueById(interests),
-        associatedStreams: uniqueById(streams),
         nextScheduledFetchAt:
           source.status === SourceStatus.DISABLED || !last || !Number.isFinite(intervalHours)
             ? null
@@ -367,14 +416,11 @@ export class SourcesService {
     await this.sourceRepo.update(id, { lastCheckedAt: new Date() });
   }
 
-  async beginIngestionAttempt(
-    sourceId: string,
-    streamIds: string[],
-  ): Promise<SourceIngestionAttempt> {
+  async beginIngestionAttempt(sourceId: string): Promise<SourceIngestionAttempt> {
     const now = new Date();
     await this.sourceRepo.update(sourceId, { lastAttemptAt: now, lastCheckedAt: now });
     return this.ingestionAttemptRepo.save(
-      this.ingestionAttemptRepo.create({ sourceId, streamIds, startedAt: now }),
+      this.ingestionAttemptRepo.create({ sourceId, startedAt: now }),
     );
   }
 
@@ -383,10 +429,12 @@ export class SourcesService {
     attemptId: string,
     publicationsProcessed: number,
   ): Promise<void> {
+    const source = await this.getSourceOrFail(sourceId);
     const now = new Date();
     await this.dataSource.transaction(async (manager) => {
       await manager.update(Source, sourceId, {
-        status: SourceStatus.ACTIVE,
+        status:
+          source.status === SourceStatus.CANDIDATE ? SourceStatus.CANDIDATE : SourceStatus.ACTIVE,
         enabled: true,
         consecutiveFailures: 0,
         lastSuccessfulFetchAt: now,
@@ -403,6 +451,9 @@ export class SourcesService {
       });
     });
     await this.metricsService.increment('ingestion_jobs_total', { outcome: 'success' });
+    await this.metricsService.increment('source_discovery_diagnostics_total', {
+      outcome: 'ingestion_success',
+    });
     if (publicationsProcessed > 0) {
       await this.metricsService.increment('publications_fetched_total');
     }
@@ -412,11 +463,15 @@ export class SourcesService {
     const source = await this.getSourceOrFail(sourceId);
     const failures = source.consecutiveFailures + 1;
     const status =
-      failures >= 6
-        ? SourceStatus.DISABLED
-        : failures >= 3
-          ? SourceStatus.DEGRADED
-          : SourceStatus.ACTIVE;
+      source.status === SourceStatus.CANDIDATE
+        ? failures >= 6
+          ? SourceStatus.DISABLED
+          : SourceStatus.CANDIDATE
+        : failures >= 6
+          ? SourceStatus.DISABLED
+          : failures >= 3
+            ? SourceStatus.DEGRADED
+            : SourceStatus.ACTIVE;
     const message = error instanceof Error ? error.message : String(error);
     const now = new Date();
     await this.dataSource.transaction(async (manager) => {
@@ -461,6 +516,7 @@ export class SourcesService {
 
   async retryValidation(id: string): Promise<SourceWithWebConfig> {
     const source = await this.findOne(id);
+    this.rejectGithubReleaseUrl(source.url, source.role);
     if (source.type === SourceType.WEB) {
       const result = await this.sourceDiscoveryService.discoverEntryPoints(
         source.url,

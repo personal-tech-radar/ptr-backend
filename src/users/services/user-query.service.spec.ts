@@ -143,23 +143,11 @@ describe('UserQueryService', () => {
       expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith('user.emailVerifiedAt IS NOT NULL');
     });
 
-    it('requires at least one of dailyDigestEnabled/weeklyDigestEnabled to be true', async () => {
+    it('does not apply legacy digest opt-in fields as a delivery gate', async () => {
       await service.findEligibleForDigestSweep();
 
-      expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith(
+      expect(mockQueryBuilder.andWhere).not.toHaveBeenCalledWith(
         '(user.dailyDigestEnabled = true OR user.weeklyDigestEnabled = true)',
-      );
-    });
-
-    it('requires verification and onboarding together before enabled digest settings matter', async () => {
-      await service.findEligibleForDigestSweep();
-
-      expect(mockQueryBuilder.andWhere.mock.calls.map(([clause]) => clause)).toEqual(
-        expect.arrayContaining([
-          'user.onboardingCompletedAt IS NOT NULL',
-          'user.emailVerifiedAt IS NOT NULL',
-          '(user.dailyDigestEnabled = true OR user.weeklyDigestEnabled = true)',
-        ]),
       );
     });
 

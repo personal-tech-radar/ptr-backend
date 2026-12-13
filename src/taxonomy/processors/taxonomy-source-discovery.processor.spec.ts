@@ -2,6 +2,7 @@ jest.mock('jsdom', () => ({ JSDOM: jest.fn() }));
 jest.mock('@mozilla/readability', () => ({ Readability: jest.fn() }));
 
 import { SanitizedProviderError } from '../../common/error/sanitized-provider.error';
+import { BadRequestException } from '@nestjs/common';
 import { TaxonomySourceDiscoveryStatus } from '../entities/taxonomy-source-discovery-request.entity';
 import { TechnologyInterestKind } from '../entities/technology-interest.entity';
 import { TaxonomySourceDiscoveryProcessor } from './taxonomy-source-discovery.processor';
@@ -28,11 +29,10 @@ describe('TaxonomySourceDiscoveryProcessor', () => {
     save: jest.fn(),
   };
   const taxonomyRepo = { findOne: jest.fn() };
-  const streamRepo = { createQueryBuilder: jest.fn() };
   const proposalService = { propose: jest.fn() };
   const candidateService = {
-    create: jest.fn(),
-    promote: jest.fn(),
+    verifyAndPersist: jest.fn(),
+    verify: jest.fn(),
     rejectProcessingFailure: jest.fn(),
   };
   const metrics = { observeQueueLag: jest.fn(), increment: jest.fn() };
@@ -61,16 +61,11 @@ describe('TaxonomySourceDiscoveryProcessor', () => {
       name: 'OpenTelemetry',
       kind: TechnologyInterestKind.TECHNOLOGY,
     });
-    streamRepo.createQueryBuilder.mockReturnValue({
-      where: jest.fn().mockReturnThis(),
-      getMany: jest.fn().mockResolvedValue([{ id: 'stream-1', key: 'releases_and_changes' }]),
-    });
     proposalService.propose.mockResolvedValue([]);
-    candidateService.promote.mockResolvedValue({ status: 'active' });
+    candidateService.verify.mockResolvedValue({ status: 'verified' });
     processor = new TaxonomySourceDiscoveryProcessor(
       discoveryRepo as never,
       taxonomyRepo as never,
-      streamRepo as never,
       proposalService as never,
       candidateService as never,
       metrics as never,
@@ -85,7 +80,7 @@ describe('TaxonomySourceDiscoveryProcessor', () => {
       attemptsMade: 0,
       opts: { attempts: 3 },
     } as never);
-    expect(candidateService.promote).toHaveBeenCalledWith('candidate');
+    expect(candidateService.verify).toHaveBeenCalledWith('candidate');
   });
 
   it('transitions one logical request through running to completed', async () => {
@@ -95,6 +90,90 @@ describe('TaxonomySourceDiscoveryProcessor', () => {
     expect(request.attemptCount).toBe(1);
     expect(request.status).toBe(TaxonomySourceDiscoveryStatus.COMPLETED);
     expect(request.completedAt).toBeInstanceOf(Date);
+  });
+
+  it('verifies taxonomy proposals without a legacy stream association', async () => {
+    proposalService.propose.mockResolvedValue([
+      {
+        name: 'OpenTelemetry Blog',
+        url: 'https://opentelemetry.io/blog/',
+        expectedSourceType: 'web',
+        reason: 'Official project publication',
+      },
+    ]);
+
+    await processor.process(thisJob(0));
+
+    expect(proposalService.propose).toHaveBeenCalledWith('OpenTelemetry', 'technology');
+    expect(candidateService.verifyAndPersist).toHaveBeenCalledWith({
+      url: 'https://opentelemetry.io/blog/',
+      origin: 'technology',
+      technologyInterestId: 'taxonomy-1',
+      proposedName: 'OpenTelemetry Blog',
+      expectedSourceType: 'web',
+      relevanceReason: 'Official project publication',
+    });
+  });
+
+  it('counts and skips deterministic proposal rejections without consuming the job retry', async () => {
+    proposalService.propose.mockResolvedValue([
+      { name: 'Rejected', url: 'https://example.com/', expectedSourceType: 'web' },
+      { name: 'Accepted', url: 'https://example.com/blog/', expectedSourceType: 'web' },
+    ]);
+    candidateService.verifyAndPersist
+      .mockRejectedValueOnce(new BadRequestException('homepage is not a publication'))
+      .mockResolvedValueOnce({ status: 'verified' });
+
+    await processor.process(thisJob(0));
+
+    expect(candidateService.verifyAndPersist).toHaveBeenCalledTimes(2);
+    expect(request.status).toBe(TaxonomySourceDiscoveryStatus.COMPLETED);
+    expect(metrics.increment).toHaveBeenCalledWith('source_discovery_diagnostics_total', {
+      outcome: 'taxonomy_proposal_rejected',
+    });
+  });
+
+  it('runs exactly one editorial-only follow-up round after zero verified editorial sources', async () => {
+    proposalService.propose
+      .mockResolvedValueOnce([
+        { name: 'Rejected', url: 'https://example.com/first', expectedSourceType: 'web' },
+      ])
+      .mockResolvedValueOnce([
+        { name: 'Follow-up', url: 'https://example.com/second', expectedSourceType: 'web' },
+      ]);
+    candidateService.verifyAndPersist
+      .mockRejectedValueOnce(new BadRequestException('not an editorial listing'))
+      .mockResolvedValueOnce({ role: 'editorial', status: 'verified' });
+
+    await processor.process(thisJob(0));
+
+    expect(proposalService.propose).toHaveBeenNthCalledWith(1, 'OpenTelemetry', 'technology');
+    expect(proposalService.propose).toHaveBeenNthCalledWith(2, 'OpenTelemetry', 'technology', [
+      { url: 'https://example.com/first', reason: 'not an editorial listing' },
+    ]);
+    expect(candidateService.verifyAndPersist).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not retry the proposal round after editorial coverage is verified', async () => {
+    proposalService.propose.mockResolvedValue([
+      { name: 'Editorial', url: 'https://example.com/editorial', expectedSourceType: 'web' },
+    ]);
+    candidateService.verifyAndPersist.mockResolvedValue({ role: 'editorial', status: 'verified' });
+
+    await processor.process(thisJob(0));
+
+    expect(proposalService.propose).toHaveBeenCalledTimes(1);
+  });
+
+  it('rethrows non-deterministic proposal failures so BullMQ can retry them', async () => {
+    proposalService.propose.mockResolvedValue([
+      { name: 'Unavailable', url: 'https://example.com/blog/', expectedSourceType: 'web' },
+    ]);
+    candidateService.verifyAndPersist.mockRejectedValue(new Error('network unavailable'));
+
+    await expect(processor.process(thisJob(0))).rejects.toThrow('network unavailable');
+    expect(request.status).toBe(TaxonomySourceDiscoveryStatus.QUEUED);
+    expect(request.retryCount).toBe(1);
   });
 
   it('reuses the same request across retries and marks only the exhausted attempt failed', async () => {
@@ -109,12 +188,19 @@ describe('TaxonomySourceDiscoveryProcessor', () => {
 
     await expect(processor.process(thisJob(0))).rejects.toThrow('provider=openai');
     expect(request.status).toBe(TaxonomySourceDiscoveryStatus.QUEUED);
+    expect(request.retryCount).toBe(1);
+    expect(metrics.increment).toHaveBeenCalledWith('source_discovery_diagnostics_total', {
+      outcome: 'taxonomy_discovery_retry',
+    });
     await expect(processor.process(thisJob(2))).rejects.toThrow('provider=openai');
 
     expect(request.attemptCount).toBe(2);
     expect(request.status).toBe(TaxonomySourceDiscoveryStatus.FAILED);
     expect(request.failedAt).toBeInstanceOf(Date);
     expect(request.lastError).toContain('taxonomy=taxonomy-1');
+    expect(metrics.increment).toHaveBeenCalledWith('source_discovery_diagnostics_total', {
+      outcome: 'taxonomy_discovery_failed',
+    });
     expect(manager.create).not.toHaveBeenCalled();
   });
 

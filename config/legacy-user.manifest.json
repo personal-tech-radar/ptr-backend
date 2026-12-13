@@ -17,7 +17,8 @@
     ],
     "technologyInterests": [
       { "kind": "technology", "name": "Node.js" },
-      { "kind": "technology", "name": "NestJS" }
+      { "kind": "technology", "name": "NestJS" },
+      { "kind": "interest", "name": "Backend engineering" }
     ]
   }
 }

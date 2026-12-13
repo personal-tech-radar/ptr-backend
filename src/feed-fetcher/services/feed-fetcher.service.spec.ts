@@ -10,15 +10,14 @@ const mockParseURL = jest.fn();
 jest.mock('rss-parser', () => jest.fn().mockImplementation(() => ({ parseURL: mockParseURL })));
 
 import { FeedFetcherService } from './feed-fetcher.service';
-import { ArticleStatus } from '../../articles/entities/article.entity';
-import { SourceCategory, SourceType } from '../../sources/entities/source.entity';
+import { ArticleSkipReason, ArticleStatus } from '../../articles/entities/article.entity';
+import { SourceType } from '../../sources/entities/source.entity';
 
 const buildRssSource = () => ({
   id: 'src-rss',
   name: 'RSS Blog',
   url: 'https://example.com/feed.xml',
   type: SourceType.RSS,
-  category: SourceCategory.ENGINEERING_DEEP_DIVES,
   enabled: true,
 });
 
@@ -27,7 +26,6 @@ const buildWebSource = () => ({
   name: 'Web Blog',
   url: 'https://example.com',
   type: SourceType.WEB,
-  category: SourceCategory.ENGINEERING_DEEP_DIVES,
   enabled: true,
   webConfig: { id: 'cfg-1' },
 });
@@ -50,6 +48,8 @@ describe('FeedFetcherService', () => {
   };
   const mockQueueService = { addAnalyzeArticleJob: jest.fn() };
   const mockWebSourceFetcherService = { fetchSource: jest.fn() };
+  const mockHttpService = { request: jest.fn() };
+  const mockContentExtractionService = { extract: jest.fn() };
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -61,7 +61,8 @@ describe('FeedFetcherService', () => {
       mockQueueService as any,
       mockWebSourceFetcherService as any,
       { increment: jest.fn() } as any,
-      { incrementStreams: jest.fn() } as any,
+      mockHttpService as any,
+      mockContentExtractionService as any,
     );
   });
 
@@ -122,10 +123,10 @@ describe('FeedFetcherService', () => {
       expect(mockQueueService.addAnalyzeArticleJob).not.toHaveBeenCalled();
     });
 
-    it('saves an item older than the 78h analysis window without queuing it', async () => {
+    it('saves an item older than the 168h analysis window without queuing it', async () => {
       const source = buildRssSource();
       mockSourcesService.findOne.mockResolvedValue(source);
-      const oldDate = new Date(Date.now() - 100 * 60 * 60 * 1000).toISOString();
+      const oldDate = new Date(Date.now() - 169 * 60 * 60 * 1000).toISOString();
       mockParseURL.mockResolvedValue({
         items: [{ title: 'Old post', link: 'https://example.com/old', isoDate: oldDate }],
       });
@@ -134,10 +135,46 @@ describe('FeedFetcherService', () => {
 
       await service.fetchSource(source.id);
 
-      expect(mockArticlesService.create).toHaveBeenCalledWith(
-        expect.objectContaining({ status: ArticleStatus.NEW }),
-      );
+      expect(mockArticlesService.create).toHaveBeenCalledWith(expect.objectContaining({
+        status: ArticleStatus.SKIPPED,
+        skipReason: ArticleSkipReason.PUBLICATION_DATE_TOO_OLD,
+      }));
       expect(mockArticlesService.updateStatus).not.toHaveBeenCalled();
+      expect(mockQueueService.addAnalyzeArticleJob).not.toHaveBeenCalled();
+    });
+
+    it('does not queue an item dated in the future', async () => {
+      const source = buildRssSource();
+      mockSourcesService.findOne.mockResolvedValue(source);
+      mockParseURL.mockResolvedValue({ items: [{ title: 'Future post', link: 'https://example.com/future', isoDate: new Date(Date.now() + 86400000).toISOString() }] });
+      mockArticlesService.findByUrlHash.mockResolvedValue(null);
+      mockArticlesService.findByTitleHashInLastDays.mockResolvedValue(null);
+      await service.fetchSource(source.id);
+      expect(mockArticlesService.create).toHaveBeenCalledWith(expect.objectContaining({
+        status: ArticleStatus.SKIPPED,
+        skipReason: ArticleSkipReason.PUBLICATION_DATE_IN_FUTURE,
+      }));
+      expect(mockArticlesService.updateStatus).not.toHaveBeenCalled();
+      expect(mockQueueService.addAnalyzeArticleJob).not.toHaveBeenCalled();
+    });
+
+    it('does not use an untrusted generic visible canonical date', async () => {
+      const source = buildRssSource();
+      mockSourcesService.findOne.mockResolvedValue(source);
+      mockParseURL.mockResolvedValue({ items: [{ title: 'Visible date', link: 'https://example.com/visible', contentSnippet: 'short' }] });
+      mockArticlesService.findByUrlHash.mockResolvedValue(null);
+      mockArticlesService.findByTitleHashInLastDays.mockResolvedValue(null);
+      mockHttpService.request.mockResolvedValue({ data: '<html></html>' });
+      mockContentExtractionService.extract.mockReturnValue({
+        success: true, method: 'readability', title: 'Visible date', content: '<p>long content</p>', textContent: 'long content',
+        publishedAt: new Date().toISOString(), publicationDateSource: 'visible', publicationDateTrusted: false,
+      });
+      await service.fetchSource(source.id);
+      expect(mockArticlesService.create).toHaveBeenCalledWith(expect.objectContaining({
+        publishedAt: null,
+        status: ArticleStatus.SKIPPED,
+        skipReason: ArticleSkipReason.MISSING_PUBLICATION_DATE,
+      }));
       expect(mockQueueService.addAnalyzeArticleJob).not.toHaveBeenCalled();
     });
 
@@ -172,9 +209,22 @@ describe('FeedFetcherService', () => {
 
       await service.fetchSource(source.id);
 
-      expect(mockWebSourceFetcherService.fetchSource).toHaveBeenCalledWith(source, [], 'attempt');
+      expect(mockWebSourceFetcherService.fetchSource).toHaveBeenCalledWith(source, 'attempt');
       expect(mockParseURL).not.toHaveBeenCalled();
       expect(mockArticlesService.create).not.toHaveBeenCalled();
     });
   });
+
+  it('does not ingest a legacy unsupported source type', async () => {
+    const source = { ...buildRssSource(), type: 'github_release' as SourceType };
+    mockSourcesService.findOne.mockResolvedValue(source);
+
+    await expect(service.fetchSource(source.id)).rejects.toThrow(
+      'Unsupported source type cannot be ingested',
+    );
+    expect(mockSourcesService.beginIngestionAttempt).not.toHaveBeenCalled();
+    expect(mockParseURL).not.toHaveBeenCalled();
+  });
 });
+jest.mock('jsdom', () => ({ JSDOM: jest.fn() }));
+jest.mock('@mozilla/readability', () => ({ Readability: jest.fn() }));

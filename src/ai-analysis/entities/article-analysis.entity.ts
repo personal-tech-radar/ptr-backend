@@ -4,13 +4,11 @@ import {
   DeleteDateColumn,
   Entity,
   JoinColumn,
-  ManyToOne,
   OneToOne,
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm';
 import { Article } from '../../articles/entities/article.entity';
-import { ContentStream } from '../../taxonomy/entities/content-stream.entity';
 
 export enum ArticleMaterialType {
   ARTICLE = 'article',
@@ -20,6 +18,12 @@ export enum ArticleMaterialType {
   OPINION = 'opinion',
   CASE_STUDY = 'case_study',
   REFERENCE = 'reference',
+}
+
+export interface ProtectContent {
+  summary: string;
+  evidence: string[];
+  actions: string[];
 }
 
 export enum ArticleComplexityLevel {
@@ -60,8 +64,18 @@ export class ArticleAnalysis {
   @Column({ type: 'timestamp', nullable: true })
   fullAnalysisAt: Date | null;
 
+  @Column({ type: 'timestamp', nullable: true })
+  invalidatedAt: Date | null;
+
   @Column({ type: 'text', nullable: true })
   shortSummary: string | null;
+
+  // Stable portal/email presentation fields produced from the grounded analysis.
+  @Column({ type: 'text', nullable: true })
+  displayHeadline: string | null;
+
+  @Column({ type: 'varchar', nullable: true })
+  affectedTechnology: string | null;
 
   @Column({ type: 'text', nullable: true })
   longSummary: string | null;
@@ -71,6 +85,9 @@ export class ArticleAnalysis {
 
   @Column({ type: 'text', nullable: true })
   practicalValue: string | null;
+
+  @Column({ type: 'jsonb', nullable: true })
+  protectContent: ProtectContent | null;
 
   @Column('simple-array', { nullable: true })
   tags: string[] | null;
@@ -110,13 +127,6 @@ export class ArticleAnalysis {
 
   @Column({ type: 'jsonb', nullable: true })
   securityData: Record<string, unknown> | null;
-
-  @Column({ type: 'uuid', nullable: true })
-  mainStreamId: string | null;
-
-  @ManyToOne(() => ContentStream)
-  @JoinColumn({ name: 'mainStreamId' })
-  mainStream: ContentStream | null;
 
   @DeleteDateColumn({ type: 'timestamp', nullable: true })
   deletedAt: Date | null;

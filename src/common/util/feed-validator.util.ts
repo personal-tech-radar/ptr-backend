@@ -23,7 +23,7 @@ export type FeedValidationResult = FeedValidationSuccess | FeedValidationFailure
 
 /**
  * Fetches a URL and validates it as an RSS/Atom feed with at least one item.
- * Shared by SourcesService.create (existing rss/atom/github_release source validation)
+ * Shared by SourcesService.create (RSS/Atom source validation)
  * and SourceDiscoveryService (RSS/Atom discovery step) so both go through the same
  * fetch + parse implementation instead of duplicating it.
  */

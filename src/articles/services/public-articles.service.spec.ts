@@ -17,20 +17,7 @@ describe('PublicArticlesService', () => {
         },
       ]),
     };
-    const streamLinks = {
-      find: jest.fn(async () => [
-        {
-          articleId: 'article-1',
-          isPrimary: true,
-          stream: { id: 'stream-1', key: 'security', name: 'Security' },
-        },
-      ]),
-    };
-    const service = new PublicArticlesService(
-      analyses as never,
-      taxonomyLinks as never,
-      streamLinks as never,
-    );
+    const service = new PublicArticlesService(analyses as never, taxonomyLinks as never);
     const article = {
       id: 'article-1',
       title: 'Safe NestJS APIs',
@@ -53,6 +40,7 @@ describe('PublicArticlesService', () => {
         article,
         shortSummary: 'Expanded public summary',
         longSummary: 'Detailed article-page summary',
+        whyItMatters: 'It helps teams make safer API choices.',
         complexityLevel: 'advanced',
         qualityScore: 88,
       } as never,
@@ -64,9 +52,8 @@ describe('PublicArticlesService', () => {
       publicRedirectUrl: '/go/articles/article-1',
       summary: 'Expanded public summary',
       longSummary: 'Detailed article-page summary',
+      whyItMatters: 'It helps teams make safer API choices.',
       technologies: [{ id: 'technology-1', name: 'NestJS' }],
-      streams: [{ id: 'stream-1', key: 'security', name: 'Security' }],
-      primaryStream: { id: 'stream-1', key: 'security', name: 'Security' },
       publicClickCount: 4,
       personalTrackedOpenCount: 3,
       totalClickCount: 7,

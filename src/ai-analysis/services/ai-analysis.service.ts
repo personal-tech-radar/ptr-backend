@@ -3,11 +3,11 @@ import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { readFileSync } from 'fs';
 import OpenAI from 'openai';
 import * as path from 'path';
-import { DataSource, EntityManager, Repository } from 'typeorm';
+import { DataSource, Repository } from 'typeorm';
 import { LoggingService } from '../../common/logging/logging.service';
 import { ArticlesService } from '../../articles/services/articles.service';
 import { ArticleStatus } from '../../articles/entities/article.entity';
-import { ContentStreamQueryService } from '../../taxonomy/services/content-stream-query.service';
+import { getArticleSkipReason } from '../../articles/article-date-policy';
 import { TechnologyInterestResolverService } from '../../taxonomy/services/technology-interest-resolver.service';
 import { TechnologyInterestKind } from '../../taxonomy/entities/technology-interest.entity';
 import { TechnologyInterestQueryService } from '../../taxonomy/services/technology-interest-query.service';
@@ -16,12 +16,11 @@ import {
   ArticleAnalysis,
   ArticleComplexityLevel,
   ArticleMaterialType,
+  ProtectContent,
 } from '../entities/article-analysis.entity';
-import { ArticleStream } from '../entities/article-stream.entity';
 import { ArticleTechnologyInterest } from '../entities/article-technology-interest.entity';
-
-const ANALYSIS_WINDOW_HOURS = 78;
-const MAX_SECONDARY_STREAMS = 2;
+import { safeDisplayHeadline } from '../utils/display-headline.util';
+import { isRoutineRelease } from '../utils/is-routine-release.util';
 
 interface PreAnalysisResult {
   isEnglish: boolean;
@@ -30,10 +29,13 @@ interface PreAnalysisResult {
 }
 
 interface FullAnalysisResult {
+  displayHeadline: string;
+  affectedTechnology: string | null;
   shortSummary: string;
   longSummary: string;
   whyItMatters: string;
   practicalValue: string;
+  protectContent: ProtectContent | null;
   tags: string[];
   relevanceScore: number;
   qualityScore: number;
@@ -44,8 +46,6 @@ interface FullAnalysisResult {
   breakingChanges: boolean;
   releaseData: Record<string, unknown> | null;
   securityData: Record<string, unknown> | null;
-  mainStreamKey: string;
-  secondaryStreamKeys: string[];
   technologySignals: string[];
   interestSignals: string[];
   shouldIncludeInDailyDigest: boolean;
@@ -68,7 +68,6 @@ export class AiAnalysisService implements OnModuleInit {
     private readonly analysisRepo: Repository<ArticleAnalysis>,
     private readonly articlesService: ArticlesService,
     private readonly technologyInterestResolverService: TechnologyInterestResolverService,
-    private readonly contentStreamQueryService: ContentStreamQueryService,
     private readonly technologyInterestQueryService: TechnologyInterestQueryService,
     private readonly metricsService: MetricsService,
     @InjectDataSource()
@@ -104,19 +103,39 @@ export class AiAnalysisService implements OnModuleInit {
   async analyzeArticle(articleId: string): Promise<void> {
     const article = await this.articlesService.findOne(articleId);
 
-    const cutoff = new Date(Date.now() - ANALYSIS_WINDOW_HOURS * 60 * 60 * 1000);
-    if (!article.publishedAt || article.publishedAt < cutoff) {
+    const skipReason = getArticleSkipReason(article.publishedAt);
+    if (skipReason) {
       this.logger.info('Article outside analysis window, skipping', {
         articleId,
         publishedAt: article.publishedAt,
       });
-      await this.articlesService.updateStatus(articleId, ArticleStatus.SKIPPED);
+      await this.articlesService.updateStatus(articleId, ArticleStatus.SKIPPED, skipReason);
       return;
     }
 
     const existing = await this.analysisRepo.findOne({ where: { articleId } });
 
     if (existing) {
+      if (existing.invalidatedAt) {
+        const preResult = await this.callOpenAIPreAnalysis(
+          article.title,
+          article.summaryFromFeed,
+          undefined,
+          article.rawContent,
+        );
+        const isRelevant = preResult.isEnglish && preResult.isPotentiallyRelevant;
+        if (!isRelevant) {
+          await this.articlesService.updateStatus(articleId, ArticleStatus.SKIPPED);
+          return;
+        }
+        const completed = await this.runFullAnalysis(article, existing);
+        if (!completed) return;
+        existing.preScreenIsRelevant = true;
+        existing.preScreenReason = preResult.shortReason;
+        existing.preScreenAt = new Date();
+        await this.analysisRepo.save(existing);
+        return;
+      }
       if (existing.preScreenIsRelevant === false) {
         await this.articlesService.updateStatus(articleId, ArticleStatus.SKIPPED);
         return;
@@ -134,7 +153,6 @@ export class AiAnalysisService implements OnModuleInit {
       const preResult = await this.callOpenAIPreAnalysis(
         article.title,
         article.summaryFromFeed,
-        undefined,
         undefined,
         article.rawContent,
       );
@@ -192,7 +210,6 @@ export class AiAnalysisService implements OnModuleInit {
   async preAnalyzeArticle(
     articleId: string,
     requiredTaxonomyName?: string,
-    requiredStreamKey?: string,
   ): Promise<ArticleAnalysis> {
     const existing = await this.analysisRepo.findOne({ where: { articleId } });
     if (existing) return existing;
@@ -202,7 +219,6 @@ export class AiAnalysisService implements OnModuleInit {
       article.title,
       article.summaryFromFeed,
       requiredTaxonomyName,
-      requiredStreamKey,
       article.rawContent,
     );
 
@@ -239,30 +255,49 @@ export class AiAnalysisService implements OnModuleInit {
       rawContent?: string | null;
     },
     analysis: ArticleAnalysis,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const articleId = article.id;
 
     try {
       const result = await this.callOpenAI(article);
       const finalScore = Number(result.relevanceScore) * 0.6 + Number(result.qualityScore) * 0.4;
 
-      const technologyInterestIds = await this.resolveSignalLinks(
+      const resolved = await this.resolveSignalLinks(
         result.technologySignals,
         result.interestSignals,
       );
-      const { main, secondary } = await this.resolveStreams(
-        result.mainStreamKey,
-        result.secondaryStreamKeys,
-      );
-
+      const affectedTechnology = result.affectedTechnology
+        ? await this.technologyInterestResolverService.resolveExistingExact(
+            TechnologyInterestKind.TECHNOLOGY,
+            result.affectedTechnology,
+          )
+        : null;
+      const canonicalAffectedTechnology =
+        affectedTechnology && resolved.technologyIds.includes(affectedTechnology.id)
+          ? affectedTechnology.name
+          : null;
       await this.dataSource.transaction(async (manager) => {
         // Mutate the already-fetched entity and save() it, rather than manager.update() with a
         // partial — TypeORM's QueryDeepPartialEntity typing for update() doesn't accept the
         // jsonb Record<string, unknown> shape of releaseData/securityData cleanly.
         analysis.shortSummary = result.shortSummary;
+        analysis.displayHeadline = result.displayHeadline;
+        // The portal receives a canonical taxonomy name, never an untrusted model synonym.
+        analysis.affectedTechnology = canonicalAffectedTechnology;
         analysis.longSummary = result.longSummary;
         analysis.whyItMatters = result.whyItMatters;
         analysis.practicalValue = result.practicalValue;
+        // Keep persistence from retaining model Protect output that contains only release metadata
+        // or explicit absence of a security issue.
+        const persistedProtectContent = normalizeProtectContent(result.protectContent, {
+          materialType: result.materialType,
+          releaseData: result.releaseData,
+          securityData: result.securityData,
+          sourceText: [article.title, article.summaryFromFeed, article.rawContent]
+            .filter(Boolean)
+            .join(' '),
+        });
+        analysis.protectContent = persistedProtectContent;
         analysis.tags = result.tags;
         analysis.relevanceScore = result.relevanceScore;
         analysis.qualityScore = result.qualityScore;
@@ -274,38 +309,27 @@ export class AiAnalysisService implements OnModuleInit {
         analysis.breakingChanges = result.breakingChanges;
         analysis.releaseData = result.releaseData;
         analysis.securityData = result.securityData;
-        analysis.mainStreamId = main?.id ?? null;
-        analysis.shouldIncludeInDailyDigest = result.shouldIncludeInDailyDigest;
-        analysis.shouldIncludeInWeeklyDigest = result.shouldIncludeInWeeklyDigest;
+        const routineRelease = isRoutineRelease({
+          ...result,
+          protectContent: persistedProtectContent,
+        });
+        analysis.shouldIncludeInDailyDigest = !routineRelease && result.shouldIncludeInDailyDigest;
+        analysis.shouldIncludeInWeeklyDigest =
+          !routineRelease && result.shouldIncludeInWeeklyDigest;
         analysis.fullAnalysisAt = new Date();
+        analysis.invalidatedAt = null;
 
         await manager.save(ArticleAnalysis, analysis);
+        // Replace the taxonomy snapshot only after signal resolution succeeds. Keeping this
+        // delete in the same transaction prevents stale links from surviving re-analysis while
+        // preserving the previous snapshot if any write fails.
+        await manager.delete(ArticleTechnologyInterest, { articleId });
 
-        for (const technologyInterestId of technologyInterestIds) {
-          const existingLink = await manager.findOne(ArticleTechnologyInterest, {
-            where: { articleId, technologyInterestId },
-          });
-          if (!existingLink) {
-            await manager.save(
-              ArticleTechnologyInterest,
-              manager.create(ArticleTechnologyInterest, { articleId, technologyInterestId }),
-            );
-          }
-        }
-
-        if (main) {
-          await this.upsertArticleStream(manager, articleId, main.id, true);
-        } else {
-          this.logger.warn(
-            'mainStreamKey did not resolve to a real content stream, skipping primary stream assignment',
-            {
-              articleId,
-              mainStreamKey: result.mainStreamKey,
-            },
+        for (const technologyInterestId of resolved.ids) {
+          await manager.save(
+            ArticleTechnologyInterest,
+            manager.create(ArticleTechnologyInterest, { articleId, technologyInterestId }),
           );
-        }
-        for (const stream of secondary) {
-          await this.upsertArticleStream(manager, articleId, stream.id, false);
         }
       });
 
@@ -318,12 +342,14 @@ export class AiAnalysisService implements OnModuleInit {
         quality: result.qualityScore,
         include: result.shouldIncludeInDailyDigest,
       });
+      return true;
     } catch (err) {
       this.logger.error('Full analysis failed', err, {
         articleId,
         ...this.providerErrorMeta(err, 'full-analysis'),
       });
       await this.articlesService.updateStatus(articleId, ArticleStatus.FAILED);
+      return false;
     }
   }
 
@@ -351,108 +377,72 @@ export class AiAnalysisService implements OnModuleInit {
   }
 
   // Resolves each technologySignals/interestSignals entry against the existing taxonomy catalog
-  // only (TechnologyInterestResolverService.resolveExisting — never resolve()/create). Unmatched
-  // signals are dropped silently: an article's analysis output must never grow the taxonomy.
+  // only (exact canonical name or explicit alias; never resolve()/create or fuzzy similarity).
+  // Unmatched signals are dropped silently: an article's analysis output must never grow or
+  // ambiguously remap the taxonomy.
   private async resolveSignalLinks(
     technologySignals: string[],
     interestSignals: string[],
-  ): Promise<string[]> {
+  ): Promise<{ ids: string[]; technologyIds: string[]; technologyNames: string[] }> {
     const resolvedIds: string[] = [];
+    const technologyIds: string[] = [];
+    const technologyNames: string[] = [];
 
     for (const rawName of technologySignals) {
-      const match = await this.technologyInterestResolverService.resolveExisting(
+      const match = await this.technologyInterestResolverService.resolveExistingExact(
         TechnologyInterestKind.TECHNOLOGY,
         rawName,
       );
-      if (match) resolvedIds.push(match.id);
+      if (match) {
+        resolvedIds.push(match.id);
+        technologyIds.push(match.id);
+        technologyNames.push(match.name);
+      }
     }
 
     for (const rawName of interestSignals) {
-      const match = await this.technologyInterestResolverService.resolveExisting(
+      const match = await this.technologyInterestResolverService.resolveExistingExact(
         TechnologyInterestKind.INTEREST,
         rawName,
       );
       if (match) resolvedIds.push(match.id);
     }
 
-    return Array.from(new Set(resolvedIds));
-  }
-
-  private async resolveStreams(
-    mainStreamKey: string,
-    secondaryStreamKeys: string[],
-  ): Promise<{
-    main: Awaited<ReturnType<ContentStreamQueryService['findByKey']>>;
-    secondary: NonNullable<Awaited<ReturnType<ContentStreamQueryService['findByKey']>>>[];
-  }> {
-    const main = await this.contentStreamQueryService.findByKey(mainStreamKey);
-
-    const secondaryKeys = secondaryStreamKeys
-      .filter((key) => key !== mainStreamKey)
-      .slice(0, MAX_SECONDARY_STREAMS);
-
-    const secondary: NonNullable<Awaited<ReturnType<ContentStreamQueryService['findByKey']>>>[] =
-      [];
-    for (const key of secondaryKeys) {
-      const stream = await this.contentStreamQueryService.findByKey(key);
-      if (stream) secondary.push(stream);
-    }
-
-    return { main, secondary };
-  }
-
-  private async upsertArticleStream(
-    manager: EntityManager,
-    articleId: string,
-    streamId: string,
-    isPrimary: boolean,
-  ): Promise<void> {
-    const existing = await manager.findOne(ArticleStream, { where: { articleId, streamId } });
-    if (existing) {
-      if (existing.isPrimary !== isPrimary) {
-        await manager.update(ArticleStream, existing.id, { isPrimary });
-      }
-      return;
-    }
-    await manager.save(
-      ArticleStream,
-      manager.create(ArticleStream, { articleId, streamId, isPrimary }),
-    );
+    return {
+      ids: Array.from(new Set(resolvedIds)),
+      technologyIds: Array.from(new Set(technologyIds)),
+      technologyNames: Array.from(new Set(technologyNames)),
+    };
   }
 
   private async callOpenAIPreAnalysis(
     title: string,
     summaryFromFeed: string | null,
     requiredTaxonomyName?: string,
-    requiredStreamKey?: string,
     rawContent?: string | null,
   ): Promise<PreAnalysisResult> {
     const model = process.env.OPENAI_MODEL || 'gpt-4o-mini';
 
-    const [taxonomy, streams] = await Promise.all([
-      this.technologyInterestQueryService.findAllActive(),
-      this.contentStreamQueryService.findAll(),
-    ]);
+    const taxonomy = await this.technologyInterestQueryService.findAllActive();
 
     const userContent = [
       `Title: ${title}`,
       summaryFromFeed ? `Description: ${summaryFromFeed.slice(0, 500)}` : null,
-      rawContent ? `Article content excerpt:\n${rawContent.replace(/<[^>]+>/g, ' ').slice(0, 6000)}` : null,
-      `Supported streams: ${requiredStreamKey ?? streams.map((stream) => stream.key).join(', ')}`,
-      `Technologies: ${
-        requiredTaxonomyName ??
-        taxonomy
-          .filter((item) => item.kind === TechnologyInterestKind.TECHNOLOGY)
-          .map((item) => item.name)
-          .join(', ')
-      }`,
-      `Interests: ${
-        requiredTaxonomyName ??
-        taxonomy
-          .filter((item) => item.kind === TechnologyInterestKind.INTEREST)
-          .map((item) => item.name)
-          .join(', ')
-      }`,
+      rawContent
+        ? `Article content excerpt:\n${rawContent.replace(/<[^>]+>/g, ' ').slice(0, 6000)}`
+        : null,
+      requiredTaxonomyName
+        ? `Required technology or interest: ${requiredTaxonomyName}`
+        : `Technologies: ${taxonomy
+            .filter((item) => item.kind === TechnologyInterestKind.TECHNOLOGY)
+            .map((item) => item.name)
+            .join(', ')}`,
+      requiredTaxonomyName
+        ? null
+        : `Interests: ${taxonomy
+            .filter((item) => item.kind === TechnologyInterestKind.INTEREST)
+            .map((item) => item.name)
+            .join(', ')}`,
     ]
       .filter(Boolean)
       .join('\n');
@@ -516,12 +506,21 @@ export class AiAnalysisService implements OnModuleInit {
 
     const raw = response.choices[0]?.message?.content ?? '{}';
     const parsed = JSON.parse(raw);
+    const affectedTechnology =
+      typeof parsed.affectedTechnology === 'string' ? parsed.affectedTechnology.trim() : null;
 
     return {
+      displayHeadline: safeDisplayHeadline(
+        parsed.displayHeadline,
+        article.title,
+        affectedTechnology,
+      ),
+      affectedTechnology,
       shortSummary: String(parsed.shortSummary ?? ''),
       longSummary: String(parsed.longSummary ?? parsed.shortSummary ?? ''),
       whyItMatters: String(parsed.whyItMatters ?? ''),
       practicalValue: String(parsed.practicalValue ?? ''),
+      protectContent: this.parseProtectContent(parsed.protectContent, article),
       tags: Array.isArray(parsed.tags) ? parsed.tags.map(String) : [],
       relevanceScore: clampScore(parsed.relevanceScore),
       qualityScore: clampScore(parsed.qualityScore),
@@ -538,10 +537,6 @@ export class AiAnalysisService implements OnModuleInit {
         parsed.releaseData && typeof parsed.releaseData === 'object' ? parsed.releaseData : null,
       securityData:
         parsed.securityData && typeof parsed.securityData === 'object' ? parsed.securityData : null,
-      mainStreamKey: String(parsed.mainStreamKey ?? ''),
-      secondaryStreamKeys: Array.isArray(parsed.secondaryStreamKeys)
-        ? parsed.secondaryStreamKeys.map(String).slice(0, MAX_SECONDARY_STREAMS)
-        : [],
       technologySignals: Array.isArray(parsed.technologySignals)
         ? parsed.technologySignals.map(String)
         : [],
@@ -552,6 +547,48 @@ export class AiAnalysisService implements OnModuleInit {
       shouldIncludeInWeeklyDigest: Boolean(parsed.shouldIncludeInWeeklyDigest),
     };
   }
+
+  private parseProtectContent(
+    value: unknown,
+    article: { title: string; summaryFromFeed?: string | null; rawContent?: string | null },
+  ): ProtectContent | null {
+    if (!value || typeof value !== 'object') return null;
+    const raw = value as Record<string, unknown>;
+    const summary = typeof raw.summary === 'string' ? raw.summary.trim() : '';
+    const evidence = Array.isArray(raw.evidence)
+      ? raw.evidence
+          .filter((item): item is string => typeof item === 'string')
+          .map((item) => item.trim())
+          .filter(Boolean)
+      : [];
+    const actions = Array.isArray(raw.actions)
+      ? raw.actions
+          .filter((item): item is string => typeof item === 'string')
+          .map((item) => item.trim())
+          .filter(Boolean)
+      : [];
+    const corpus = normalizeText(
+      [article.title, article.summaryFromFeed, article.rawContent].filter(Boolean).join(' '),
+    );
+    const groundedEvidence = evidence.filter((item) => corpus.includes(normalizeText(item)));
+    // Guidance is intentionally discarded unless the model supplied source-grounded evidence.
+    // This prevents a generic specialist article from acquiring invented remediation steps.
+    if (!summary || groundedEvidence.length === 0) return null;
+    return {
+      summary,
+      evidence: groundedEvidence.slice(0, 3),
+      actions: actions.slice(0, 3),
+    };
+  }
+}
+
+function normalizeText(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim()
+    .replace(/\s+/g, ' ');
 }
 
 function clampScore(value: unknown): number {
@@ -564,4 +601,101 @@ function isValidComplexityLevel(value: unknown): value is ArticleComplexityLevel
 
 function isValidMaterialType(value: unknown): value is ArticleMaterialType {
   return (Object.values(ArticleMaterialType) as unknown[]).includes(value);
+}
+
+function normalizeProtectContent(
+  value: ProtectContent | null,
+  context: Pick<FullAnalysisResult, 'materialType' | 'releaseData' | 'securityData'> & {
+    sourceText: string;
+  },
+): ProtectContent | null {
+  if (!value) return null;
+
+  const cves = Array.isArray(context.securityData?.cve)
+    ? context.securityData.cve.filter(
+        (item): item is string => typeof item === 'string' && Boolean(item.trim()),
+      )
+    : [];
+  const severityValue = context.securityData?.severity;
+  const severity = typeof severityValue === 'string' ? normalizeText(severityValue) : '';
+  const sourceText = normalizeText(context.sourceText);
+  const fixedVersion =
+    typeof context.releaseData?.version === 'string' ? context.releaseData.version.trim() : '';
+  const hasSecurityFixMarker =
+    /\bsecurity\s+(?:release|fix(?:es)?|patch(?:es)?)\b/i.test(sourceText) ||
+    /\bupdate\s+urgency\s*security\b/i.test(sourceText);
+  const isConfirmedSecurityRelease =
+    (context.materialType === ArticleMaterialType.RELEASE_NOTES || context.releaseData != null) &&
+    Boolean(fixedVersion) &&
+    sourceText.includes(normalizeText(fixedVersion)) &&
+    /\b(?:high|medium)\b/i.test(severity) &&
+    hasSecurityFixMarker &&
+    (cves.length === 0 || /\bcve\s*\d{4}\s*\d+\b/i.test(sourceText));
+
+  const positiveEvidence = value.evidence.filter((evidence) => {
+    const text = normalizeText(evidence);
+    const hasConcreteChange =
+      /\b(?:security\s+(?:fix(?:es)?|patch(?:es)?|issues?|flaws?)|migration\s+required|compatib\w*|breaking\s+change|boot\s+failure|startup\s+failure|fails?\s+to\s+boot|cannot\s+start|authenticat\w+\s+required|crash\w*|outage\w*|downtime|regression\w*|incident\w*|data\s+loss|remote\s+code\s+execution|production\s+(?:reliab\w*|failure|repair|issue)|replica\s+set.*containers?\s+running|reconnect\w*\s+isolated\s+networks?)\b/i.test(
+        text,
+      );
+    const hasPositiveIssue =
+      /\b(?:cve|vulnerabilit\w*|exploit\w*)\b/i.test(text) ||
+      hasConcreteChange ||
+      (isConfirmedSecurityRelease && hasLocalSeverityCveContext(text, sourceText));
+    const isExplicitAbsence = /\bno\b.*\b(?:advisory|vulnerabilit(?:y|ies))\b/i.test(text);
+
+    // Boilerplate may share an excerpt with a real fix; reject only metadata-only evidence.
+    return hasPositiveIssue && (!isExplicitAbsence || hasConcreteChange);
+  });
+
+  if (positiveEvidence.length === 0) return null;
+
+  const groundedActions = value.actions.filter((action) => {
+    const normalizedAction = normalizeText(action);
+    if (sourceText.includes(normalizedAction)) return true;
+    return isConfirmedSecurityRelease && isNarrowSecurityReleaseAction(action, fixedVersion);
+  });
+
+  return { ...value, evidence: positiveEvidence, actions: groundedActions.slice(0, 3) };
+}
+
+function isNarrowSecurityReleaseAction(action: string, fixedVersion: string): boolean {
+  const normalized = normalizeText(action);
+  if (!normalized || !fixedVersion) return false;
+  if (
+    /\b(?:older than|before|or later|and newer|at least|latest|rotate|monitor|disable|restrict|scan|rollback)\b/i.test(
+      normalized,
+    )
+  ) {
+    return false;
+  }
+  const checksDeployedVersion =
+    /\bcheck\b.*\bdeployed\b.*\b(?:version|major(?: line)?)\b.*\b(?:advisory|official(?:\s+[a-z0-9._-]+){0,3}\s+release)\b/i.test(
+      normalized,
+    );
+  const plansExactUpgrade =
+    normalized.includes(normalizeText(fixedVersion)) &&
+    /\bplan\b.*\bupgrade\b.*\b(?:exactly\s+)?(?:to\s+)?[a-z0-9._-]+\b/i.test(normalized);
+  return checksDeployedVersion || plansExactUpgrade;
+}
+
+function hasLocalSeverityCveContext(evidence: string, source: string): boolean {
+  if (!/\b(?:high|medium)\b/i.test(evidence)) return false;
+  const meaningfulWords = evidence
+    .split(' ')
+    .filter(
+      (word) => word.length > 2 && !new Set(['the', 'and', 'for', 'with', 'during']).has(word),
+    );
+  if (meaningfulWords.length < 5) return false;
+
+  const sourceTokens = source.split(' ');
+  const evidenceTokens = evidence.split(' ');
+  for (let index = 0; index <= sourceTokens.length - evidenceTokens.length; index++) {
+    if (!evidenceTokens.every((token, offset) => sourceTokens[index + offset] === token)) {
+      continue;
+    }
+    const preceding = sourceTokens.slice(Math.max(0, index - 12), index).join(' ');
+    if (/\bcve\s*\d{4}\s*\d+\b/i.test(preceding)) return true;
+  }
+  return false;
 }

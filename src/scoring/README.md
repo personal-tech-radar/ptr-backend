@@ -7,7 +7,7 @@ builders, and anonymous preview. Callers resolve database-backed inputs before i
 
 ## Formula
 
-For an article eligible by selected stream, the weighted base score is:
+For an article eligible by the flat taxonomy feed, the weighted base score is:
 
 ```text
 base = technologyMatch × technologyWeight
@@ -28,7 +28,7 @@ ordering.
 ## Invariants
 
 - The service is deterministic for identical input and configuration.
-- Stream mismatch is the only hard exclusion.
+- Taxonomy and source filters are resolved before scoring; scoring reads no legacy catalog data.
 - Global article analysis is user-independent.
 - Source adjustments are bounded and cannot permanently exclude a source.
 - Feed and digest callers share this implementation.
