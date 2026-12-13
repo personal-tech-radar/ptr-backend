@@ -53,6 +53,7 @@ describe('FeedQueryService', () => {
         {
           articleId: 'article-1',
           shortSummary: 'summary',
+          whyItMatters: 'This matters to platform teams.',
           article: {
             id: 'article-1',
             sourceId: 'source-1',
@@ -86,6 +87,7 @@ describe('FeedQueryService', () => {
     );
     const result = await service.getFeed('user-1', { days: 1, beforeDate: '2026-11-23' });
     expect(result.days[0].articles[0].articleId).toBe('article-1');
+    expect(result.days[0].articles[0].whyItMatters).toBe('This matters to platform teams.');
     expect(result.days[0].articles[0].direction).toBe(DigestDirection.DISCOVER);
     expect(analysisQb.andWhere).toHaveBeenCalledWith('a.status = :status', {
       status: ArticleStatus.ANALYZED,

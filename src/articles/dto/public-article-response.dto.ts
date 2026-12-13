@@ -31,6 +31,8 @@ export class PublicArticleResponseDto {
   summary: string | null;
   @ApiPropertyOptional({ description: 'Detailed three-paragraph article-page summary.' })
   longSummary: string | null;
+  @ApiPropertyOptional({ nullable: true, description: 'Why this article matters to the reader.' })
+  whyItMatters: string | null;
   @ApiPropertyOptional({ type: Object, nullable: true })
   protectContent: ProtectContent | null;
   @ApiProperty({ type: [PublicTaxonomyItemDto] })

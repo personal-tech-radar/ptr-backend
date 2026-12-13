@@ -46,9 +46,8 @@ export class EmailTemplateService {
     stats?: DigestStats,
     viewAllUrl?: string,
   ): string {
-    const cadence = /weekly/i.test(subject) ? 'Weekly digest' : 'Daily digest';
-    const displayHeading = this.displayHeading(subject);
-    const renderedItems = this.renderSectionsHtml(items, viewAllUrl);
+    const digestLabel = this.digestLabel(subject);
+    const renderedItems = this.renderSectionsHtml(items);
 
     return `<!DOCTYPE html>
 <html lang="en">
@@ -67,10 +66,9 @@ export class EmailTemplateService {
   <div style="background:${COLORS.background};color:${COLORS.text};padding:40px 16px;box-sizing:border-box;min-height:100vh;">
     <div style="max-width:640px;margin:0 auto;">
       <div style="font-size:22px;font-weight:700;color:${COLORS.text};letter-spacing:-0.01em;margin-bottom:8px;">Personal Tech Radar<span>_</span></div>
-      <div style="font-size:12px;color:${COLORS.cyan};margin-bottom:28px;">${cadence}</div>
+      <div style="font-size:12px;color:${COLORS.cyan};margin-bottom:28px;">${escapeHtml(digestLabel)}</div>
       <div style="border-top:1px dashed ${COLORS.line};margin-bottom:28px;"></div>
 
-      <h1 style="font-size:28px;line-height:1.25;font-weight:700;color:${COLORS.text};margin:0 0 20px;">${escapeHtml(displayHeading)}</h1>
       <p style="font-size:13.5px;line-height:1.85;color:${COLORS.muted};margin:0 0 36px;">${escapeHtml(intro)}</p>
       ${viewAllUrl ? this.renderCallToActionHtml(viewAllUrl) : ''}
       ${renderedItems}
@@ -92,7 +90,7 @@ export class EmailTemplateService {
     stats?: DigestStats,
     viewAllUrl?: string,
   ): string {
-    const lines: string[] = ['Personal Tech Radar', this.displayHeading(subject), '', intro, ''];
+    const lines: string[] = ['Personal Tech Radar', this.digestLabel(subject), '', intro, ''];
     if (viewAllUrl) lines.push(`View all: ${viewAllUrl}`, '');
     const groups = items.some((item) => item.direction)
       ? (
@@ -109,15 +107,21 @@ export class EmailTemplateService {
       if (group.items.length === 0) continue;
       if (group.heading) lines.push(group.heading);
       for (const item of group.items) {
-        lines.push(item.displayHeadline ?? item.title, item.sourceName);
-        if (item.affectedTechnology) lines.push(`Technology: ${item.affectedTechnology}`);
+        lines.push(item.displayHeadline ?? item.title);
+        lines.push(
+          item.direction === DigestDirection.PROTECT
+            ? `Source: ${item.sourceName}`
+            : item.sourceName,
+        );
+        if (item.direction === DigestDirection.PROTECT && item.affectedTechnology) {
+          lines.push(`Technology: ${item.affectedTechnology}`);
+        }
         if (item.direction === DigestDirection.PROTECT && item.protectContent) {
           lines.push(`Protect: ${item.protectContent.summary}`);
           item.protectContent.evidence.forEach((value) => lines.push(`Evidence: ${value}`));
           item.protectContent.actions.forEach((value) => lines.push(`Action: ${value}`));
         } else {
           lines.push(item.shortSummary);
-          if (item.whyItMatters) lines.push(item.whyItMatters);
         }
         if (item.matchedInterests?.length)
           lines.push(`Topics: ${item.matchedInterests.join(', ')}`);
@@ -150,8 +154,8 @@ export class EmailTemplateService {
     return `
       <div style="margin-bottom:28px;padding-bottom:24px;border-bottom:1px dashed ${COLORS.line};">
         <a href="${escapeAttribute(item.trackingUrl)}" style="display:block;text-decoration:none;color:${COLORS.text};font-size:18px;font-weight:700;line-height:1.45;margin-bottom:6px;">${escapeHtml(item.displayHeadline ?? item.title)}</a>
-        <div style="font-size:11.5px;color:${COLORS.purple};margin-bottom:8px;">${escapeHtml(item.sourceName)}</div>
-        ${item.affectedTechnology ? `<div style="font-size:11.5px;color:${COLORS.cyan};margin:0 0 8px;">Technology: ${escapeHtml(item.affectedTechnology)}</div>` : ''}
+        <div style="font-size:11.5px;color:${item.direction === DigestDirection.PROTECT ? COLORS.cyan : COLORS.purple};margin-bottom:8px;">${escapeHtml(item.direction === DigestDirection.PROTECT ? `Source: ${item.sourceName}` : item.sourceName)}</div>
+        ${item.direction === DigestDirection.PROTECT && item.affectedTechnology ? `<div style="font-size:11.5px;color:${COLORS.cyan};margin:0 0 8px;">Technology: ${escapeHtml(item.affectedTechnology)}</div>` : ''}
         ${this.renderMainSummaryHtml(item)}
         ${item.direction === DigestDirection.PROTECT ? this.renderProtectDetailsHtml(item.protectContent) : ''}
         ${item.matchedInterests?.length ? `<div style="font-size:11.5px;color:${COLORS.cyan};margin:0 0 12px;">${escapeHtml(item.matchedInterests.join(' · '))}</div>` : ''}
@@ -166,7 +170,7 @@ export class EmailTemplateService {
       </div>`;
   }
 
-  private renderSectionsHtml(items: DigestEmailItem[], viewAllUrl?: string): string {
+  private renderSectionsHtml(items: DigestEmailItem[]): string {
     if (!items.some((item) => item.direction)) {
       return items.map((item) => this.renderItemHtml(item)).join('');
     }
@@ -183,9 +187,7 @@ export class EmailTemplateService {
       item.direction === DigestDirection.PROTECT && item.protectContent?.summary
         ? item.protectContent.summary
         : item.shortSummary;
-    const whyItMatters =
-      item.direction === DigestDirection.PROTECT ? '' : (item.whyItMatters ?? '');
-    return `<p style="font-size:13px;line-height:1.8;color:${COLORS.muted};margin:0 0 12px;">${escapeHtml(summary)}</p>${whyItMatters ? `<p style="font-size:12px;line-height:1.7;color:${COLORS.steel};margin:0 0 12px;">${escapeHtml(whyItMatters)}</p>` : ''}`;
+    return `<p style="font-size:13px;line-height:1.8;color:${COLORS.muted};margin:0 0 12px;">${escapeHtml(summary)}</p>`;
   }
 
   private renderProtectDetailsHtml(content?: ProtectContent | null): string {
@@ -215,8 +217,11 @@ export class EmailTemplateService {
     </div>`;
   }
 
-  private displayHeading(subject: string): string {
-    return subject.match(/^(?:Daily|Weekly) Digest \/ \d{4}\.\d{2}\.\d{2}/)?.[0] ?? subject;
+  private digestLabel(subject: string): string {
+    const match = subject.match(/^(Daily|Weekly) Digest \/ (\d{4}\.\d{2}\.\d{2})/i);
+    return match
+      ? `${match[1][0].toUpperCase()}${match[1].slice(1).toLowerCase()} Digest · ${match[2]}`
+      : subject;
   }
 }
 

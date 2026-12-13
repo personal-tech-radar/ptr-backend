@@ -222,6 +222,7 @@ export class PublicFeedPreviewService {
       sourceName: analysis.article.source?.name ?? '',
       publishedAt: analysis.article.publishedAt as Date,
       shortSummary: analysis.shortSummary ?? '',
+      whyItMatters: analysis.whyItMatters ?? null,
       complexityLevel: analysis.complexityLevel,
       materialType: analysis.materialType,
       score,

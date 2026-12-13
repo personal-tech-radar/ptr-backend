@@ -27,6 +27,7 @@ function makeAnalysis(
     articleId,
     id: `analysis-${articleId}`,
     shortSummary: 'summary',
+    whyItMatters: 'This matters to platform teams.',
     qualityScore: opts.qualityScore ?? 70,
     complexityLevel: opts.complexityLevel ?? ArticleComplexityLevel.INTERMEDIATE,
     materialType: null,
@@ -155,6 +156,7 @@ describe('PublicFeedPreviewService', () => {
       expect(result.data.map((d) => d.articleId)).toEqual(['match-1', 'match-2']);
       expect(result.data[0].score).toBeGreaterThan(result.data[1].score);
       expect(result.data[0]).toHaveProperty('score');
+      expect(result.data[0].whyItMatters).toBe('This matters to platform teams.');
       expect(
         qb.andWhere.mock.calls.some(([sql]: [string]) =>
           sql.includes('article_technology_interests'),

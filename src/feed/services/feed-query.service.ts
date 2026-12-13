@@ -413,6 +413,7 @@ export class FeedQueryService {
       sourceName: analysis.article.source?.name ?? '',
       publishedAt: analysis.article.publishedAt as Date,
       shortSummary: analysis.shortSummary ?? '',
+      whyItMatters: analysis.whyItMatters ?? null,
       protectContent: analysis.protectContent,
       complexityLevel: analysis.complexityLevel,
       materialType: analysis.materialType,

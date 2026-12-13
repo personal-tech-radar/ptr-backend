@@ -83,6 +83,7 @@ export class PublicArticlesService {
         publishedAt: article.publishedAt,
         summary: analysis.shortSummary ?? article.summaryFromFeed,
         longSummary: analysis.longSummary ?? analysis.shortSummary ?? article.summaryFromFeed,
+        whyItMatters: analysis.whyItMatters ?? null,
         protectContent: analysis.protectContent,
         technologies: mapTaxonomy(TechnologyInterestKind.TECHNOLOGY),
         interests: mapTaxonomy(TechnologyInterestKind.INTEREST),

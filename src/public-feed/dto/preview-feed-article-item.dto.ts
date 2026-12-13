@@ -28,6 +28,9 @@ export class PreviewFeedArticleItemDto {
   @ApiProperty({ description: 'Short summary', example: 'A quick tour of module boundaries.' })
   shortSummary: string;
 
+  @ApiProperty({ nullable: true, description: 'Why this article matters to the reader.' })
+  whyItMatters: string | null;
+
   @ApiProperty({
     description: 'Complexity level',
     enum: ArticleComplexityLevel,

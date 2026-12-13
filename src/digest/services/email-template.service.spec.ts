@@ -58,8 +58,8 @@ describe('EmailTemplateService', () => {
         'https://app.example.com/radar',
       );
 
-      expect(html).toContain('<h1');
-      expect(html).toContain('Daily Digest / 2026.12.08');
+      expect(html).toContain('Daily Digest · 2026.12.08');
+      expect(html).not.toContain('<h1');
       expect(html).toContain('View all on your radar');
       expect(html).not.toContain('item.position');
       expect(html).not.toContain('>1.</div>');
@@ -83,33 +83,15 @@ describe('EmailTemplateService', () => {
     });
   });
 
-  describe('whyItMatters rendering', () => {
-    const dailyItem: DigestEmailItem = { ...item, whyItMatters: undefined };
-    const weeklyItem: DigestEmailItem = { ...item, whyItMatters: 'It matters a lot.' };
+  it('never renders whyItMatters in digest cards', () => {
+    const withWhy: DigestEmailItem = { ...item, whyItMatters: 'It matters a lot.' };
 
-    it('omits the whyItMatters block in HTML when not present (daily digest)', () => {
-      const html = service.renderHtml('Subject', 'Intro text', [dailyItem]);
-
-      expect(html).not.toContain('It matters a lot.');
-    });
-
-    it('includes the whyItMatters block in HTML when present (weekly digest)', () => {
-      const html = service.renderHtml('Subject', 'Intro text', [weeklyItem]);
-
-      expect(html).toContain('It matters a lot.');
-    });
-
-    it('omits the whyItMatters line in plain text when not present (daily digest)', () => {
-      const text = service.renderText('Subject', 'Intro text', [dailyItem]);
-
-      expect(text).not.toContain('It matters a lot.');
-    });
-
-    it('includes the whyItMatters line in plain text when present (weekly digest)', () => {
-      const text = service.renderText('Subject', 'Intro text', [weeklyItem]);
-
-      expect(text).toContain('It matters a lot.');
-    });
+    expect(service.renderHtml('Subject', 'Intro text', [withWhy])).not.toContain(
+      'It matters a lot.',
+    );
+    expect(service.renderText('Subject', 'Intro text', [withWhy])).not.toContain(
+      'It matters a lot.',
+    );
   });
 
   describe('footer statistics block', () => {
@@ -163,19 +145,37 @@ describe('EmailTemplateService', () => {
     });
   });
 
-  it('keeps the full subject in the document title but uses the base digest heading in HTML and text', () => {
+  it('keeps the full subject in the document title and puts the cadence/date under the logo', () => {
     const subject = 'Daily Digest / 2026.12.08 A useful first sentence.';
     const html = service.renderHtml(subject, 'A useful first sentence.', [item]);
     const text = service.renderText(subject, 'A useful first sentence.', [item]);
 
     expect(html).toContain(`<title>${subject}</title>`);
-    expect(html).toContain(
-      '<h1 style="font-size:28px;line-height:1.25;font-weight:700;color:#BCBEC3;margin:0 0 20px;">Daily Digest / 2026.12.08</h1>',
-    );
+    expect(html).toContain('Daily Digest · 2026.12.08');
+    expect(html).not.toContain('<h1');
     expect(text).toContain(
-      'Personal Tech Radar\nDaily Digest / 2026.12.08\n\nA useful first sentence.',
+      'Personal Tech Radar\nDaily Digest · 2026.12.08\n\nA useful first sentence.',
     );
     expect(text).not.toContain(subject);
+  });
+
+  it('formats Protect source and technology labels while keeping Discover source identity only', () => {
+    const html = service.renderHtml('Daily Digest / 2026.12.12', 'Intro text', [
+      { ...item, direction: DigestDirection.DISCOVER, affectedTechnology: 'NestJS' },
+      { ...item, direction: DigestDirection.PROTECT, affectedTechnology: 'Express.js' },
+    ]);
+    const text = service.renderText('Daily Digest / 2026.12.12', 'Intro text', [
+      { ...item, direction: DigestDirection.DISCOVER, affectedTechnology: 'NestJS' },
+      { ...item, direction: DigestDirection.PROTECT, affectedTechnology: 'Express.js' },
+    ]);
+
+    expect(html).toContain('Source: Engineering Blog');
+    expect(html).toContain('Technology: Express.js');
+    expect(html).not.toContain('Technology: NestJS');
+    expect(text).toContain('Engineering Blog');
+    expect(text).toContain('Source: Engineering Blog');
+    expect(text).toContain('Technology: Express.js');
+    expect(text).not.toContain('Technology: NestJS');
   });
 
   describe('saveUrl rendering (personal digests)', () => {
