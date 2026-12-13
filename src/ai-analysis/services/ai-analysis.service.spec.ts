@@ -1,4 +1,6 @@
 import { ArticleSkipReason, ArticleStatus } from '../../articles/entities/article.entity';
+import { readFileSync } from 'fs';
+import * as path from 'path';
 import { Logger } from '@nestjs/common';
 import { TechnologyInterestKind } from '../../taxonomy/entities/technology-interest.entity';
 import { AiAnalysisService } from './ai-analysis.service';
@@ -8,6 +10,72 @@ import { ArticleTechnologyInterest } from '../entities/article-technology-intere
 function openAiResponse(payload: unknown) {
   return { choices: [{ message: { content: JSON.stringify(payload) } }] };
 }
+
+describe('analyze-article prompt contract', () => {
+  const prompt = readFileSync(
+    path.resolve(__dirname, '../instructions/analyze-article.txt'),
+    'utf8',
+  );
+
+  it.each([
+    ['GCP connection-draining guide', 'a concrete implementation detail'],
+    ['incident postmortem', 'incident lesson'],
+    ['Redis agent-memory technical deep dive', 'implementation detail'],
+  ])('keeps grounded %s eligible for Daily through the shared guidance', (_caseName, phrase) => {
+    expect(prompt).toContain(phrase);
+    expect(prompt).toContain('even when evergreen and also suitable for Weekly');
+  });
+
+  it('keeps low-value announcements and privileged vendor examples out of Daily guidance', () => {
+    expect(prompt).toContain('vendor marketing');
+    expect(prompt).toContain('event recap without implementation details');
+    expect(prompt).toContain('routine release notes');
+    expect(prompt).toContain('do not name a particular vendor/version as a privileged example');
+    expect(prompt).not.toContain('Dokploy v0.31.9');
+    expect(prompt).not.toContain('Dokploy v0.31.11');
+  });
+
+  it('requires immediately usable technical substance for Discover Daily inclusion', () => {
+    expect(prompt).toContain(
+      'Set shouldIncludeInDailyDigest true for Discover only when the source gives a concrete implementation detail, design pattern, incident lesson, technical case-study result, or immediately usable engineering decision',
+    );
+    expect(prompt).toContain(
+      'project governance/process debate or vendor policy/risk statement without a technical mechanism is Weekly-only or neither',
+    );
+    expect(prompt).toContain(
+      'do not turn project governance/process debate or vendor policy/risk statements into engineering actions without a stated technical mechanism',
+    );
+    expect(prompt).toContain(
+      'Do not invent monitoring, validation, security controls, or follow-up steps absent from the source',
+    );
+  });
+
+  it('requires source-grounded security-release actions without guessing scope or mitigations', () => {
+    expect(prompt).toContain('actions supported by the supplied source as a whole');
+    expect(prompt).toContain(
+      'When an official security release names CVEs or concrete security fixes and shows an exact fixed version, require 1-2 actions',
+    );
+    expect(prompt).toContain(
+      'Check your deployed [technology] version/major line against the official advisory',
+    );
+    expect(prompt).toContain('do not infer affected version ranges or extra mitigations');
+    expect(prompt).toContain(
+      'Do not invent monitoring, validation, security controls, or follow-up steps absent from the source',
+    );
+    expect(prompt).toContain('actions may be empty when the source supplies no concrete next step');
+    expect(prompt).toContain(
+      'Check your deployed [technology] version/major line against the official advisory. Plan upgrade to exactly [version named in source] if applicable.',
+    );
+    expect(prompt).toContain('older than 8.12.2');
+    expect(prompt).toContain('before 24.24.0');
+    expect(prompt).toContain('24.24.0 or later');
+    expect(prompt).toContain('24.24.0 and newer');
+    expect(prompt).toContain(
+      'For an official security release containing a concrete CVE or security-fix excerpt, protectContent MUST be non-null with 1-3 exact evidence excerpts copied byte-for-byte from the supplied source',
+    );
+    expect(prompt).toContain('do not emit null merely because the version is unfamiliar');
+  });
+});
 
 describe('AiAnalysisService', () => {
   let service: AiAnalysisService;
@@ -118,6 +186,22 @@ describe('AiAnalysisService', () => {
         articleId,
         ArticleStatus.SKIPPED,
         ArticleSkipReason.PUBLICATION_DATE_IN_FUTURE,
+      );
+    });
+
+    it('skips an article older than the 168h analysis window before calling OpenAI', async () => {
+      mockArticlesService.findOne.mockResolvedValue({
+        ...article,
+        publishedAt: new Date(Date.now() - 169 * 60 * 60 * 1000),
+      });
+
+      await service.analyzeArticle(articleId);
+
+      expect(mockOpenAi.chat.completions.create).not.toHaveBeenCalled();
+      expect(mockArticlesService.updateStatus).toHaveBeenCalledWith(
+        articleId,
+        ArticleStatus.SKIPPED,
+        ArticleSkipReason.PUBLICATION_DATE_TOO_OLD,
       );
     });
 
@@ -567,12 +651,152 @@ describe('AiAnalysisService', () => {
       );
     });
 
+    it.each([
+      ['a signed tag', 'The release includes a signed tag.'],
+      ['a release cut', 'The release was cut from the stable branch.'],
+      ['an absent advisory', 'No security advisory or vulnerability was found.'],
+      ['a routine changelog', 'This routine changelog lists dependency and documentation updates.'],
+      ['a documentation fix', 'Fix documentation typos in the installation guide.'],
+      ['a UI fix', 'Fix the dashboard UI spacing on mobile.'],
+      ['a typo fix', 'Fix a typo in the release notes.'],
+    ])('persists null Protect content for %s without a positive issue', async (_label, source) => {
+      mockArticlesService.findOne.mockResolvedValue({
+        ...article,
+        summaryFromFeed: source,
+        rawContent: source,
+      });
+      mockFullAnalysis({
+        protectContent: {
+          summary: source,
+          evidence: [source],
+          actions: [],
+        },
+      });
+
+      await service.analyzeArticle(articleId);
+
+      expect(mockManager.save).toHaveBeenCalledWith(
+        ArticleAnalysis,
+        expect.objectContaining({ protectContent: null }),
+      );
+    });
+
+    it.each([
+      'fix(mongo): keep replica set containers running',
+      'fix(traefik): reconnect isolated networks',
+      'Strapi fails to boot after the configuration change',
+    ])('keeps consequential reliability evidence for %s', async (source) => {
+      mockArticlesService.findOne.mockResolvedValue({
+        ...article,
+        summaryFromFeed: source,
+        rawContent: source,
+      });
+      mockFullAnalysis({
+        protectContent: {
+          summary: source,
+          evidence: [source],
+          actions: [],
+        },
+      });
+
+      await service.analyzeArticle(articleId);
+
+      expect(mockManager.save).toHaveBeenCalledWith(
+        ArticleAnalysis,
+        expect.objectContaining({
+          protectContent: expect.objectContaining({ evidence: [source] }),
+        }),
+      );
+    });
+
+    it('keeps concrete Protect evidence when metadata boilerplate shares the excerpt', async () => {
+      const source = 'The signed release fixes a vulnerability affecting HTTP/2 clients.';
+      mockArticlesService.findOne.mockResolvedValue({
+        ...article,
+        summaryFromFeed: source,
+        rawContent: source,
+      });
+      mockFullAnalysis({
+        protectContent: {
+          summary: source,
+          evidence: [source],
+          actions: [],
+        },
+      });
+
+      await service.analyzeArticle(articleId);
+
+      expect(mockManager.save).toHaveBeenCalledWith(
+        ArticleAnalysis,
+        expect.objectContaining({
+          protectContent: expect.objectContaining({ evidence: [source] }),
+        }),
+      );
+    });
+
+    it('keeps High security-release evidence with composite raw severity', async () => {
+      const source =
+        'This is a security release. CVE-2026-1234: http2: keep FileHandle alive during in-flight reads — High.';
+      const evidence = 'http2: keep FileHandle alive during in-flight reads — High';
+      mockArticlesService.findOne.mockResolvedValue({
+        ...article,
+        title: 'Node.js 26.15.0 security release',
+        summaryFromFeed: source,
+        rawContent: source,
+      });
+      mockFullAnalysis({
+        materialType: 'release_notes',
+        releaseData: { version: '26.15.0' },
+        securityData: { cve: ['CVE-2026-1234'], severity: 'high and medium' },
+        protectContent: {
+          summary: evidence,
+          evidence: [evidence],
+          actions: [],
+        },
+      });
+
+      await service.analyzeArticle(articleId);
+
+      expect(mockManager.save).toHaveBeenCalledWith(
+        ArticleAnalysis,
+        expect.objectContaining({
+          protectContent: expect.objectContaining({ evidence: [evidence] }),
+        }),
+      );
+    });
+
+    it('rejects High security evidence without a nearby CVE point', async () => {
+      const source =
+        'This is a security release. CVE-2026-1234 affects Node.js. The release notes also list package metadata, platform notes, dependency updates, documentation changes, UI adjustments, and routine entries. High severity issues are listed below in the release notes.';
+      const evidence = 'High severity issues are listed below in the release notes';
+      mockArticlesService.findOne.mockResolvedValue({
+        ...article,
+        title: 'Node.js 26.15.0 security release',
+        summaryFromFeed: source,
+        rawContent: source,
+      });
+      mockFullAnalysis({
+        materialType: 'release_notes',
+        releaseData: { version: '26.15.0' },
+        securityData: { cve: ['CVE-2026-1234'], severity: 'high and medium' },
+        protectContent: { summary: evidence, evidence: [evidence], actions: [] },
+      });
+
+      await service.analyzeArticle(articleId);
+
+      expect(mockManager.save).toHaveBeenCalledWith(
+        ArticleAnalysis,
+        expect.objectContaining({ protectContent: null }),
+      );
+    });
+
     it('persists the affected technology selected by analysis only when it is article-linked', async () => {
       mockArticlesService.findOne.mockResolvedValue({
         ...article,
         title: 'Angular and React security update',
         summaryFromFeed: 'A React vulnerability affects applications using Angular and React.',
-        rawContent: 'Update React to address the vulnerability.',
+        rawContent:
+          'Update React to address the vulnerability. Review React and update dependencies.',
       });
       mockFullAnalysis({
         affectedTechnology: 'React',
@@ -619,11 +843,12 @@ describe('AiAnalysisService', () => {
       );
     });
 
-    it('rejects unrelated Protect advice that only shares corpus words', async () => {
+    it('preserves a readable Protect summary and source-grounded actions', async () => {
       mockArticlesService.findOne.mockResolvedValue({
         ...article,
         summaryFromFeed: 'A vulnerability affects React applications.',
-        rawContent: 'Update React to address the vulnerability.',
+        rawContent:
+          'Update React to address the vulnerability. Review React and update dependencies.',
       });
       mockFullAnalysis({
         protectContent: {
@@ -639,25 +864,34 @@ describe('AiAnalysisService', () => {
         ArticleAnalysis,
         expect.objectContaining({
           protectContent: {
-            summary: 'Source evidence: vulnerability affects React',
+            summary: 'The vulnerability may affect applications.',
             evidence: ['vulnerability affects React'],
-            actions: [],
+            actions: ['Review React and update dependencies'],
           },
         }),
       );
     });
 
-    it('falls back to source evidence when Protect summary adds an unsupported action', async () => {
+    it('preserves a paraphrased security summary and natural version actions', async () => {
       mockArticlesService.findOne.mockResolvedValue({
         ...article,
-        summaryFromFeed: 'A vulnerability affects React applications.',
-        rawContent: 'A vulnerability affects React applications.',
+        title: 'Redis 7.2.6 security release',
+        summaryFromFeed: 'Redis 7.2.6 fixes CVE-2026-1234 affecting ACL authentication.',
+        rawContent:
+          'Security release Redis 7.2.6 fixes CVE-2026-1234 affecting ACL authentication.',
       });
       mockFullAnalysis({
+        materialType: 'release_notes',
+        releaseData: { version: '7.2.6' },
+        securityData: { cve: ['CVE-2026-1234'], severity: 'high' },
         protectContent: {
-          summary: 'Upgrade React immediately and rotate every credential.',
-          evidence: ['vulnerability affects React applications'],
-          actions: [],
+          summary: 'Redis fixes an ACL authentication vulnerability in this security release.',
+          evidence: ['CVE-2026-1234'],
+          actions: [
+            'Check the deployed Redis major line against the advisory.',
+            'Plan an upgrade to Redis 7.2.6.',
+            'Rotate every credential and enable monitoring.',
+          ],
         },
       });
 
@@ -667,25 +901,36 @@ describe('AiAnalysisService', () => {
         ArticleAnalysis,
         expect.objectContaining({
           protectContent: {
-            summary: 'Source evidence: vulnerability affects React applications',
-            evidence: ['vulnerability affects React applications'],
-            actions: [],
+            summary: 'Redis fixes an ACL authentication vulnerability in this security release.',
+            evidence: ['CVE-2026-1234'],
+            actions: [
+              'Check the deployed Redis major line against the advisory.',
+              'Plan an upgrade to Redis 7.2.6.',
+            ],
           },
         }),
       );
     });
 
-    it('rejects an ungrounded action repeated in the Protect summary', async () => {
+    it('preserves Redis security-release actions without a CVE identifier', async () => {
       mockArticlesService.findOne.mockResolvedValue({
         ...article,
-        summaryFromFeed: 'A vulnerability affects React applications.',
-        rawContent: 'A vulnerability affects React applications.',
+        title: 'Redis 8.12.2',
+        summaryFromFeed: 'Update urgency: SECURITY',
+        rawContent: 'Redis 8.12.2 includes Security fixes for high-severity issues.',
       });
       mockFullAnalysis({
+        materialType: 'release_notes',
+        releaseData: { version: '8.12.2' },
+        securityData: { severity: 'high' },
         protectContent: {
-          summary: 'The vulnerability affects React applications; rotate every credential.',
-          evidence: ['vulnerability affects React applications'],
-          actions: ['rotate every credential'],
+          summary: 'Redis 8.12.2 contains security fixes.',
+          evidence: ['Security fixes'],
+          actions: [
+            'Check your deployed Redis version against the official 8.12.2 release.',
+            'Plan upgrade to exactly 8.12.2.',
+            'Enable monitoring and rotate every credential.',
+          ],
         },
       });
 
@@ -695,10 +940,37 @@ describe('AiAnalysisService', () => {
         ArticleAnalysis,
         expect.objectContaining({
           protectContent: {
-            summary: 'Source evidence: vulnerability affects React applications',
-            evidence: ['vulnerability affects React applications'],
-            actions: [],
+            summary: 'Redis 8.12.2 contains security fixes.',
+            evidence: ['Security fixes'],
+            actions: [
+              'Check your deployed Redis version against the official 8.12.2 release.',
+              'Plan upgrade to exactly 8.12.2.',
+            ],
           },
+        }),
+      );
+    });
+
+    it('keeps invented Protect content null when no exact evidence is supplied', async () => {
+      mockArticlesService.findOne.mockResolvedValue({
+        ...article,
+        summaryFromFeed: 'A vulnerability affects React applications.',
+        rawContent: 'A vulnerability affects React applications.',
+      });
+      mockFullAnalysis({
+        protectContent: {
+          summary: 'A separate issue requires rotating every credential.',
+          evidence: ['CVE-2026-9999'],
+          actions: ['Rotate every credential.'],
+        },
+      });
+
+      await service.analyzeArticle(articleId);
+
+      expect(mockManager.save).toHaveBeenCalledWith(
+        ArticleAnalysis,
+        expect.objectContaining({
+          protectContent: null,
         }),
       );
     });

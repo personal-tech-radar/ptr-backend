@@ -573,6 +573,134 @@ describe('SourceCandidatesService', () => {
     expect(candidateRepo.create).not.toHaveBeenCalled();
   });
 
+  it('accepts a scoped RSS feed when entries belong to its parent publication section', async () => {
+    extractionService.extract.mockReturnValue({
+      success: true,
+      isArticle: true,
+      title: 'TypeScript article',
+    });
+    discoveryService.discoverEntryPoints.mockResolvedValueOnce({
+      success: true,
+      method: WebDiscoveryMethod.RSS,
+      feedUrl: 'https://devblogs.microsoft.com/typescript/feed/',
+      entryUrls: ['https://devblogs.microsoft.com/typescript/type-narrowing-improvements'],
+    });
+
+    await expect(
+      service.verifyAndPersist({
+        url: 'https://devblogs.microsoft.com/typescript/feed/',
+        technologyInterestId: 'typescript-taxonomy',
+      }),
+    ).resolves.toMatchObject({ status: SourceCandidateStatus.VERIFIED });
+  });
+
+  it('accepts a technology feed redirect to its scoped parent section', async () => {
+    extractionService.extract.mockReturnValue({
+      success: true,
+      isArticle: true,
+      title: 'Blog article',
+    });
+    discoveryService.discoverEntryPoints.mockResolvedValueOnce({
+      success: true,
+      method: WebDiscoveryMethod.RSS,
+      feedUrl: 'https://example.com/blog/feed',
+      entryUrls: ['https://example.com/blog/article-one'],
+    });
+    httpService.request.mockImplementation(async ({ url }: { url: string }) => ({
+      status: 200,
+      data: '<article>technical article</article>',
+      url: url === 'https://example.com/blog/feed' ? 'https://example.com/blog/' : url,
+    }));
+
+    await expect(
+      service.verifyAndPersist({
+        url: 'https://example.com/blog/feed',
+        origin: SourceDiscoveryOrigin.TECHNOLOGY,
+        technologyInterestId: 'technology-taxonomy',
+      }),
+    ).resolves.toMatchObject({
+      status: SourceCandidateStatus.VERIFIED,
+      normalizedUrl: 'https://example.com/blog',
+    });
+  });
+
+  it('rejects a scoped RSS feed entry outside its parent publication section', async () => {
+    discoveryService.discoverEntryPoints.mockResolvedValueOnce({
+      success: true,
+      method: WebDiscoveryMethod.RSS,
+      feedUrl: 'https://devblogs.microsoft.com/typescript/feed/',
+      entryUrls: ['https://devblogs.microsoft.com/unrelated/article'],
+    });
+
+    await expect(
+      service.verifyAndPersist({
+        url: 'https://devblogs.microsoft.com/typescript/feed/',
+        technologyInterestId: 'typescript-taxonomy',
+      }),
+    ).rejects.toThrow('did not contain any article URLs owned by the submitted publication');
+  });
+
+  it('rejects external-host entries from a scoped RSS feed', async () => {
+    discoveryService.discoverEntryPoints.mockResolvedValueOnce({
+      success: true,
+      method: WebDiscoveryMethod.RSS,
+      feedUrl: 'https://devblogs.microsoft.com/typescript/feed/',
+      entryUrls: ['https://external.example/typescript/article'],
+    });
+
+    await expect(
+      service.verifyAndPersist({
+        url: 'https://devblogs.microsoft.com/typescript/feed/',
+        technologyInterestId: 'typescript-taxonomy',
+      }),
+    ).rejects.toThrow('did not contain any article URLs owned by the submitted publication');
+  });
+
+  it.each([
+    ['https://netflixtechblog.com/feed', 'https://netflixtechblog.com/engineering/article-one'],
+    ['https://example.com/blog', 'https://example.com/articles/article-two'],
+  ])(
+    'accepts an interest editorial feed or blog despite a different article path: %s',
+    async (url, articleUrl) => {
+      extractionService.extract.mockReturnValue({
+        success: true,
+        isArticle: true,
+        title: 'Editorial article',
+      });
+      discoveryService.discoverEntryPoints.mockResolvedValueOnce({
+        success: true,
+        method: WebDiscoveryMethod.RSS,
+        feedUrl: url,
+        entryUrls: [articleUrl],
+      });
+
+      await expect(
+        service.verifyAndPersist({
+          url,
+          origin: SourceDiscoveryOrigin.INTEREST,
+          technologyInterestId: 'interest-taxonomy',
+        }),
+      ).resolves.toMatchObject({ status: SourceCandidateStatus.VERIFIED });
+    },
+  );
+
+  it('keeps technology-origin root feed entries scoped to the proposed feed section', async () => {
+    discoveryService.discoverEntryPoints.mockResolvedValueOnce({
+      success: true,
+      method: WebDiscoveryMethod.RSS,
+      feedUrl: 'https://netflixtechblog.com/feed',
+      entryUrls: ['https://netflixtechblog.com/unrelated/article'],
+    });
+
+    await expect(
+      service.verifyAndPersist({
+        url: 'https://netflixtechblog.com/feed',
+        origin: SourceDiscoveryOrigin.TECHNOLOGY,
+        technologyInterestId: 'technology-taxonomy',
+      }),
+    ).rejects.toThrow('did not contain any article URLs owned by the submitted publication');
+  });
+
   it.each([
     'terms-of-service',
     'agreement',

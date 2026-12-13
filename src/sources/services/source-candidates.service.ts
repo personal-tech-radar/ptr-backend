@@ -167,6 +167,7 @@ export class SourceCandidatesService {
       },
       originalProposedUrl,
       input.technologyInterestId,
+      input.origin,
     );
     const role =
       input.role ??
@@ -214,6 +215,7 @@ export class SourceCandidatesService {
         { ...(candidate.proposedConfig ?? {}), role: candidate.role },
         originalProposedUrl,
         candidate.technologyInterestId,
+        candidate.origin,
       );
       const canonicalOwner = await this.candidateRepo.findOne({
         where: { normalizedUrl: verified.canonicalUrl },
@@ -252,6 +254,7 @@ export class SourceCandidatesService {
     proposedConfig: Record<string, unknown> | null,
     originalProposedUrl = normalizedUrl,
     technologyInterestId?: string | null,
+    origin?: SourceDiscoveryOrigin,
   ): Promise<VerifiedCandidateLocation> {
     const operational = inputRoleFromConfig(proposedConfig) === SourceRole.OPERATIONAL;
     // A previous verification may have widened the stored URL. Keep the original
@@ -343,17 +346,22 @@ export class SourceCandidatesService {
     }
 
     const publicationHost = this.hostOf(exact.ok ? exact.finalUrl : normalizedUrl);
+    const interestEditorial =
+      origin === SourceDiscoveryOrigin.INTEREST &&
+      inputRoleFromConfig(proposedConfig) !== SourceRole.SPECIALIST;
+    const technologyScoped = Boolean(technologyInterestId) && !interestEditorial;
     const scopedFeed =
-      Boolean(technologyInterestId) &&
+      technologyScoped &&
       (detectedType === SourceCandidateDetectedType.RSS ||
         detectedType === SourceCandidateDetectedType.ATOM) &&
       !isGithubReleaseFeedUrl(discovery.feedUrl ?? normalizedUrl);
+    const scopedFeedAnchor = scopedFeed
+      ? (this.feedParentSection(scopeAnchor) ?? scopeAnchor)
+      : scopeAnchor;
     const ownedEntryUrls = discovery.entryUrls.filter(
       (entryUrl) =>
         this.hostOf(entryUrl) === publicationHost &&
-        (!technologyInterestId ||
-          (!scopedFeed && detectedType !== SourceCandidateDetectedType.WEB) ||
-          this.isEntryPathContained(scopeAnchor, entryUrl)),
+        (!technologyScoped || this.isEntryPathContained(scopedFeedAnchor, entryUrl)),
     );
     if (ownedEntryUrls.length === 0) {
       throw new BadRequestException(
@@ -404,7 +412,7 @@ export class SourceCandidatesService {
       exact,
       discovery,
       articleUrls,
-      Boolean(technologyInterestId),
+      technologyScoped,
     );
     let canonicalUrl: string | null = null;
     let replacementReason: string | null = null;
@@ -413,8 +421,8 @@ export class SourceCandidatesService {
       if (!probe.ok) continue;
       if (
         (detectedType === SourceCandidateDetectedType.WEB || scopedFeed) &&
-        technologyInterestId &&
-        !this.isEntryPathContained(scopeAnchor, probe.finalUrl)
+        technologyScoped &&
+        !this.isEntryPathContained(scopedFeedAnchor, probe.finalUrl)
       )
         continue;
       if (
@@ -568,6 +576,22 @@ export class SourceCandidatesService {
       return childPath === parentPath || childPath.startsWith(`${parentPath}/`);
     } catch {
       return false;
+    }
+  }
+
+  private feedParentSection(url: string): string | null {
+    try {
+      const parsed = new URL(url);
+      const segments = parsed.pathname.split('/').filter(Boolean);
+      const lastSegment = segments.at(-1)?.toLowerCase() ?? '';
+      const feedSuffixes = new Set(['feed', 'feed.xml', 'rss', 'rss.xml', 'atom', 'atom.xml']);
+      if (!feedSuffixes.has(lastSegment) || segments.length <= 1) return null;
+      parsed.pathname = `/${segments.slice(0, -1).join('/')}/`;
+      parsed.search = '';
+      parsed.hash = '';
+      return normalizeUrl(parsed.toString());
+    } catch {
+      return null;
     }
   }
 

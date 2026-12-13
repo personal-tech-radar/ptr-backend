@@ -20,6 +20,7 @@ import {
 } from '../entities/article-analysis.entity';
 import { ArticleTechnologyInterest } from '../entities/article-technology-interest.entity';
 import { safeDisplayHeadline } from '../utils/display-headline.util';
+import { isRoutineRelease } from '../utils/is-routine-release.util';
 
 interface PreAnalysisResult {
   isEnglish: boolean;
@@ -286,7 +287,17 @@ export class AiAnalysisService implements OnModuleInit {
         analysis.longSummary = result.longSummary;
         analysis.whyItMatters = result.whyItMatters;
         analysis.practicalValue = result.practicalValue;
-        analysis.protectContent = result.protectContent;
+        // Keep persistence from retaining model Protect output that contains only release metadata
+        // or explicit absence of a security issue.
+        const persistedProtectContent = normalizeProtectContent(result.protectContent, {
+          materialType: result.materialType,
+          releaseData: result.releaseData,
+          securityData: result.securityData,
+          sourceText: [article.title, article.summaryFromFeed, article.rawContent]
+            .filter(Boolean)
+            .join(' '),
+        });
+        analysis.protectContent = persistedProtectContent;
         analysis.tags = result.tags;
         analysis.relevanceScore = result.relevanceScore;
         analysis.qualityScore = result.qualityScore;
@@ -298,9 +309,11 @@ export class AiAnalysisService implements OnModuleInit {
         analysis.breakingChanges = result.breakingChanges;
         analysis.releaseData = result.releaseData;
         analysis.securityData = result.securityData;
-        const routineRelease = isRoutineRelease(result);
-        analysis.shouldIncludeInDailyDigest =
-          !routineRelease && result.shouldIncludeInDailyDigest;
+        const routineRelease = isRoutineRelease({
+          ...result,
+          protectContent: persistedProtectContent,
+        });
+        analysis.shouldIncludeInDailyDigest = !routineRelease && result.shouldIncludeInDailyDigest;
         analysis.shouldIncludeInWeeklyDigest =
           !routineRelease && result.shouldIncludeInWeeklyDigest;
         analysis.fullAnalysisAt = new Date();
@@ -497,7 +510,11 @@ export class AiAnalysisService implements OnModuleInit {
       typeof parsed.affectedTechnology === 'string' ? parsed.affectedTechnology.trim() : null;
 
     return {
-      displayHeadline: safeDisplayHeadline(parsed.displayHeadline, article.title, affectedTechnology),
+      displayHeadline: safeDisplayHeadline(
+        parsed.displayHeadline,
+        article.title,
+        affectedTechnology,
+      ),
       affectedTechnology,
       shortSummary: String(parsed.shortSummary ?? ''),
       longSummary: String(parsed.longSummary ?? parsed.shortSummary ?? ''),
@@ -557,44 +574,11 @@ export class AiAnalysisService implements OnModuleInit {
     // Guidance is intentionally discarded unless the model supplied source-grounded evidence.
     // This prevents a generic specialist article from acquiring invented remediation steps.
     if (!summary || groundedEvidence.length === 0) return null;
-    const groundedActions = actions.filter((action) => {
-      const normalizedAction = normalizeText(action);
-      return normalizedAction.length > 0 && corpus.includes(normalizedAction);
-    });
-    const groundedSummary = this.groundProtectSummary(
-      summary,
-      groundedEvidence,
-      corpus,
-      groundedActions,
-    );
     return {
-      summary: groundedSummary,
+      summary,
       evidence: groundedEvidence.slice(0, 3),
-      actions: groundedActions.slice(0, 5),
+      actions: actions.slice(0, 3),
     };
-  }
-
-  private groundProtectSummary(
-    summary: string,
-    evidence: string[],
-    corpus: string,
-    actions: string[],
-  ): string {
-    const normalizedSummary = normalizeText(summary);
-    const normalizedCorpus = normalizeText(corpus);
-    const evidenceTerms = new Set(evidence.flatMap((item) => normalizeText(item).split(' ')));
-    const summaryTerms = normalizeText(summary).split(' ').filter(Boolean);
-    const groundedTermCount = summaryTerms.filter((term) => evidenceTerms.has(term)).length;
-    const containsGroundedEvidence =
-      groundedTermCount >= Math.min(3, Math.max(1, evidenceTerms.size));
-    const actionWords =
-      /\b(upgrade|update|patch|rotate|enable|disable|configure|install|migrat|review|remove|apply|use|avoid|should|must|need to)\b/;
-    const actionIsGrounded =
-      !actionWords.test(normalizedSummary) ||
-      actions.some((action) => normalizedSummary.includes(normalizeText(action))) ||
-      normalizedCorpus.includes(normalizedSummary);
-    if (containsGroundedEvidence && actionIsGrounded) return summary;
-    return `Source evidence: ${evidence.join(' ')}`;
   }
 }
 
@@ -619,13 +603,99 @@ function isValidMaterialType(value: unknown): value is ArticleMaterialType {
   return (Object.values(ArticleMaterialType) as unknown[]).includes(value);
 }
 
-function isRoutineRelease(result: FullAnalysisResult): boolean {
-  const isRelease = result.materialType === ArticleMaterialType.RELEASE_NOTES || result.releaseData;
-  return Boolean(
-    isRelease &&
-      !result.breakingChanges &&
-      result.securityData == null &&
-      !result.protectContent?.evidence?.length &&
-      !result.protectContent?.actions?.length,
-  );
+function normalizeProtectContent(
+  value: ProtectContent | null,
+  context: Pick<FullAnalysisResult, 'materialType' | 'releaseData' | 'securityData'> & {
+    sourceText: string;
+  },
+): ProtectContent | null {
+  if (!value) return null;
+
+  const cves = Array.isArray(context.securityData?.cve)
+    ? context.securityData.cve.filter(
+        (item): item is string => typeof item === 'string' && Boolean(item.trim()),
+      )
+    : [];
+  const severityValue = context.securityData?.severity;
+  const severity = typeof severityValue === 'string' ? normalizeText(severityValue) : '';
+  const sourceText = normalizeText(context.sourceText);
+  const fixedVersion =
+    typeof context.releaseData?.version === 'string' ? context.releaseData.version.trim() : '';
+  const hasSecurityFixMarker =
+    /\bsecurity\s+(?:release|fix(?:es)?|patch(?:es)?)\b/i.test(sourceText) ||
+    /\bupdate\s+urgency\s*security\b/i.test(sourceText);
+  const isConfirmedSecurityRelease =
+    (context.materialType === ArticleMaterialType.RELEASE_NOTES || context.releaseData != null) &&
+    Boolean(fixedVersion) &&
+    sourceText.includes(normalizeText(fixedVersion)) &&
+    /\b(?:high|medium)\b/i.test(severity) &&
+    hasSecurityFixMarker &&
+    (cves.length === 0 || /\bcve\s*\d{4}\s*\d+\b/i.test(sourceText));
+
+  const positiveEvidence = value.evidence.filter((evidence) => {
+    const text = normalizeText(evidence);
+    const hasConcreteChange =
+      /\b(?:security\s+(?:fix(?:es)?|patch(?:es)?|issues?|flaws?)|migration\s+required|compatib\w*|breaking\s+change|boot\s+failure|startup\s+failure|fails?\s+to\s+boot|cannot\s+start|authenticat\w+\s+required|crash\w*|outage\w*|downtime|regression\w*|incident\w*|data\s+loss|remote\s+code\s+execution|production\s+(?:reliab\w*|failure|repair|issue)|replica\s+set.*containers?\s+running|reconnect\w*\s+isolated\s+networks?)\b/i.test(
+        text,
+      );
+    const hasPositiveIssue =
+      /\b(?:cve|vulnerabilit\w*|exploit\w*)\b/i.test(text) ||
+      hasConcreteChange ||
+      (isConfirmedSecurityRelease && hasLocalSeverityCveContext(text, sourceText));
+    const isExplicitAbsence = /\bno\b.*\b(?:advisory|vulnerabilit(?:y|ies))\b/i.test(text);
+
+    // Boilerplate may share an excerpt with a real fix; reject only metadata-only evidence.
+    return hasPositiveIssue && (!isExplicitAbsence || hasConcreteChange);
+  });
+
+  if (positiveEvidence.length === 0) return null;
+
+  const groundedActions = value.actions.filter((action) => {
+    const normalizedAction = normalizeText(action);
+    if (sourceText.includes(normalizedAction)) return true;
+    return isConfirmedSecurityRelease && isNarrowSecurityReleaseAction(action, fixedVersion);
+  });
+
+  return { ...value, evidence: positiveEvidence, actions: groundedActions.slice(0, 3) };
+}
+
+function isNarrowSecurityReleaseAction(action: string, fixedVersion: string): boolean {
+  const normalized = normalizeText(action);
+  if (!normalized || !fixedVersion) return false;
+  if (
+    /\b(?:older than|before|or later|and newer|at least|latest|rotate|monitor|disable|restrict|scan|rollback)\b/i.test(
+      normalized,
+    )
+  ) {
+    return false;
+  }
+  const checksDeployedVersion =
+    /\bcheck\b.*\bdeployed\b.*\b(?:version|major(?: line)?)\b.*\b(?:advisory|official(?:\s+[a-z0-9._-]+){0,3}\s+release)\b/i.test(
+      normalized,
+    );
+  const plansExactUpgrade =
+    normalized.includes(normalizeText(fixedVersion)) &&
+    /\bplan\b.*\bupgrade\b.*\b(?:exactly\s+)?(?:to\s+)?[a-z0-9._-]+\b/i.test(normalized);
+  return checksDeployedVersion || plansExactUpgrade;
+}
+
+function hasLocalSeverityCveContext(evidence: string, source: string): boolean {
+  if (!/\b(?:high|medium)\b/i.test(evidence)) return false;
+  const meaningfulWords = evidence
+    .split(' ')
+    .filter(
+      (word) => word.length > 2 && !new Set(['the', 'and', 'for', 'with', 'during']).has(word),
+    );
+  if (meaningfulWords.length < 5) return false;
+
+  const sourceTokens = source.split(' ');
+  const evidenceTokens = evidence.split(' ');
+  for (let index = 0; index <= sourceTokens.length - evidenceTokens.length; index++) {
+    if (!evidenceTokens.every((token, offset) => sourceTokens[index + offset] === token)) {
+      continue;
+    }
+    const preceding = sourceTokens.slice(Math.max(0, index - 12), index).join(' ');
+    if (/\bcve\s*\d{4}\s*\d+\b/i.test(preceding)) return true;
+  }
+  return false;
 }

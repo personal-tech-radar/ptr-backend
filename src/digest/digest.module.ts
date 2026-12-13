@@ -37,6 +37,7 @@ import { UserArticleDirection } from './entities/user-article-direction.entity';
 import { ArticleDirectionBackfillService } from './services/article-direction-backfill.service';
 import { User } from '../users/entities/user.entity';
 import { AdminDigestDeliveryService } from './services/admin-digest-delivery.service';
+import { AdminDigestReplayService } from './services/admin-digest-replay.service';
 
 // Wires digest generation, delivery, archive, and administrator surfaces.
 @Module({
@@ -80,6 +81,7 @@ import { AdminDigestDeliveryService } from './services/admin-digest-delivery.ser
     DigestArchiveService,
     ArticleDirectionBackfillService,
     AdminDigestDeliveryService,
+    AdminDigestReplayService,
   ],
   exports: [DigestQueryService],
 })

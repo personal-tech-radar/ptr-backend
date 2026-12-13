@@ -15,6 +15,11 @@ export interface TaxonomySourceProposal {
   role?: SourceRole;
 }
 
+export interface RejectedTaxonomySourceProposal {
+  url: string;
+  reason: string;
+}
+
 const MAX_PROPOSALS = 5;
 
 const stringValue = (value: unknown, fallback = ''): string =>
@@ -40,7 +45,11 @@ export class TaxonomySourceProposalService implements OnModuleInit {
     );
   }
 
-  async propose(taxonomyName: string, taxonomyKind: string): Promise<TaxonomySourceProposal[]> {
+  async propose(
+    taxonomyName: string,
+    taxonomyKind: string,
+    rejectedProposals: RejectedTaxonomySourceProposal[] = [],
+  ): Promise<TaxonomySourceProposal[]> {
     let response: Awaited<ReturnType<OpenAI['chat']['completions']['create']>>;
     try {
       response = await this.openai.chat.completions.create({
@@ -54,7 +63,13 @@ export class TaxonomySourceProposalService implements OnModuleInit {
           },
           {
             role: 'user',
-            content: `Kind: ${taxonomyKind}\nName: ${taxonomyName}`,
+            content: [
+              `Kind: ${taxonomyKind}`,
+              `Name: ${taxonomyName}`,
+              rejectedProposals.length > 0
+                ? `First-round rejected URLs and reasons (return different canonical editorial URLs only):\n${rejectedProposals.map(({ url, reason }) => `- ${url}: ${reason}`).join('\n')}`
+                : 'No first-round candidate was verified as an editorial source. Return different canonical editorial feed or listing URLs only.',
+            ].join('\n'),
           },
         ],
         response_format: { type: 'json_object' },

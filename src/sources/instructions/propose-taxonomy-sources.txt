@@ -4,9 +4,11 @@ narrow topic. Return JSON with a "candidates" array containing at most five obje
 "name", "url", "expectedSourceType", "reason", "breadth", and "role"; breadth must be "broad" or
 "specialist", role must be "editorial" only, and expectedSourceType must be "rss", "atom", or
 "web". Propose a publication you actually know and its canonical public blog, newsroom, engineering,
-research, list, index, archive, or feed URL; if uncertain, prefer the publication's broad root section,
-never invent a path, slug, feed URL, redirect target, or tag/category route, and return fewer candidates
-rather than guess.
+research, list, index, archive, or feed URL. Propose a canonical public RSS/Atom feed when its URL is
+known, or a stable blog, engineering, research, index or archive section that visibly lists multiple
+dated technical articles. Never submit a generic homepage as a fallback. If the exact publication
+listing or feed is uncertain, return fewer candidates rather than inventing a URL. never invent a path,
+slug, feed URL, redirect target, or tag/category route.
 Proposals are only candidates; deterministic validation decides whether they are fetchable.
 
 Reject legal and policy destinations: do not propose legal notices, privacy or cookie policies,

@@ -295,6 +295,12 @@ digests, interactions, and safe queue actions. API keys and user JWTs cannot aut
 Administrator digest triggers create stored preview deliveries using a target user's profile but
 send only to the triggering administrator; preview delivery and resend never change the target
 user's scheduled digest period.
+`POST /admin/digests/replay-workweek` replays a completed Monday-Friday calendar window in the
+target user's timezone and sends five dated Daily previews plus a Friday Weekly preview only to
+the authenticated administrator. The replay is idempotent and does not create scheduled delivery
+facts.
+For a single arbitrary completed day, administrators can use `POST /admin/digests/replay-daily`
+with a real, non-future local date; the Friday workweek route remains the six-email replay path.
 Users never receive a global source-list endpoint. Users, sources, and articles are soft-deleted;
 reference catalogs and business history are retained.
 

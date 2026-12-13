@@ -216,11 +216,14 @@ export class QueueService {
   }
 
   async addResendDigestJob(digestId: string): Promise<void> {
-    await this.digestQueue.add(
-      'resend-digest',
-      { digestId },
-      { jobId: `resend-${digestId}-${Date.now()}` },
-    );
+    const jobId = `resend-${digestId}`;
+    const retained = await this.digestQueue.getJob(jobId);
+    if (retained) {
+      const state = await retained.getState();
+      if (!['completed', 'failed'].includes(state)) return;
+      await retained.remove();
+    }
+    await this.digestQueue.add('resend-digest', { digestId }, { jobId });
   }
 
   async listFailedJobs(queueName?: string, page = 1, limit = 20) {

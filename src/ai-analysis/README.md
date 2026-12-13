@@ -29,8 +29,9 @@ omit the section when it is null or has no evidence. Technology presentation use
 taxonomy name after alias resolution, never an arbitrary model synonym.
 The migration that introduced `longSummary` backfilled existing short summaries.
 
-Articles without a trustworthy publication date, or older than the analysis window, remain stored for
-deduplication and audit but are not sent to full analysis.
+Articles without a trustworthy publication date, or older than the 168-hour (one-week) analysis
+window, remain stored for deduplication and audit but are not sent to full analysis. A publication
+exactly at the cutoff is admitted; future-dated publications remain skipped.
 
 Pre-analysis also requires the source article to be primarily English. Non-English articles are
 retained with a `non_english` pre-screen reason and `skipped` status; they never consume full-analysis

@@ -109,13 +109,15 @@ export class EmailTemplateService {
       if (group.items.length === 0) continue;
       if (group.heading) lines.push(group.heading);
       for (const item of group.items) {
-        lines.push(item.displayHeadline ?? item.title, item.sourceName, item.shortSummary);
+        lines.push(item.displayHeadline ?? item.title, item.sourceName);
         if (item.affectedTechnology) lines.push(`Technology: ${item.affectedTechnology}`);
-        if (item.whyItMatters) lines.push(item.whyItMatters);
-        if (item.protectContent) {
+        if (item.direction === DigestDirection.PROTECT && item.protectContent) {
           lines.push(`Protect: ${item.protectContent.summary}`);
           item.protectContent.evidence.forEach((value) => lines.push(`Evidence: ${value}`));
           item.protectContent.actions.forEach((value) => lines.push(`Action: ${value}`));
+        } else {
+          lines.push(item.shortSummary);
+          if (item.whyItMatters) lines.push(item.whyItMatters);
         }
         if (item.matchedInterests?.length)
           lines.push(`Topics: ${item.matchedInterests.join(', ')}`);
@@ -150,9 +152,8 @@ export class EmailTemplateService {
         <a href="${escapeAttribute(item.trackingUrl)}" style="display:block;text-decoration:none;color:${COLORS.text};font-size:18px;font-weight:700;line-height:1.45;margin-bottom:6px;">${escapeHtml(item.displayHeadline ?? item.title)}</a>
         <div style="font-size:11.5px;color:${COLORS.purple};margin-bottom:8px;">${escapeHtml(item.sourceName)}</div>
         ${item.affectedTechnology ? `<div style="font-size:11.5px;color:${COLORS.cyan};margin:0 0 8px;">Technology: ${escapeHtml(item.affectedTechnology)}</div>` : ''}
-        <p style="font-size:13px;line-height:1.8;color:${COLORS.muted};margin:0 0 12px;">${escapeHtml(item.shortSummary)}</p>
-        ${item.whyItMatters ? `<p style="font-size:12px;line-height:1.7;color:${COLORS.steel};margin:0 0 12px;">${escapeHtml(item.whyItMatters)}</p>` : ''}
-        ${this.renderProtectHtml(item.protectContent)}
+        ${this.renderMainSummaryHtml(item)}
+        ${item.direction === DigestDirection.PROTECT ? this.renderProtectDetailsHtml(item.protectContent) : ''}
         ${item.matchedInterests?.length ? `<div style="font-size:11.5px;color:${COLORS.cyan};margin:0 0 12px;">${escapeHtml(item.matchedInterests.join(' · '))}</div>` : ''}
         <div style="font-size:11.5px;line-height:1.8;margin-bottom:12px;">
           <a href="${escapeAttribute(item.trackingUrl)}" style="color:${COLORS.blue};word-break:break-all;">${escapeHtml(item.originalUrl)}</a>
@@ -177,11 +178,23 @@ export class EmailTemplateService {
     return `${section(DigestDirection.DISCOVER, 'Discover')}${section(DigestDirection.PROTECT, 'Protect')}`;
   }
 
-  private renderProtectHtml(content?: ProtectContent | null): string {
+  private renderMainSummaryHtml(item: DigestEmailItem): string {
+    const summary =
+      item.direction === DigestDirection.PROTECT && item.protectContent?.summary
+        ? item.protectContent.summary
+        : item.shortSummary;
+    const whyItMatters =
+      item.direction === DigestDirection.PROTECT ? '' : (item.whyItMatters ?? '');
+    return `<p style="font-size:13px;line-height:1.8;color:${COLORS.muted};margin:0 0 12px;">${escapeHtml(summary)}</p>${whyItMatters ? `<p style="font-size:12px;line-height:1.7;color:${COLORS.steel};margin:0 0 12px;">${escapeHtml(whyItMatters)}</p>` : ''}`;
+  }
+
+  private renderProtectDetailsHtml(content?: ProtectContent | null): string {
     if (!content) return '';
     const list = (items: string[]) =>
-      items.length ? `<ul style="margin:6px 0 12px;padding-left:22px;">${items.map((item) => `<li style="margin:4px 0;">${escapeHtml(item)}</li>`).join('')}</ul>` : '';
-    return `<div style="font-size:12px;line-height:1.7;color:${COLORS.steel};margin:0 0 12px;"><strong>Protect</strong><p style="margin:4px 0;">${escapeHtml(content.summary)}</p>${list(content.evidence)}${content.actions.length ? `<strong>What to do</strong>${list(content.actions)}` : ''}</div>`;
+      items.length
+        ? `<ul style="margin:6px 0 12px;padding-left:22px;">${items.map((item) => `<li style="margin:4px 0;">${escapeHtml(item)}</li>`).join('')}</ul>`
+        : '';
+    return `<div style="font-size:12px;line-height:1.7;color:${COLORS.steel};margin:0 0 12px;"><strong>Evidence</strong>${list(content.evidence)}${content.actions.length ? `<strong>What to do</strong>${list(content.actions)}` : ''}</div>`;
   }
 
   private renderCallToActionHtml(viewAllUrl: string): string {

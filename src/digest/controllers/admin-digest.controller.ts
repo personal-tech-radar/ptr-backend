@@ -26,6 +26,8 @@ import {
   AdminSendDailyRevisionDigestDto,
 } from '../dto/admin-send-daily-digest.dto';
 import { AdminDigestDeliveryService } from '../services/admin-digest-delivery.service';
+import { AdminDigestReplayService } from '../services/admin-digest-replay.service';
+import { AdminReplayDailyDigestDto, AdminReplayDigestDto } from '../dto/admin-replay-digest.dto';
 
 @ApiTags('Admin - Digests')
 @ApiBearerAuth('administrator-bearer')
@@ -38,6 +40,7 @@ export class AdminDigestController {
     private readonly queueService: QueueService,
     private readonly digestBootstrapService: DigestBootstrapService,
     private readonly adminDigestDeliveryService: AdminDigestDeliveryService,
+    private readonly adminDigestReplayService: AdminDigestReplayService,
   ) {}
 
   @Get()
@@ -51,6 +54,46 @@ export class AdminDigestController {
   @ApiResponse({ status: 403, type: ErrorResponseDto })
   findAll(@Query() query: AdminQueryDigestDto): Promise<PaginatedResponseDto<DigestResponseDto>> {
     return this.digestQueryService.findAll(query);
+  }
+
+  @Post('replay-daily')
+  @ApiOperation({
+    summary: 'Preview and send one dated Daily Digest to this administrator',
+    description:
+      'Builds the exact local-calendar day for the target user, including an explicit empty preview when applicable, and queues delivery only to the authenticated administrator. The date must be real and not future in the target user timezone.',
+  })
+  @ApiResponse({ status: 201, description: 'Daily preview stored and delivery queued' })
+  @ApiResponse({ status: 400, type: ErrorResponseDto })
+  async replayDaily(
+    @Body() dto: AdminReplayDailyDigestDto,
+    @CurrentAdmin() administrator: CurrentAdministrator,
+  ) {
+    return this.adminDigestReplayService.replayDaily(
+      dto.userId,
+      dto.date,
+      administrator.id,
+      administrator.email,
+    );
+  }
+
+  @Post('replay-workweek')
+  @ApiOperation({
+    summary: 'Replay a completed workweek to this administrator',
+    description:
+      'Builds exact local-calendar Daily previews for Monday through Friday and a Friday Weekly preview from those five snapshots. All six messages are addressed only to the authenticated administrator and never create scheduled delivery facts.',
+  })
+  @ApiResponse({ status: 201, description: 'Workweek previews stored and delivery queued' })
+  @ApiResponse({ status: 400, type: ErrorResponseDto })
+  async replayWorkweek(
+    @Body() dto: AdminReplayDigestDto,
+    @CurrentAdmin() administrator: CurrentAdministrator,
+  ) {
+    return this.adminDigestReplayService.replayWorkweek(
+      dto.userId,
+      dto.friday,
+      administrator.id,
+      administrator.email,
+    );
   }
 
   @Post('send-daily')

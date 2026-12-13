@@ -71,6 +71,27 @@ describe('PersonalDigestBuilderService', () => {
     });
   });
 
+  it('renders an empty administrator preview with the requested local date', async () => {
+    const digest = await service.buildForUser(
+      { id: 'user', timezone: 'Asia/Tbilisi' } as any,
+      DigestType.DAILY,
+      'admin-replay:admin:daily:2026-12-07',
+      {
+        mode: 'admin_preview' as any,
+        actualRecipientEmail: 'admin@example.com',
+        windowOverride: {
+          periodStart: new Date('2026-12-06T20:00:00.000Z'),
+          periodEnd: new Date('2026-12-07T20:00:00.000Z'),
+        },
+        subjectDate: '2026-12-07',
+      },
+    );
+    expect(digest.status).toBe(DigestStatus.DRAFT);
+    expect(digest.subject).toContain('Daily Digest / 2026.12.07');
+    expect(digest.intro).toContain('Administrator preview');
+    expect((service as any).emailTemplateService.renderHtml).toHaveBeenCalled();
+  });
+
   it('returns the existing digest for the same user, type, and local period', async () => {
     const existing = { id: 'existing', status: DigestStatus.DRAFT };
     digestRepo.findOne.mockResolvedValueOnce(existing);
@@ -82,6 +103,24 @@ describe('PersonalDigestBuilderService', () => {
       ),
     ).resolves.toBe(existing);
     expect(digestRepo.save).not.toHaveBeenCalled();
+  });
+
+  it('keeps the earliest Daily direction when preview history repeats an article', async () => {
+    const itemRepo = (service as any).digestItemRepo;
+    itemRepo.find.mockResolvedValue([
+      { digestId: 'fri', articleId: 'article-1', position: 1, direction: DigestDirection.PROTECT },
+      { digestId: 'mon', articleId: 'article-1', position: 1, direction: DigestDirection.DISCOVER },
+    ]);
+    (service as any).analysisRepo.find.mockResolvedValue([
+      { articleId: 'article-1', article: { source: {} } },
+    ]);
+
+    await expect((service as any).fetchPreviewHistory(['mon', 'fri'])).resolves.toEqual([
+      {
+        analysis: { articleId: 'article-1', article: { source: {} } },
+        direction: DigestDirection.DISCOVER,
+      },
+    ]);
   });
 
   it('keeps NULL extraction-config articles while excluding short metadata-only content', async () => {
@@ -146,6 +185,86 @@ describe('PersonalDigestBuilderService', () => {
     ).toBe(true);
     expect(selected.some((item: any) => item.isCandidate)).toBe(true);
     expect(selected[0].isCandidate).toBe(false);
+  });
+
+  it('reserves candidate slots independently for Protect and Discover', async () => {
+    (service as any).technologyInterestQueryService.findSelectedByUser.mockResolvedValue([]);
+    (service as any).aiDigestService.classifyDirection = jest
+      .fn()
+      .mockImplementation((analysis: any) =>
+        Promise.resolve(
+          analysis.article.sourceId === 'protect-source'
+            ? DigestDirection.PROTECT
+            : analysis.article.sourceId === 'release-source'
+              ? DigestDirection.DISCOVER
+              : DigestDirection.DISCOVER,
+        ),
+      );
+    (service as any).candidateRepo.find.mockResolvedValue([
+      { activatedSourceId: 'protect-source', status: 'verified' },
+      { activatedSourceId: 'discover-source', status: 'verified' },
+      { activatedSourceId: 'release-source', status: 'verified' },
+    ]);
+    (service as any).sourceRepo.find.mockResolvedValue([
+      { id: 'protect-source', maturity: 'candidate', status: 'candidate', enabled: true },
+      { id: 'discover-source', maturity: 'candidate', status: 'candidate', enabled: true },
+      { id: 'release-source', maturity: 'candidate', status: 'candidate', enabled: true },
+    ]);
+
+    const scored = [
+      ...Array.from({ length: 2 }, (_, index) => ({
+        candidate: {
+          analysis: {
+            articleId: `protect-${index}`,
+            article: { sourceId: 'protect-source' },
+            qualityScore: 85,
+            relevanceScore: 80,
+            materialType: 'article',
+            shouldIncludeInDailyDigest: true,
+          },
+        },
+        result: { eligible: true, score: 110 - index, breakdown: {} },
+      })),
+      ...Array.from({ length: 2 }, (_, index) => ({
+        candidate: {
+          analysis: {
+            articleId: `discover-${index}`,
+            article: { sourceId: 'discover-source' },
+            qualityScore: 85,
+            relevanceScore: 80,
+            materialType: 'article',
+            shouldIncludeInDailyDigest: true,
+          },
+        },
+        result: { eligible: true, score: 100 - index, breakdown: {} },
+      })),
+      {
+        candidate: {
+          analysis: {
+            articleId: 'release-only',
+            article: { sourceId: 'release-source' },
+            materialType: 'release_notes',
+            releaseData: { version: '1.2.3' },
+            qualityScore: 85,
+            relevanceScore: 80,
+            shouldIncludeInDailyDigest: true,
+          },
+        },
+        result: { eligible: true, score: 99, breakdown: {} },
+      },
+    ];
+
+    const selected = await (service as any).selectDaily(scored, 3, 'user');
+
+    expect(selected.filter((item: any) => item.direction === DigestDirection.PROTECT)).toHaveLength(
+      2,
+    );
+    expect(
+      selected.filter((item: any) => item.direction === DigestDirection.DISCOVER),
+    ).toHaveLength(2);
+    expect(selected.some((item: any) => item.candidate.analysis.articleId === 'release-only')).toBe(
+      false,
+    );
   });
 
   it('does not put a testing article in Protect when the classifier finds no Protect evidence', async () => {
@@ -259,7 +378,7 @@ describe('PersonalDigestBuilderService', () => {
     );
 
     expect(selected).toEqual([]);
-    expect((service as any).aiDigestService.classifyDirection).not.toHaveBeenCalled();
+    expect((service as any).aiDigestService.classifyDirection).toHaveBeenCalledTimes(1);
   });
 
   it('keeps a release with grounded migration evidence eligible for Protect', async () => {
@@ -269,7 +388,9 @@ describe('PersonalDigestBuilderService', () => {
     (service as any).aiDigestService.classifyDirection = jest.fn().mockResolvedValue({
       discoverFit: false,
       protectFit: true,
-      protectEvidence: [{ type: 'maintenance', excerpt: 'migration requires a compatibility review' }],
+      protectEvidence: [
+        { type: 'maintenance', excerpt: 'migration requires a compatibility review' },
+      ],
       preferredDirection: DigestDirection.PROTECT,
     });
 
@@ -425,6 +546,147 @@ describe('PersonalDigestBuilderService', () => {
     expect(selected).toEqual([]);
   });
 
+  it.each([
+    ['Dokploy reliability release', 'keep replica set containers running'],
+    ['Strapi boot repair', 'A dynamic zone that lists a missing component now stops boot'],
+  ])(
+    'classifies and admits a candidate %s with grounded Protect evidence',
+    async (title, excerpt) => {
+      (service as any).technologyInterestQueryService.findSelectedByUser.mockResolvedValue([]);
+      (service as any).aiDigestService.classifyDirection = jest.fn().mockResolvedValue({
+        discoverFit: false,
+        protectFit: true,
+        protectEvidence: [{ type: 'reliability', excerpt }],
+        preferredDirection: DigestDirection.PROTECT,
+      });
+      (service as any).candidateRepo.find.mockResolvedValue([
+        { activatedSourceId: 'candidate-source', status: 'verified' },
+      ]);
+      (service as any).sourceRepo.find.mockResolvedValue([
+        { id: 'candidate-source', maturity: 'candidate', status: 'candidate', enabled: true },
+      ]);
+
+      const selected = await (service as any).selectDaily(
+        [
+          {
+            candidate: {
+              analysis: {
+                articleId: title,
+                materialType: 'release_notes',
+                releaseData: { version: '0.31.11' },
+                protectContent: {
+                  summary: 'Keeps replica set containers running.',
+                  evidence: [excerpt],
+                  actions: ['Upgrade to the fixed release.'],
+                },
+                shouldIncludeInDailyDigest: false,
+                qualityScore: 85,
+                relevanceScore: 85,
+                article: { sourceId: 'candidate-source', title },
+              },
+            },
+            result: { eligible: true, score: 90, breakdown: {} },
+          },
+        ],
+        3,
+        'user',
+      );
+
+      expect((service as any).aiDigestService.classifyDirection).toHaveBeenCalledTimes(1);
+      expect(selected).toHaveLength(1);
+      expect(selected[0].direction).toBe(DigestDirection.PROTECT);
+    },
+  );
+
+  it('keeps a cosmetic release out of Daily and Discover without grounded Protect evidence', async () => {
+    (service as any).technologyInterestQueryService.findSelectedByUser.mockResolvedValue([]);
+    (service as any).aiDigestService.classifyDirection = jest.fn().mockResolvedValue({
+      discoverFit: true,
+      protectFit: false,
+      protectEvidence: [],
+      preferredDirection: DigestDirection.DISCOVER,
+    });
+    (service as any).candidateRepo.find.mockResolvedValue([]);
+    (service as any).sourceRepo.find.mockResolvedValue([]);
+
+    const selected = await (service as any).selectDaily(
+      [
+        {
+          candidate: {
+            analysis: {
+              articleId: 'cosmetic-release',
+              materialType: 'release_notes',
+              releaseData: { version: '1.2.3' },
+              shouldIncludeInDailyDigest: false,
+              article: { sourceId: 'source', title: 'UI and documentation updates' },
+            },
+          },
+          result: { eligible: true, score: 90, breakdown: {} },
+        },
+      ],
+      3,
+      'user',
+    );
+
+    expect((service as any).aiDigestService.classifyDirection).toHaveBeenCalledTimes(1);
+    expect(selected).toEqual([]);
+  });
+
+  it('requires persisted release Protect evidence without excluding non-release Protect editorial', async () => {
+    (service as any).technologyInterestQueryService.findSelectedByUser.mockResolvedValue([]);
+    (service as any).aiDigestService.classifyDirection = jest.fn().mockResolvedValue({
+      discoverFit: false,
+      protectFit: true,
+      protectEvidence: [{ type: 'security', excerpt: 'CVE-2026-4000' }],
+      preferredDirection: DigestDirection.PROTECT,
+    });
+    (service as any).candidateRepo.find.mockResolvedValue([]);
+    (service as any).sourceRepo.find.mockResolvedValue([]);
+    const makeItem = (articleId: string, analysis: Record<string, unknown>) => ({
+      candidate: {
+        analysis: {
+          articleId,
+          qualityScore: 90,
+          relevanceScore: 90,
+          article: { sourceId: 'source', title: articleId },
+          ...analysis,
+        },
+      },
+      result: { eligible: true, score: 90, breakdown: {} },
+    });
+
+    const selected = await (service as any).selectDaily(
+      [
+        makeItem('redis-8.12.2', {
+          materialType: 'release_notes',
+          releaseData: { version: '8.12.2' },
+          protectContent: {
+            summary: 'Security fixes.',
+            evidence: ['CVE-2026-4000'],
+            actions: ['Upgrade Redis.'],
+          },
+        }),
+        makeItem('dokploy-0.31.11', {
+          materialType: 'release_notes',
+          releaseData: { version: '0.31.11' },
+          protectContent: null,
+        }),
+        makeItem('incident-editorial', {
+          materialType: 'article',
+          protectContent: null,
+        }),
+      ],
+      3,
+      'user',
+    );
+
+    expect(selected.map((item: any) => item.candidate.analysis.articleId)).toEqual([
+      'redis-8.12.2',
+      'incident-editorial',
+    ]);
+    expect(selected.every((item: any) => item.direction === DigestDirection.PROTECT)).toBe(true);
+  });
+
   it('accepts valid candidate scores hydrated as Postgres numeric strings', async () => {
     (service as any).technologyInterestQueryService.findSelectedByUser.mockResolvedValue([]);
     (service as any).aiDigestService.classifyDirection = jest
@@ -510,6 +772,44 @@ describe('PersonalDigestBuilderService', () => {
     expect((service as any).directionRepo.save).toHaveBeenCalledWith(
       expect.objectContaining({ direction: DigestDirection.DISCOVER }),
     );
+  });
+
+  it('does not bypass candidate Daily=false for a Discover-selected both-fit article', async () => {
+    (service as any).technologyInterestQueryService.findSelectedByUser.mockResolvedValue([]);
+    (service as any).candidateRepo.find.mockResolvedValue([
+      { activatedSourceId: 'candidate-source', status: 'verified' },
+    ]);
+    (service as any).sourceRepo.find.mockResolvedValue([
+      { id: 'candidate-source', maturity: 'candidate', status: 'candidate', enabled: true },
+    ]);
+    (service as any).aiDigestService.classifyDirection = jest.fn().mockResolvedValue({
+      discoverFit: true,
+      protectFit: true,
+      protectEvidence: [{ type: 'reliability', excerpt: 'keep replica set containers running' }],
+      preferredDirection: DigestDirection.DISCOVER,
+    });
+
+    const selected = await (service as any).selectDaily(
+      [
+        {
+          candidate: {
+            analysis: {
+              articleId: 'discover-both-fit',
+              article: { sourceId: 'candidate-source' },
+              shouldIncludeInDailyDigest: false,
+              qualityScore: 85,
+              relevanceScore: 85,
+              materialType: 'article',
+            },
+          },
+          result: { eligible: true, score: 90, breakdown: {} },
+        },
+      ],
+      3,
+      'user',
+    );
+
+    expect(selected).toEqual([]);
   });
 
   it('persists the daily Candidate snapshot on each digest item', async () => {

@@ -1,6 +1,7 @@
 import { ArticleSkipReason } from './entities/article.entity';
 
-export const ARTICLE_ANALYSIS_CUTOFF_HOURS = 78;
+// Admit publications from the preceding week while retaining strict missing/future-date skips.
+export const ARTICLE_ANALYSIS_CUTOFF_HOURS = 168;
 
 export function getArticleSkipReason(
   publishedAt: Date | null,

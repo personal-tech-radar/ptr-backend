@@ -34,4 +34,25 @@ export class DigestBootstrapService {
       actualRecipientEmail: recipientEmail,
     });
   }
+
+  async buildAdministratorDatedPreview(
+    userId: string,
+    type: DigestType,
+    periodKey: string,
+    administratorId: string,
+    recipientEmail: string,
+    windowOverride: { periodStart: Date; periodEnd: Date; isMondayWindow?: boolean },
+    subjectDate: string,
+    weeklyPreviewDigestIds?: string[],
+  ): Promise<Digest> {
+    const user = await this.userQueryService.findById(userId);
+    return this.personalDigestBuilderService.buildForUser(user, type, periodKey, {
+      mode: DigestDeliveryMode.ADMIN_PREVIEW,
+      triggeringAdministratorId: administratorId,
+      actualRecipientEmail: recipientEmail,
+      windowOverride,
+      subjectDate,
+      weeklyPreviewDigestIds,
+    });
+  }
 }

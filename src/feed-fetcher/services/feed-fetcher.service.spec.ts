@@ -123,10 +123,10 @@ describe('FeedFetcherService', () => {
       expect(mockQueueService.addAnalyzeArticleJob).not.toHaveBeenCalled();
     });
 
-    it('saves an item older than the 78h analysis window without queuing it', async () => {
+    it('saves an item older than the 168h analysis window without queuing it', async () => {
       const source = buildRssSource();
       mockSourcesService.findOne.mockResolvedValue(source);
-      const oldDate = new Date(Date.now() - 100 * 60 * 60 * 1000).toISOString();
+      const oldDate = new Date(Date.now() - 169 * 60 * 60 * 1000).toISOString();
       mockParseURL.mockResolvedValue({
         items: [{ title: 'Old post', link: 'https://example.com/old', isoDate: oldDate }],
       });

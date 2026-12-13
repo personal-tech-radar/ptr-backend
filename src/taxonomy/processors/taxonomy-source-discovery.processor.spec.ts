@@ -133,6 +133,38 @@ describe('TaxonomySourceDiscoveryProcessor', () => {
     });
   });
 
+  it('runs exactly one editorial-only follow-up round after zero verified editorial sources', async () => {
+    proposalService.propose
+      .mockResolvedValueOnce([
+        { name: 'Rejected', url: 'https://example.com/first', expectedSourceType: 'web' },
+      ])
+      .mockResolvedValueOnce([
+        { name: 'Follow-up', url: 'https://example.com/second', expectedSourceType: 'web' },
+      ]);
+    candidateService.verifyAndPersist
+      .mockRejectedValueOnce(new BadRequestException('not an editorial listing'))
+      .mockResolvedValueOnce({ role: 'editorial', status: 'verified' });
+
+    await processor.process(thisJob(0));
+
+    expect(proposalService.propose).toHaveBeenNthCalledWith(1, 'OpenTelemetry', 'technology');
+    expect(proposalService.propose).toHaveBeenNthCalledWith(2, 'OpenTelemetry', 'technology', [
+      { url: 'https://example.com/first', reason: 'not an editorial listing' },
+    ]);
+    expect(candidateService.verifyAndPersist).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not retry the proposal round after editorial coverage is verified', async () => {
+    proposalService.propose.mockResolvedValue([
+      { name: 'Editorial', url: 'https://example.com/editorial', expectedSourceType: 'web' },
+    ]);
+    candidateService.verifyAndPersist.mockResolvedValue({ role: 'editorial', status: 'verified' });
+
+    await processor.process(thisJob(0));
+
+    expect(proposalService.propose).toHaveBeenCalledTimes(1);
+  });
+
   it('rethrows non-deterministic proposal failures so BullMQ can retry them', async () => {
     proposalService.propose.mockResolvedValue([
       { name: 'Unavailable', url: 'https://example.com/blog/', expectedSourceType: 'web' },

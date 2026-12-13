@@ -69,6 +69,23 @@ describe('TaxonomySourceProposalService', () => {
     ]);
   });
 
+  it('passes rejected URLs and reasons to a bounded follow-up round', async () => {
+    const service = new TaxonomySourceProposalService();
+    const create = jest.fn().mockResolvedValue({
+      choices: [{ message: { content: JSON.stringify({ candidates: [] }) } }],
+    });
+    Object.defineProperty(service, 'openai', { value: { chat: { completions: { create } } } });
+    Object.defineProperty(service, 'prompt', { value: 'prompt' });
+
+    await service.propose('OpenTelemetry', 'technology', [
+      { url: 'https://example.com/blog', reason: 'homepage is not a publication' },
+    ]);
+
+    expect(create.mock.calls[0][0].messages[1].content).toContain(
+      'https://example.com/blog: homepage is not a publication',
+    );
+  });
+
   it('forces operational URLs to the operational role and rejects non-editorial interest roles', async () => {
     const service = new TaxonomySourceProposalService();
     const create = jest.fn().mockResolvedValue({

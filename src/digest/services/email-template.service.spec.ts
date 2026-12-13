@@ -50,7 +50,13 @@ describe('EmailTemplateService', () => {
     });
 
     it('renders a prominent purple full-width radar CTA and visible subject heading', () => {
-      const html = service.renderHtml('Daily Digest / 2026.12.08', 'Intro text', [item], undefined, 'https://app.example.com/radar');
+      const html = service.renderHtml(
+        'Daily Digest / 2026.12.08',
+        'Intro text',
+        [item],
+        undefined,
+        'https://app.example.com/radar',
+      );
 
       expect(html).toContain('<h1');
       expect(html).toContain('Daily Digest / 2026.12.08');
@@ -163,8 +169,12 @@ describe('EmailTemplateService', () => {
     const text = service.renderText(subject, 'A useful first sentence.', [item]);
 
     expect(html).toContain(`<title>${subject}</title>`);
-    expect(html).toContain('<h1 style="font-size:28px;line-height:1.25;font-weight:700;color:#BCBEC3;margin:0 0 20px;">Daily Digest / 2026.12.08</h1>');
-    expect(text).toContain('Personal Tech Radar\nDaily Digest / 2026.12.08\n\nA useful first sentence.');
+    expect(html).toContain(
+      '<h1 style="font-size:28px;line-height:1.25;font-weight:700;color:#BCBEC3;margin:0 0 20px;">Daily Digest / 2026.12.08</h1>',
+    );
+    expect(text).toContain(
+      'Personal Tech Radar\nDaily Digest / 2026.12.08\n\nA useful first sentence.',
+    );
     expect(text).not.toContain(subject);
   });
 
@@ -274,12 +284,17 @@ describe('EmailTemplateService', () => {
 
     expect(html).toContain(protectItem.displayHeadline);
     expect(html).toContain('Technology: Express.js');
+    expect(html).toContain(protectItem.protectContent.summary);
+    expect(html).not.toContain(protectItem.shortSummary);
+    expect(html).not.toContain('Protect</strong><p');
     expect(html).toContain('<ul');
     expect(html).toContain(
       '<li style="margin:4px 0;">Remote code execution is described in the source.</li>',
     );
     expect(html).toContain('<strong>What to do</strong>');
     expect(text).toContain('Technology: Express.js');
+    expect(text).toContain('Protect: The issue may allow remote code execution.');
+    expect(text).not.toContain(protectItem.shortSummary);
     expect(text).toContain('Evidence: Remote code execution is described in the source.');
     expect(text).toContain('Action: Upgrade Express.js and rotate credentials.');
     expect(text).not.toContain('Original feed title');

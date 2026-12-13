@@ -32,3 +32,15 @@ legacy stream-page data is available only in the archive payload.
 Administrators can read the same immutable snapshots across all users through the protected
 `GET /admin/digest-archive` and `GET /admin/digest-archive/:id` endpoints. The detail endpoint
 returns the stored HTML/text bodies and archived item payload without rebuilding or mutating it.
+
+## Administrator workweek replay
+
+`POST /admin/digests/replay-workweek` accepts a target `userId` and a Friday date. It creates
+idempotent administrator-preview snapshots for the preceding Monday through Friday using exact
+local-midnight-to-next-midnight windows in that user's timezone, then creates the Friday Weekly
+preview from those five Daily snapshots. All six queued messages are addressed only to the
+authenticated administrator; the target user's email, scheduled periods, and delivery facts are
+never changed. Empty Daily previews are still rendered and sent with an explicit administrator
+preview label. The normal scheduler continues to use its rolling and Monday catch-up windows.
+For one arbitrary completed day, use `POST /admin/digests/replay-daily` with `userId` and a
+non-future local `date`; the same administrator-only recipient and idempotency rules apply.
