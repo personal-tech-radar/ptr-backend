@@ -26,12 +26,6 @@ export interface ProtectContent {
   actions: string[];
 }
 
-export enum ArticleComplexityLevel {
-  BEGINNER = 'beginner',
-  INTERMEDIATE = 'intermediate',
-  ADVANCED = 'advanced',
-}
-
 // One row per article, created at Stage 1 (pre-screen) and completed in place by Stage 2 (full
 // analysis) — see AiAnalysisService. `fullAnalysisAt` is the single source of truth for whether
 // Stage 2 has run; every Stage-2-only column is nullable because a pre-screened-but-not-yet-fully-
@@ -106,9 +100,6 @@ export class ArticleAnalysis {
 
   @Column({ default: false })
   shouldIncludeInWeeklyDigest: boolean;
-
-  @Column({ type: 'enum', enum: ArticleComplexityLevel, nullable: true })
-  complexityLevel: ArticleComplexityLevel | null;
 
   @Column({ type: 'enum', enum: ArticleMaterialType, nullable: true })
   materialType: ArticleMaterialType | null;

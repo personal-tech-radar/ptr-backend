@@ -28,6 +28,7 @@ import { FeedResponseDto } from '../dto/feed-response.dto';
 import { QueryFeedDto } from '../dto/query-feed.dto';
 import { FeedCandidate, FeedScoredCandidate } from '../feed.types';
 import { UserArticleDirection } from '../../digest/entities/user-article-direction.entity';
+import { resolveDirection } from '../../scoring/scoring.types';
 import { DigestDirection } from '../../digest/entities/digest-item.entity';
 
 const DEFAULT_DAYS = 7;
@@ -283,11 +284,23 @@ export class FeedQueryService {
       alwaysInclude: isSaved,
     }));
 
+    const persisted = this.directionRepo
+      ? await this.directionRepo.find({ where: { userId, articleId: In(articleIds) } })
+      : [];
+    const persistedByArticle = new Map(persisted.map((row) => [row.articleId, row.direction]));
     return candidates
-      .map((candidate) => ({
+      .map((candidate) => {
+        const direction = resolveDirection(
+          candidate.analysis,
+          this.isDiscoverExcluded(candidate.analysis)
+            ? null
+            : persistedByArticle.get(candidate.analysis.articleId),
+        );
+        return {
         candidate,
-        result: this.relevanceScoringService.computeScore(candidate, profile),
-      }))
+        direction,
+        result: this.relevanceScoringService.computeScore(candidate, profile, direction),
+      };})
       .filter((item) => item.candidate.alwaysInclude || item.result.eligible);
   }
 
@@ -415,30 +428,17 @@ export class FeedQueryService {
       shortSummary: analysis.shortSummary ?? '',
       whyItMatters: analysis.whyItMatters ?? null,
       protectContent: analysis.protectContent,
-      complexityLevel: analysis.complexityLevel,
       materialType: analysis.materialType,
       score: item.result.score,
-      direction: this.isDiscoverExcluded(analysis)
-        ? DigestDirection.PROTECT
-        : (directionByArticle.get(analysis.articleId) ?? this.inferDirection(analysis)),
+      direction: resolveDirection(
+        analysis,
+        directionByArticle.get(analysis.articleId) ?? item.direction,
+      ),
     };
   }
 
   private inferDirection(analysis: ArticleAnalysis): DigestDirection {
-    if (this.isDiscoverExcluded(analysis)) return DigestDirection.PROTECT;
-    const text = [
-      analysis.article.title,
-      analysis.shortSummary,
-      ...(analysis.tags ?? []),
-      JSON.stringify(analysis.securityData ?? {}),
-    ]
-      .join(' ')
-      .toLowerCase();
-    return /security|vulnerab|breach|exploit|cve[- ]?\d|attack|threat|outage|incident|deprecat|patch|bug|backup|disaster|hardening|compliance/.test(
-      text,
-    )
-      ? DigestDirection.PROTECT
-      : DigestDirection.DISCOVER;
+    return resolveDirection(analysis);
   }
 
   private isDiscoverExcluded(analysis: ArticleAnalysis): boolean {

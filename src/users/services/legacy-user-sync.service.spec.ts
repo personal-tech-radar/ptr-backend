@@ -6,7 +6,6 @@ const entry: LegacyUserManifestEntry = {
   email: 'miter.sidorov@gmail.com',
   role: 'user',
   timezone: 'Asia/Tbilisi',
-  level: 'senior',
   githubUrl: 'https://github.com/mitersidorov',
   dailyDigestEnabled: true,
   weeklyDigestEnabled: true,

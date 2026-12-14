@@ -9,14 +9,19 @@ processor owns BullMQ execution, retry state, metrics, and sanitized terminal fa
 
 Pre-analysis receives the current taxonomy and decides only whether processing continues. Full analysis
 stores quality, a stable readable `displayHeadline`, short and long summaries, the canonical
-`affectedTechnology`, structured grounded `protectContent`, normalized difficulty, and taxonomy
-links in `ArticleAnalysis` and related link entities.
+`affectedTechnology`, structured grounded `protectContent`, and taxonomy links in `ArticleAnalysis`
+and related link entities. Complexity/difficulty and user experience level are not active analysis
+fields or scoring inputs.
 
 ## Invariants and extension
 
 Skipped articles remain for audit and deduplication. One effective analysis row exists per article;
 provider credentials never enter logs or failed-job history. Personalization never invokes an LLM.
 Add provider behavior behind the existing structured parsing and sanitization boundary.
+
+Production OpenAI calls use the single `OPENAI_MODEL` setting, defaulting to `gpt-6-luna`, with
+`OPENAI_REASONING_EFFORT` (default `medium`; supported values `low`, `medium`, and `high`). Shared response guards reject non-`stop`, empty, or invalid-JSON
+completions; callers apply their existing deterministic fallback or propagate the provider error.
 
 ## Enrichment rules
 

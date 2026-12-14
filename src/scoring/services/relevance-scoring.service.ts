@@ -1,14 +1,14 @@
 import { Injectable } from '@nestjs/common';
-import { ArticleComplexityLevel } from '../../ai-analysis/entities/article-analysis.entity';
 import { getRecencyScore } from '../../common/util/recency-score.util';
 import {
-  COMPLEXITY_MATCH_TABLE,
   DEFAULT_SCORING_CONFIG,
+  PROTECT_SCORING_WEIGHTS,
   ScorableArticle,
   ScoringConfig,
   ScoringProfile,
   ScoringResult,
 } from '../scoring.types';
+import { DigestDirection } from '../../digest/entities/digest-item.entity';
 
 // Scoring is pure; callers resolve database inputs before invoking it.
 @Injectable()
@@ -16,6 +16,7 @@ export class RelevanceScoringService {
   computeScore(
     article: ScorableArticle,
     profile: ScoringProfile,
+    direction: DigestDirection,
     config: ScoringConfig = DEFAULT_SCORING_CONFIG,
   ): ScoringResult {
     const technologyMatch = this.computeTaxonomyOverlap(
@@ -26,7 +27,6 @@ export class RelevanceScoringService {
       article.interestIds ?? [],
       profile.interestIds ?? [],
     );
-    const complexityMatch = this.computeComplexityMatch(article.analysis.complexityLevel);
     const qualityScore = article.analysis.qualityScore ?? 50;
     const recencyScore = getRecencyScore(
       article.analysis.article.publishedAt,
@@ -34,12 +34,13 @@ export class RelevanceScoringService {
       config.recencyRecentHours,
     );
 
-    const coreScore =
-      technologyMatch * config.weights.technologyMatch +
-      interestMatch * config.weights.interestMatch +
-      complexityMatch * config.weights.complexityMatch +
-      qualityScore * config.weights.qualityScore +
-      recencyScore * config.weights.recency;
+    const weights = direction === DigestDirection.PROTECT ? PROTECT_SCORING_WEIGHTS : config.weights;
+    const divisor = direction === DigestDirection.PROTECT ? 0.6 : 0.55;
+    const technologyContribution = (technologyMatch * weights.technologyMatch) / divisor;
+    const interestContribution = (interestMatch * weights.interestMatch) / divisor;
+    const qualityContribution = (qualityScore * weights.qualityScore) / divisor;
+    const recencyContribution = (recencyScore * weights.recency) / divisor;
+    const coreScore = technologyContribution + interestContribution + qualityContribution + recencyContribution;
 
     const sourcePreferenceAdjustment =
       profile.sourcePreferenceAdjustments?.get(article.analysis.article.sourceId) ?? 0;
@@ -51,18 +52,22 @@ export class RelevanceScoringService {
       eligible: true,
       score,
       breakdown: {
+        direction,
         technologyMatch,
+        technologyContribution,
         interestMatch,
-        complexityMatch,
+        interestContribution,
         qualityScore,
+        qualityContribution,
         recencyScore,
+        recencyContribution,
         sourcePreferenceAdjustment,
       },
     };
   }
 
   private computeTaxonomyOverlap(articleIds: string[], profileIds: string[]): number {
-    // Untagged articles receive a neutral taxonomy score.
+    // Untagged articles retain the established neutral taxonomy score.
     if (articleIds.length === 0) return 50;
     const matchCount = articleIds.filter((id) => profileIds.includes(id)).length;
     if (matchCount === 0) return 0;
@@ -71,8 +76,4 @@ export class RelevanceScoringService {
     return 100;
   }
 
-  private computeComplexityMatch(complexityLevel: ArticleComplexityLevel | null): number {
-    if (!complexityLevel) return 50;
-    return COMPLEXITY_MATCH_TABLE[complexityLevel] ?? 50;
-  }
 }

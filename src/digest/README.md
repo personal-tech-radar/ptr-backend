@@ -21,6 +21,13 @@ delivery fact with its recipient and first-success timestamp, so previews, failu
 not create additional Weekly eligibility events. Empty Weekly results are sent as a clear empty issue.
 `APP_URL` must be reachable by recipients. Extend rendering without changing stored selection identity.
 
+Protect classification is strict: a publication must contain source-grounded evidence for a concrete
+issue or defensive practice affecting one exact technology selected by the user. Interest-only,
+vendor-only, broad-ecosystem, or related-technology matches do not qualify. When persisted
+source-verified Protect evidence exists, classification may reuse an exact non-empty excerpt from the
+stored article, including evidence outside a bounded preview, while still requiring the exact
+source-corpus check.
+
 ## Immutable sent archive
 
 Migration `1797000100000-ArchiveSentDigests` copies every sent issue into `digest_archives` before

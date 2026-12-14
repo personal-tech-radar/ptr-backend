@@ -8,12 +8,12 @@ import { ArticleAnalysis } from '../entities/article-analysis.entity';
 import { ArticleTechnologyInterest } from '../entities/article-technology-interest.entity';
 
 function openAiResponse(payload: unknown) {
-  return { choices: [{ message: { content: JSON.stringify(payload) } }] };
+  return { choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(payload) } }] };
 }
 
 describe('analyze-article prompt contract', () => {
   const prompt = readFileSync(
-    path.resolve(__dirname, '../instructions/analyze-article.txt'),
+    path.resolve(__dirname, '../instructions/analyze-article.md'),
     'utf8',
   );
 
@@ -156,7 +156,6 @@ describe('AiAnalysisService', () => {
         tags: ['tag'],
         relevanceScore: 80,
         qualityScore: 70,
-        complexityLevel: 'advanced',
         materialType: 'tutorial',
         urgencyScore: 40,
         evergreen: true,
@@ -320,7 +319,6 @@ describe('AiAnalysisService', () => {
           relevanceScore: 80,
           qualityScore: 70,
           finalScore: 80 * 0.6 + 70 * 0.4,
-          complexityLevel: 'advanced',
           materialType: 'tutorial',
           fullAnalysisAt: expect.any(Date),
         }),
@@ -685,6 +683,7 @@ describe('AiAnalysisService', () => {
       'fix(mongo): keep replica set containers running',
       'fix(traefik): reconnect isolated networks',
       'Strapi fails to boot after the configuration change',
+      'update domino to prevent CSS property injection',
     ])('keeps consequential reliability evidence for %s', async (source) => {
       mockArticlesService.findOne.mockResolvedValue({
         ...article,
@@ -697,6 +696,29 @@ describe('AiAnalysisService', () => {
           evidence: [source],
           actions: [],
         },
+      });
+
+      await service.analyzeArticle(articleId);
+
+      expect(mockManager.save).toHaveBeenCalledWith(
+        ArticleAnalysis,
+        expect.objectContaining({
+          protectContent: expect.objectContaining({ evidence: [source] }),
+        }),
+      );
+    });
+
+    it('keeps the Angular CSS injection fix without requiring a CVE', async () => {
+      const source = 'update domino to prevent CSS property injection';
+      mockArticlesService.findOne.mockResolvedValue({
+        ...article,
+        title: 'Angular 22.3.3',
+        summaryFromFeed: source,
+        rawContent: source,
+      });
+      mockFullAnalysis({
+        securityData: null,
+        protectContent: { summary: source, evidence: [source], actions: [] },
       });
 
       await service.analyzeArticle(articleId);

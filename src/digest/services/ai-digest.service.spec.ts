@@ -19,7 +19,9 @@ describe('AiDigestService direction classification', () => {
       chat: {
         completions: {
           create: jest.fn(() =>
-            Promise.resolve({ choices: [{ message: { content: contents.shift() } }] }),
+            Promise.resolve({
+              choices: [{ finish_reason: 'stop', message: { content: contents.shift() } }],
+            }),
           ),
         },
       },
@@ -268,8 +270,8 @@ describe('AiDigestService direction classification', () => {
       preferredDirection: DigestDirection.PROTECT,
     });
     expect(create).toHaveBeenCalledTimes(2);
-    expect(create.mock.calls[0][0].max_tokens).toBe(350);
-    expect(create.mock.calls[1][0].max_tokens).toBe(350);
+    expect(create.mock.calls[0][0].max_completion_tokens).toBe(8192);
+    expect(create.mock.calls[1][0].max_completion_tokens).toBe(8192);
   });
 
   it('grounds testing evidence across HTML tags/entities and prefers Protect for both-fit testing', async () => {
@@ -385,6 +387,7 @@ describe('AiDigestService Protect batch selection', () => {
     const create = jest.fn().mockResolvedValue({
       choices: [
         {
+          finish_reason: 'stop',
           message: {
             content: JSON.stringify({
               selections: [
@@ -462,6 +465,7 @@ describe('AiDigestService Protect batch selection', () => {
           create: jest.fn().mockResolvedValue({
             choices: [
               {
+                finish_reason: 'stop',
                 message: {
                   content: JSON.stringify({
                     selections: [
@@ -511,6 +515,7 @@ describe('AiDigestService Protect batch selection', () => {
           create: jest.fn().mockResolvedValue({
             choices: [
               {
+                finish_reason: 'stop',
                 message: {
                   content: JSON.stringify({
                     selections: [

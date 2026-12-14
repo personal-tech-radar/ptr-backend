@@ -2,7 +2,7 @@
 
 This document is the current backend contract for the Discover/Protect product. It is derived from
 `src/app.module.ts`, the NestJS modules, TypeORM entities, migrations through
-`1797000200000-RemoveLegacyStreamSchema`, and the M0–M7 handoff reports.
+`1798000300000-RemoveComplexityScoring`, and the M0–M7 handoff reports.
 
 ## Runtime boundaries
 
@@ -28,8 +28,9 @@ This document is the current backend contract for the Discover/Protect product. 
    cooldown, and source proposals enter the shared candidate verifier.
 2. Verified feed or web-section candidates become `candidate` sources. Fetching deduplicates
    publications, records health/attempts and queues pre-analysis, then one global full analysis.
-3. Analysis stores quality, taxonomy, difficulty, short/long summaries and security/release
-   metadata. Feed scoring is deterministic and user-specific; article analysis is global.
+3. Analysis stores quality, taxonomy, short/long summaries and security/release metadata. Feed and
+   digest scoring is deterministic and user-specific; article analysis is global. Direction is
+   resolved before ranking/capping and passed to the shared scorer.
 4. A five-minute scheduler sweep evaluates ingestion, cleanup and local-time digest eligibility.
    Daily selection assigns each chosen publication exactly one `discover` or `protect` direction,
    with a maximum of three per direction and at most two reserved candidate opportunities.
@@ -56,8 +57,9 @@ This document is the current backend contract for the Discover/Protect product. 
   profile writes.
 - Scheduled Daily success is the only Candidate→Active promotion evidence. Preview, resend, failure,
   Weekly and duplicate `(source, article)` observations do not count.
-- Sent archives are snapshots with no foreign keys to mutable live graph rows. The archive migration
-  runs before removal of the retired live stream schema.
+- Sent archives are snapshots with no foreign keys to mutable live graph rows. Historical archive
+  payloads and migrations are preserved; live complexity scoring was removed by a forward migration
+  without rewriting sent archives.
 - Soft deletion is used for users, sources and articles. TypeORM migrations have explicit `up` and
   `down` behavior; rollback of taxonomy-only coverage fails closed rather than deleting evidence.
 

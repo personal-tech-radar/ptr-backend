@@ -46,7 +46,13 @@ describe('PersonalDigestBuilderService', () => {
       digestRepo as any,
       { create: jest.fn(), save: jest.fn(), find: jest.fn().mockResolvedValue([]) } as any,
       { buildProfile: jest.fn() } as any,
-      { computeScore: jest.fn() } as any,
+      {
+        computeScore: jest.fn((candidate: any, _profile: any, direction: DigestDirection) => ({
+          eligible: true,
+          score: Number(candidate.analysis.qualityScore ?? candidate.analysis.relevanceScore ?? 100),
+          breakdown: { direction },
+        })),
+      } as any,
       { findOrCreateLinksBatch: jest.fn() } as any,
       { findOrCreate: jest.fn() } as any,
       { generateIntro: jest.fn() } as any,
@@ -171,6 +177,14 @@ describe('PersonalDigestBuilderService', () => {
       },
     }));
 
+    const scoreByArticle = new Map(
+      scored.map((item) => [item.candidate.analysis.articleId, item.result.score]),
+    );
+    (service as any).relevanceScoringService.computeScore.mockImplementation((candidate: any, _profile: any, direction: DigestDirection) => ({
+      eligible: true,
+      score: scoreByArticle.get(candidate.analysis.articleId),
+      breakdown: { direction },
+    }));
     const selected = await (service as any).selectDaily(scored, 3, 'user');
 
     expect(selected).toHaveLength(5);

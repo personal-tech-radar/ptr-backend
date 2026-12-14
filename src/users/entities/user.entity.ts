@@ -7,13 +7,6 @@ import {
   UpdateDateColumn,
 } from 'typeorm';
 
-/** @deprecated Retained only for compiling historical fixtures; no column is mapped. */
-export enum UserLevel {
-  JUNIOR = 'junior',
-  MIDDLE = 'middle',
-  SENIOR = 'senior',
-}
-
 @Entity('users')
 export class User {
   @PrimaryGeneratedColumn('uuid')
@@ -35,8 +28,6 @@ export class User {
   @Column({ type: 'varchar', nullable: true })
   githubUrl: string | null;
 
-  /** @deprecated Removed from persistence and API responses by the M7 cutover. */
-  level?: UserLevel | null;
   /** @deprecated Scheduled digests are no longer opt-in. */
   dailyDigestEnabled?: boolean;
   /** @deprecated Scheduled digests are no longer opt-in. */

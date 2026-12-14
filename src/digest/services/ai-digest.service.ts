@@ -1,11 +1,18 @@
 import { Injectable, OnModuleInit } from '@nestjs/common';
 import { readFileSync } from 'fs';
 import OpenAI from 'openai';
+import { ChatCompletion } from 'openai/resources/chat/completions';
 import * as path from 'path';
 import { ArticleAnalysis } from '../../ai-analysis/entities/article-analysis.entity';
 import { LoggingService } from '../../common/logging/logging.service';
+import { completionJson, completionText } from '../../common/ai/completion.util';
+import { getAiModel, getAiReasoningEffort } from '../../common/ai/ai-config';
 import { DigestType } from '../entities/digest.entity';
 import { DigestDirection } from '../entities/digest-item.entity';
+
+const INTRO_MAX_COMPLETION_TOKENS = 2048;
+const CLASSIFICATION_MAX_COMPLETION_TOKENS = 8192;
+const PROTECT_SELECTION_MAX_COMPLETION_TOKENS = 8192;
 
 export interface ProtectEvidence {
   type: 'security' | 'reliability' | 'testing' | 'incident' | 'maintenance' | 'defensive';
@@ -43,23 +50,46 @@ export interface ProtectBatchSelection {
 @Injectable()
 export class AiDigestService implements OnModuleInit {
   private readonly logger = new LoggingService(AiDigestService.name);
+  // The comparison harness may replace this private seam; production has one fixed model.
+  private model = getAiModel();
+  private readonly reasoningEffort = getAiReasoningEffort();
   private openai: OpenAI;
   private readonly prompts = new Map<DigestType, string>();
+  private classificationPrompt = '';
+  private protectSelectionPrompt = '';
+
+  constructor() {
+    this.classificationPrompt = this.loadRequiredPromptFile('classify-direction.md');
+    this.protectSelectionPrompt = this.loadRequiredPromptFile('select-protect-batch.md');
+  }
 
   onModuleInit(): void {
     this.openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
-    this.loadPrompt(DigestType.DAILY, 'generate-daily-intro.txt');
-    this.loadPrompt(DigestType.WEEKLY, 'generate-weekly-intro.txt');
+    this.loadPrompt(DigestType.DAILY, 'generate-daily-intro.md');
+    this.loadPrompt(DigestType.WEEKLY, 'generate-weekly-intro.md');
+    if (!this.classificationPrompt) {
+      this.classificationPrompt = this.loadRequiredPromptFile('classify-direction.md');
+      this.protectSelectionPrompt = this.loadRequiredPromptFile('select-protect-batch.md');
+    }
   }
 
   private loadPrompt(type: DigestType, filename: string): void {
+    this.prompts.set(type, this.loadPromptFile(filename));
+  }
+
+  private loadPromptFile(filename: string): string {
     try {
-      const filePath = path.join(__dirname, '..', 'instructions', filename);
-      this.prompts.set(type, readFileSync(filePath, 'utf8'));
+      return readFileSync(path.join(__dirname, '..', 'instructions', filename), 'utf8');
     } catch (err) {
       this.logger.error(`Failed to load prompt file: ${filename}`, err);
-      this.prompts.set(type, '');
+      return '';
     }
+  }
+
+  private loadRequiredPromptFile(filename: string): string {
+    const prompt = this.loadPromptFile(filename);
+    if (!prompt.trim()) throw new Error(`Required AI prompt is missing or empty: ${filename}`);
+    return prompt;
   }
 
   async generateIntro(type: DigestType, selected: ArticleAnalysis[]): Promise<string> {
@@ -77,17 +107,20 @@ export class AiDigestService implements OnModuleInit {
       .join('\n');
 
     const prompt = template.replace('{{ARTICLES_LIST}}', articlesList);
+    const startedAt = Date.now();
 
     try {
       const response = await this.openai.chat.completions.create({
-        model: process.env.OPENAI_MODEL || 'gpt-4o-mini',
+        model: this.model,
+        reasoning_effort: this.reasoningEffort,
         messages: [{ role: 'user', content: prompt }],
-        temperature: 0.4,
-        max_tokens: 150,
+        max_completion_tokens: INTRO_MAX_COMPLETION_TOKENS,
       });
-      const text = response.choices[0]?.message?.content?.trim() ?? '';
-      return text || this.fallbackIntro(type);
+      const text = completionText(response, `Digest ${type} intro`);
+      this.logModelResult(`digest-intro:${type}`, startedAt, response, 'model');
+      return text;
     } catch (err) {
+      this.logModelResult(`digest-intro:${type}`, startedAt, undefined, 'fallback');
       this.logger.error('Failed to generate digest intro via OpenAI', err);
       return this.fallbackIntro(type);
     }
@@ -98,22 +131,7 @@ export class AiDigestService implements OnModuleInit {
     interests: string[],
     technologies: string[],
   ): Promise<DigestDirectionClassification> {
-    const prompt = [
-      'Classify this technology publication for the two personal radar sections.',
-      'Return exactly one JSON object and no markdown: {"discoverFit":true,"protectFit":false,"protectEvidence":[],"preferredDirection":"discover"}.',
-      'discoverFit is true when the supplied evidence supports emerging capabilities, tools, techniques, or opportunities.',
-      'Discover requires a concrete technical mechanism, design, implementation, incident lesson, or reproducible practice explicitly described in the SOURCE ARTICLE BODY excerpt. The body must explain what was built, changed, tested, operated, or learned in enough detail to be technically actionable; a topic, claim, conclusion, or named tool alone is insufficient.',
-      'The SOURCE ARTICLE BODY outranks every generated field. Article summary, practicalValue, whyItMatters, tags, affectedTechnology, interests, and structured metadata are context only and must never establish discoverFit or upgrade an unsupported body claim.',
-      'Set discoverFit=false for governance or risk statements, organizational or project-process debates, event marketing, advocacy, policy announcements, and aspirational recommendations that lack the required concrete source-body detail, even when they match a user interest and generated practicalValue claims actionability. This includes abstract AI moratorium or privacy-product announcements.',
-      'Keep real incident reports, case studies, implementation stories, and reproducible engineering practices eligible for Discover when the SOURCE ARTICLE BODY itself contains their concrete mechanism, design, implementation, lesson, or steps.',
-      'Release-only material is never Discover. A release qualifies for Protect only when the source contains concrete, source-supported security, breaking-change, migration, compatibility, or consequential maintenance evidence. Ordinary version, dependency, UI, or documentation changelogs fit neither section.',
-      'protectFit is true when the supplied evidence contains a specific reliability, security, resilience, failure, maintenance, incident, defensive-engineering, or testing practice that mitigates regressions or quality risk. Testing practices qualify even when the article also presents a tool or AI opportunity. Do not infer Protect from generic claims that software is reliable, secure, production-ready, or important.',
-      "If affectedTechnology is present, it must equal one of the user's selected technologies exactly; do not infer a related technology. Interest-scoped maintenance may qualify for Protect when its evidence is grounded and matches a selected interest.",
-      'A publication may fit both sections. Set preferredDirection to the best single display section, or null when neither fit is supported.',
-      'Freeform tags are weak labels and must not establish a fit without supporting title, summary, or structured metadata evidence.',
-      'When protectFit is true, protectEvidence must contain exactly one concise object with type and a precise excerpt copied verbatim as one continuous fragment from the source article body, or an exact CVE identifier present in the body/securityData. The excerpt must not be a paraphrase, a rewritten sentence with a version inserted, or HTML. For a security release, a single exact CVE identifier is valid, for example {"type":"security","excerpt":"CVE-2026-143941"}; "This release fixes multiple security vulnerabilities" is bad when that sentence is not in the source. For reliability or maintenance, choose a short source phrase stating the concrete impact, such as "keep replica set containers running" or "reconnect isolated networks". Do not use generic AI implications or freeform tags. Without concrete evidence, return protectFit false and protectEvidence [].',
-      'For a structured security release with persisted protectContent.evidence, reuse one exact non-empty evidence excerpt verbatim when it is present in the source body/securityData; never replace it with a generic claim such as "signed release" or "security update". The persisted excerpt still requires the exact source-corpus check.',
-      'For a boot failure, choose a short exact source heading or sentence without HTML or placeholders, such as "A dynamic zone that lists a missing component now stops boot"; do not rewrite it as a generic boot-failure claim.',
+    const context = [
       `User interests: ${interests.join(', ') || 'none'}`,
       `User technologies: ${technologies.join(', ') || 'none'}`,
       `Article title: ${analysis.article.title}`,
@@ -134,30 +152,27 @@ export class AiDigestService implements OnModuleInit {
         protectContent: analysis.protectContent,
       })}`,
     ].join('\n');
+    const prompt = this.classificationPrompt.replace('{{CONTEXT}}', context);
 
     let lastError: unknown;
     for (let attempt = 0; attempt < 2; attempt++) {
+      const startedAt = Date.now();
+      let response: ChatCompletion | undefined;
       try {
-        const response = await this.openai.chat.completions.create({
-          model: process.env.OPENAI_MODEL || 'gpt-4o-mini',
+        response = (await this.openai.chat.completions.create({
+          model: this.model,
+          reasoning_effort: this.reasoningEffort,
           messages: [{ role: 'user', content: prompt }],
-          temperature: 0,
-          max_tokens: 350,
+          max_completion_tokens: CLASSIFICATION_MAX_COMPLETION_TOKENS,
           response_format: { type: 'json_object' },
-        });
-        const choice = response.choices[0];
-        if (choice?.finish_reason === 'length') {
-          this.logger.warn(`Digest direction classification attempt ${attempt + 1} was truncated`);
-          throw new Error('Digest direction classification response was truncated');
-        }
-        const raw = choice?.message?.content?.trim() ?? '';
-        const parsed = JSON.parse(raw) as {
+        })) as ChatCompletion;
+        const parsed = completionJson<{
           discoverFit?: unknown;
           protectFit?: unknown;
           protectEvidence?: unknown;
           preferredDirection?: unknown;
           direction?: unknown;
-        };
+        }>(response, 'Digest direction classification');
         const legacyDirection =
           parsed.direction === DigestDirection.DISCOVER ||
           parsed.direction === DigestDirection.PROTECT
@@ -191,6 +206,7 @@ export class AiDigestService implements OnModuleInit {
           result.preferredDirection = DigestDirection.PROTECT;
         }
         if (!result.discoverFit && !result.protectFit) {
+          this.logModelResult('digest-direction-classification', startedAt, response, 'model');
           return result;
         }
         if (!result.preferredDirection) {
@@ -202,11 +218,13 @@ export class AiDigestService implements OnModuleInit {
           (result.preferredDirection === DigestDirection.DISCOVER && result.discoverFit) ||
           (result.preferredDirection === DigestDirection.PROTECT && result.protectFit)
         ) {
+          this.logModelResult('digest-direction-classification', startedAt, response, 'model');
           return result;
         }
         throw new Error('Invalid digest direction classification');
       } catch (err) {
         lastError = err;
+        this.logModelResult('digest-direction-classification', startedAt, response, 'fallback');
         this.logger.warn(`Digest direction classification attempt ${attempt + 1} failed`);
       }
     }
@@ -220,33 +238,30 @@ export class AiDigestService implements OnModuleInit {
     if (limit <= 0 || candidates.length === 0) return { articleIds: [], reasons: {} };
     const bounded = candidates.slice(0, 100);
     const candidateById = new Map(bounded.map((candidate) => [candidate.articleId, candidate]));
+    const candidateContext = `Candidates:\n${bounded
+      .map(
+        (candidate, index) =>
+          `${index + 1}. articleId=${candidate.articleId}\ntitle=${candidate.title}\naffectedTechnology=${candidate.affectedTechnology ?? 'none'}\nsecurityData=${JSON.stringify(candidate.securityData ?? {})}\nsummary=${candidate.summary || 'none'}\nsourceRole=${candidate.sourceRole || 'unknown'}\nisRelease=${candidate.isRelease === true}\npersistedProtectEvidence=${JSON.stringify(candidate.protectEvidence ?? [])}\npersistedProtectActions=${JSON.stringify(candidate.protectActions ?? [])}\nclassificationEvidence=${JSON.stringify(candidate.classificationEvidence)}\nrelevanceScore=${candidate.relevanceScore}`,
+      )
+      .join('\n\n')}`;
     const prompt = [
-      'Select Protect publications for a personal technology digest from the complete candidate set below.',
-      `Select at most ${limit} items. Group publications that describe the same underlying CVE set, vulnerability, incident, fix, or release-family change and select at most one representative per group.`,
-      "Prefer verified security advisories and actionable CVEs affecting the user's exact selected technologies over ordinary maintenance or feature release notes. Next consider consequential breaking changes, migration risks, incidents and specific reliability fixes. Never spend a limited slot on a routine release while a materially stronger security item is available.",
-      'For security releases describing the same event, prefer the candidate with concrete persisted Protect actions when relevance and quality are otherwise close.',
-      'Return fewer than the limit when remaining items are ordinary vendor maintenance changelogs without broadly consequential risk or clear reader action; do not pad Protect.',
-      'Use only supplied evidence; return selected article IDs in ranked order and a brief reason for each.',
-      'Return exactly one JSON object: {"selections":[{"articleId":"...","reason":"..."}]}.',
+      this.protectSelectionPrompt
+        .replace('{{LIMIT}}', String(limit))
+        .replace('{{CONTEXT}}', candidateContext),
       `Section limit: ${limit}`,
-      `Candidates:\n${bounded
-        .map(
-          (candidate, index) =>
-            `${index + 1}. articleId=${candidate.articleId}\ntitle=${candidate.title}\naffectedTechnology=${candidate.affectedTechnology ?? 'none'}\nsecurityData=${JSON.stringify(candidate.securityData ?? {})}\nsummary=${candidate.summary || 'none'}\nsourceRole=${candidate.sourceRole || 'unknown'}\nisRelease=${candidate.isRelease === true}\npersistedProtectEvidence=${JSON.stringify(candidate.protectEvidence ?? [])}\npersistedProtectActions=${JSON.stringify(candidate.protectActions ?? [])}\nclassificationEvidence=${JSON.stringify(candidate.classificationEvidence)}\nrelevanceScore=${candidate.relevanceScore}`,
-        )
-        .join('\n\n')}`,
     ].join('\n');
 
+    const startedAt = Date.now();
+    let response: ChatCompletion | undefined;
     try {
-      const response = await this.openai.chat.completions.create({
-        model: process.env.OPENAI_MODEL || 'gpt-4o-mini',
+      response = (await this.openai.chat.completions.create({
+        model: this.model,
+        reasoning_effort: this.reasoningEffort,
         messages: [{ role: 'user', content: prompt }],
-        temperature: 0,
-        max_tokens: Math.max(250, limit * 100),
+        max_completion_tokens: PROTECT_SELECTION_MAX_COMPLETION_TOKENS,
         response_format: { type: 'json_object' },
-      });
-      const raw = response.choices[0]?.message?.content?.trim() ?? '';
-      const parsed = JSON.parse(raw) as { selections?: unknown };
+      })) as ChatCompletion;
+      const parsed = completionJson<{ selections?: unknown }>(response, 'Protect batch selection');
       const selections = Array.isArray(parsed.selections) ? parsed.selections : [];
       const articleIds: string[] = [];
       const reasons: Record<string, string> = {};
@@ -259,10 +274,14 @@ export class AiDigestService implements OnModuleInit {
         if (articleIds.length >= limit) break;
       }
       // An empty or malformed model answer must not make a valid digest empty.
-      return articleIds.length > 0
-        ? this.dedupeProtectSelection(articleIds, reasons, bounded, limit)
-        : this.fallbackProtectBatch(bounded, limit);
+      if (articleIds.length > 0) {
+        this.logModelResult('digest-protect-selection', startedAt, response, 'model');
+        return this.dedupeProtectSelection(articleIds, reasons, bounded, limit);
+      }
+      this.logModelResult('digest-protect-selection', startedAt, response, 'fallback');
+      return this.fallbackProtectBatch(bounded, limit);
     } catch (err) {
+      this.logModelResult('digest-protect-selection', startedAt, response, 'fallback');
       this.logger.warn(
         `Protect batch selection failed; using deterministic fallback: ${String(err)}`,
       );
@@ -453,5 +472,23 @@ export class AiDigestService implements OnModuleInit {
     return type === DigestType.WEEKLY
       ? "This week's selection covers key engineering topics across backend architecture, infrastructure, and AI engineering."
       : "Today's selection covers key engineering topics across backend architecture, infrastructure, and AI engineering.";
+  }
+
+  private logModelResult(
+    operation: string,
+    startedAt: number,
+    response:
+      | { model?: unknown; usage?: unknown; choices?: Array<{ finish_reason?: unknown }> }
+      | undefined,
+    outcome: 'model' | 'fallback',
+  ): void {
+    this.logger.info('OpenAI digest completion', {
+      operation,
+      outcome,
+      model: response?.model ?? this.model,
+      finishReason: response?.choices?.[0]?.finish_reason ?? null,
+      latencyMs: Date.now() - startedAt,
+      usage: response?.usage ?? null,
+    });
   }
 }

@@ -67,13 +67,18 @@ Return JSON with:
 - Return protectContent as null when the evidence only says that a tag is signed or verified, a
   release was cut, there is no advisory or vulnerability, or the text is a routine changelog.
   Require at least one positive, source-supported issue or change before returning Protect content.
+- A release-note entry that explicitly fixes or prevents an injection, authentication bypass,
+  unauthorized access, or another concrete security weakness is positive Protect evidence even
+  without a CVE, severity rating, affected-version range, or separate advisory. Quote the exact
+  entry and keep the summary limited to the stated fix. Missing details limit what you can claim;
+  they do not turn an explicit security fix into a routine changelog. Actions may remain empty
+  when the source gives no concrete remediation guidance.
 - When the source establishes an affectedTechnology, Protect relevance must be tied to that exact
   technology, not to a related framework, vendor, or ecosystem tool. Leave affectedTechnology null
   when the source does not establish one.
 - tags: array of short, freeform display tags (max 5) — not part of the taxonomy, just a label
 - relevanceScore: integer from 0 to 100
 - qualityScore: integer from 0 to 100
-- complexityLevel: one of [beginner, intermediate, advanced, architect]
 - materialType: one of [article, tutorial, release_notes, announcement, opinion, case_study, reference]
 - urgencyScore: integer from 0 to 100 — how time-sensitive the material is (e.g. a security advisory or a breaking release note scores high; an evergreen deep dive scores low)
 - evergreen: boolean — true if the material stays useful well beyond the next few weeks
@@ -86,6 +91,13 @@ Return JSON with:
 - shouldIncludeInWeeklyDigest: boolean
 
 Guidelines for digest inclusion:
+
+- These flags describe suitability for a digest; they do not select Discover versus Protect.
+  An official security release with concrete security-fix evidence and an established affected
+  technology is suitable for both Daily and Weekly: set both flags true. This includes security
+  fixes stated in release notes without a CVE. Missing vulnerability mechanics, affected ranges,
+  exploit details, or deployment advice must not alone make either flag false. Keep those unknowns
+  explicit and do not invent them. Final per-user relevance and date windows are checked separately.
 
 Daily digest:
 - Set shouldIncludeInDailyDigest true for Discover only when the source gives a concrete implementation detail, design pattern, incident lesson, technical case-study result, or immediately usable engineering decision relevant to selected interests, even when evergreen and also suitable for Weekly. A publication need not be urgent to qualify for Daily, but a project governance/process debate or vendor policy/risk statement without a technical mechanism is Weekly-only or neither. Set false for abstract opinion, vendor marketing, event recap without implementation details, or routine release notes. For releases, require source-supported security, breaking migration/compatibility, or consequential production reliability risk; do not name a particular vendor/version as a privileged example.

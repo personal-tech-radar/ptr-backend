@@ -40,8 +40,6 @@ export class PublicArticleResponseDto {
   @ApiProperty({ type: [PublicTaxonomyItemDto] })
   interests: PublicTaxonomyItemDto[];
   @ApiPropertyOptional()
-  complexity: string | null;
-  @ApiPropertyOptional()
   qualityScore: number | null;
   @ApiProperty()
   publicClickCount: number;

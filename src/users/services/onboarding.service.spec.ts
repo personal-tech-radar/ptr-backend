@@ -46,7 +46,6 @@ describe('OnboardingService', () => {
       id: userId,
       timezone: null,
       githubUrl: null,
-      level: null,
       onboardingCompletedAt: null,
       emailVerifiedAt: null,
     };
@@ -55,7 +54,6 @@ describe('OnboardingService', () => {
     const result = await service.completeOnboarding(userId, dto as any);
 
     expect(result.timezone).toBe('Asia/Tbilisi');
-    expect(result.level).toBeNull();
     expect(result.onboardingCompletedAt).toBeInstanceOf(Date);
     expect(technologyCommand.removeUnselected).toHaveBeenCalledWith(userId, [
       'technology-id',

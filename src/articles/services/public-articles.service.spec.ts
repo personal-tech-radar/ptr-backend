@@ -41,7 +41,6 @@ describe('PublicArticlesService', () => {
         shortSummary: 'Expanded public summary',
         longSummary: 'Detailed article-page summary',
         whyItMatters: 'It helps teams make safer API choices.',
-        complexityLevel: 'advanced',
         qualityScore: 88,
       } as never,
     ]);

@@ -8,8 +8,10 @@ service is also used by digests.
 
 ## Data flow and cache
 
-Technology, interest, difficulty, quality, freshness, and the bounded personal source adjustment form
-the deterministic score documented in the main README. Redis keys combine the user profile version;
+Direction, technology/interest taxonomy, quality, freshness, and the bounded personal source
+adjustment form the deterministic score documented in the main README. Direction is resolved before
+sorting and the daily cap; saved directions and Protect-only operational/release exclusions take
+precedence. Redis keys combine the user profile version;
 TTL removes unreachable entries after invalidation.
 
 ## Invariants and extension
