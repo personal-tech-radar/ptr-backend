@@ -15,6 +15,7 @@ import {
 } from '../../common/util/timezone.util';
 import { RelevanceScoringService } from '../../scoring/services/relevance-scoring.service';
 import { UserScoringProfileService } from '../../scoring/services/user-scoring-profile.service';
+import { resolveDirection } from '../../scoring/scoring.types';
 import {
   SourceCandidate,
   SourceCandidateStatus,
@@ -52,6 +53,7 @@ import {
 } from './ai-digest.service';
 import { DigestEmailItem, EmailTemplateService } from './email-template.service';
 import { isRoutineRelease } from '../../ai-analysis/utils/is-routine-release.util';
+import { getDigestCandidateThresholds } from '../digest-config';
 
 const CONFIG: Record<DigestType, PersonalDigestConfig> = {
   [DigestType.DAILY]: { periodHours: 24, articlesPerDirection: 3, subjectSuffix: 'Daily Digest' },
@@ -65,6 +67,7 @@ const CONFIG: Record<DigestType, PersonalDigestConfig> = {
 @Injectable()
 export class PersonalDigestBuilderService {
   private readonly logger = new LoggingService(PersonalDigestBuilderService.name);
+  private readonly candidateThresholds = getDigestCandidateThresholds();
 
   constructor(
     @InjectRepository(ArticleAnalysis) private readonly analysisRepo: Repository<ArticleAnalysis>,
@@ -159,16 +162,22 @@ export class PersonalDigestBuilderService {
       );
       candidates = candidates.filter((candidate) => !deliveredArticleIds.has(candidate.articleId));
     }
-    const scored = (await this.scoreForUser(user.id, candidates))
-      .filter((item) => item.result.eligible)
-      .sort((a, b) => b.result.score - a.result.score);
     const weeklyDirections = new Map(
       (history ?? []).map((item) => [item.analysis.articleId, item.direction]),
     );
+    const ranked = (
+      await this.scoreForUser(
+        user.id,
+        candidates,
+        type === DigestType.WEEKLY ? weeklyDirections : undefined,
+      )
+    )
+      .filter((item) => item.result.eligible)
+      .sort((a, b) => b.result.score - a.result.score);
     const selected =
       type === DigestType.DAILY
-        ? await this.selectDaily(scored, config.articlesPerDirection, user.id)
-        : this.selectWeekly(scored, weeklyDirections, config.articlesPerDirection);
+        ? await this.selectDaily(ranked, config.articlesPerDirection, user.id)
+        : this.selectWeekly(ranked, weeklyDirections, config.articlesPerDirection);
     const statistics = await this.buildStatistics(periodStart, periodEnd, selected.length);
 
     if (
@@ -300,7 +309,7 @@ export class PersonalDigestBuilderService {
             {
               windowHours: config.periodHours,
               candidatesFound: candidates.length,
-              eligibleFound: scored.length,
+              eligibleFound: ranked.length,
             },
           ],
           finalWindowHours: config.periodHours,
@@ -402,6 +411,7 @@ export class PersonalDigestBuilderService {
   private async scoreForUser(
     userId: string,
     analyses: ArticleAnalysis[],
+    directions?: Map<string, DigestDirection>,
   ): Promise<PersonalDigestScoredCandidate[]> {
     if (analyses.length === 0) return [];
     const articleIds = analyses.map((analysis) => analysis.articleId);
@@ -429,7 +439,11 @@ export class PersonalDigestBuilderService {
       };
       return {
         candidate,
-        result: this.relevanceScoringService.computeScore(candidate, profile),
+        result: this.relevanceScoringService.computeScore(
+          candidate,
+          profile,
+          directions?.get(analysis.articleId) ?? resolveDirection(analysis),
+        ),
       };
     });
   }
@@ -449,6 +463,7 @@ export class PersonalDigestBuilderService {
       .filter((item) => item.kind === TechnologyInterestKind.TECHNOLOGY)
       .map((item) => item.name);
     const sourceIds = [...new Set(scored.map((item) => item.candidate.analysis.article.sourceId))];
+    const scoringProfile = await this.userScoringProfileService.buildProfile(userId, sourceIds);
     const verifiedCandidates = await this.candidateRepo.find({
       where: { activatedSourceId: In(sourceIds), status: SourceCandidateStatus.VERIFIED },
     });
@@ -593,6 +608,11 @@ export class PersonalDigestBuilderService {
       classified.push({
         ...item,
         direction,
+        result: this.relevanceScoringService.computeScore(
+          item.candidate,
+          scoringProfile,
+          direction,
+        ),
         isCandidate: sourceIsCandidate,
         classification,
       });
@@ -761,8 +781,13 @@ export class PersonalDigestBuilderService {
     if (analysis.shouldIncludeInDailyDigest === false && !hasGroundedProtect) return false;
     const qualityScore = Number(analysis.qualityScore);
     const relevanceScore = Number(analysis.relevanceScore);
-    if (!Number.isFinite(qualityScore) || qualityScore < 75) return false;
-    if (!Number.isFinite(relevanceScore) || relevanceScore < 60) return false;
+    if (!Number.isFinite(qualityScore) || qualityScore < this.candidateThresholds.minQualityScore)
+      return false;
+    if (
+      !Number.isFinite(relevanceScore) ||
+      relevanceScore < this.candidateThresholds.minRelevanceScore
+    )
+      return false;
     return true;
   }
 

@@ -87,7 +87,6 @@ export class PublicArticlesService {
         protectContent: analysis.protectContent,
         technologies: mapTaxonomy(TechnologyInterestKind.TECHNOLOGY),
         interests: mapTaxonomy(TechnologyInterestKind.INTEREST),
-        complexity: analysis.complexityLevel,
         qualityScore: analysis.qualityScore === null ? null : Number(analysis.qualityScore),
         publicClickCount: article.publicClickCount,
         personalTrackedOpenCount: article.personalTrackedOpenCount,

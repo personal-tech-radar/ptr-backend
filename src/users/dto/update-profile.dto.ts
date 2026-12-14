@@ -10,7 +10,6 @@ import {
   MaxLength,
   MinLength,
 } from 'class-validator';
-import { UserLevel } from '../entities/user.entity';
 
 export const GITHUB_PROFILE_URL_PATTERN =
   /^https:\/\/github\.com\/[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?\/?$/;
@@ -47,8 +46,6 @@ export class UpdateProfileDto {
   )
   githubUrl?: string | null;
 
-  /** @deprecated Ignored after the Discover/Protect cutover. */
-  level?: UserLevel;
   /** @deprecated Scheduled digests are always enabled for eligible users. */
   dailyDigestEnabled?: boolean;
   /** @deprecated Scheduled digests are always enabled for eligible users. */

@@ -19,8 +19,23 @@ source of truth for exact fields and validation.
   advisory/vulnerability sources; these expose `role: operational` and Protect-only direction eligibility.
 - `/digest-archive` and `/digest-archive/:id`: the authenticated user's immutable sent history.
 
-Paginated responses use `{ data, meta: { total, page, limit, totalPages } }`. Public DTOs omit queue,
-private scoring and identity state. Email actions use opaque permanent UUIDs and do not expose user IDs.
+Paginated responses use `{ data, meta: { total, page, limit, totalPages } }`. Feed and public-preview
+items expose the resolved `direction`; live digest items expose `scoreBreakdown` with `direction`,
+raw taxonomy scores, and explicit quality/taxonomy/freshness contributions. The breakdown follows
+Discover `(0.25Q + 0.20I + 0.10F) / 0.55 + A` or Protect
+`(0.25Q + 0.25T + 0.10F) / 0.60 + A`; the irrelevant taxonomy contribution is zero. Public DTOs
+omit queue, private scoring and identity state beyond these ranking fields. Email actions use opaque
+permanent UUIDs and do not expose user IDs.
+
+Sent archive payloads are immutable snapshots. The forward complexity-scoring migration removes the
+live analysis column/enum and `complexityMatch` from live digest JSON, but does not rewrite historical
+archive rows or historical migrations.
+
+Digest Protect classification requires exact selected-technology alignment plus source-grounded
+evidence of a concrete issue or defensive practice. Interest-scoped, vendor-scoped, broad-ecosystem,
+and merely related-technology evidence is not sufficient. Persisted source-verified Protect evidence
+may be reused verbatim after the full stored article is checked, even when it is outside a bounded
+preview.
 
 ## Administrator routes
 

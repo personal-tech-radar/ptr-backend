@@ -2,7 +2,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { UserCommandService } from './user-command.service';
-import { User, UserLevel } from '../entities/user.entity';
+import { User } from '../entities/user.entity';
 import { FeedCacheInvalidationService } from '../../feed/services/feed-cache-invalidation.service';
 
 describe('UserCommandService', () => {
@@ -148,7 +148,6 @@ describe('UserCommandService', () => {
         displayName: 'Same Name',
         timezone: 'UTC',
         githubUrl: null,
-        level: UserLevel.MIDDLE,
         dailyDigestEnabled: true,
         weeklyDigestEnabled: false,
       };
@@ -157,7 +156,6 @@ describe('UserCommandService', () => {
       const result = await service.updateProfile(validId, {
         displayName: 'Same Name',
         timezone: 'UTC',
-        level: UserLevel.MIDDLE,
         dailyDigestEnabled: true,
       });
 

@@ -6,7 +6,7 @@ import * as path from 'path';
 describe('TaxonomySourceProposalService', () => {
   it('keeps the source prompt focused on known publications and broad or specialist coverage', () => {
     const prompt = readFileSync(
-      path.join(__dirname, '..', 'instructions', 'propose-taxonomy-sources.txt'),
+      path.join(__dirname, '..', 'instructions', 'propose-taxonomy-sources.md'),
       'utf8',
     );
 
@@ -26,7 +26,7 @@ describe('TaxonomySourceProposalService', () => {
 
   it('keeps technology discovery roles split between operational advisories and specialist journalism', () => {
     const prompt = readFileSync(
-      path.join(__dirname, '..', 'instructions', 'propose-technology-sources.txt'),
+      path.join(__dirname, '..', 'instructions', 'propose-technology-sources.md'),
       'utf8',
     );
 
@@ -44,6 +44,7 @@ describe('TaxonomySourceProposalService', () => {
     const create = jest.fn().mockResolvedValue({
       choices: [
         {
+          finish_reason: 'stop',
           message: {
             content: JSON.stringify({
               candidates: [
@@ -72,7 +73,9 @@ describe('TaxonomySourceProposalService', () => {
   it('passes rejected URLs and reasons to a bounded follow-up round', async () => {
     const service = new TaxonomySourceProposalService();
     const create = jest.fn().mockResolvedValue({
-      choices: [{ message: { content: JSON.stringify({ candidates: [] }) } }],
+      choices: [
+        { finish_reason: 'stop', message: { content: JSON.stringify({ candidates: [] }) } },
+      ],
     });
     Object.defineProperty(service, 'openai', { value: { chat: { completions: { create } } } });
     Object.defineProperty(service, 'prompt', { value: 'prompt' });
@@ -91,6 +94,7 @@ describe('TaxonomySourceProposalService', () => {
     const create = jest.fn().mockResolvedValue({
       choices: [
         {
+          finish_reason: 'stop',
           message: {
             content: JSON.stringify({
               candidates: [
@@ -156,6 +160,7 @@ describe('TaxonomySourceProposalService', () => {
     const create = jest.fn().mockResolvedValue({
       choices: [
         {
+          finish_reason: 'stop',
           message: {
             content: JSON.stringify({
               candidates: [
@@ -194,6 +199,7 @@ describe('TaxonomySourceProposalService', () => {
     const create = jest.fn().mockResolvedValue({
       choices: [
         {
+          finish_reason: 'stop',
           message: {
             content: JSON.stringify({
               candidates: [
@@ -252,6 +258,7 @@ describe('TaxonomySourceProposalService', () => {
     const create = jest.fn().mockResolvedValue({
       choices: [
         {
+          finish_reason: 'stop',
           message: {
             content: JSON.stringify({
               candidates: Array.from({ length: 7 }, (_, i) => ({
@@ -277,6 +284,7 @@ describe('TaxonomySourceProposalService', () => {
     const create = jest.fn().mockResolvedValue({
       choices: [
         {
+          finish_reason: 'stop',
           message: {
             content: JSON.stringify({
               candidates: [

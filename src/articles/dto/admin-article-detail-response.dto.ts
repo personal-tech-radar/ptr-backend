@@ -3,7 +3,6 @@ import { ArticleResponseDto } from './article-response.dto';
 import { SourceType } from '../../sources/entities/source.entity';
 import {
   ArticleAnalysis,
-  ArticleComplexityLevel,
   ArticleMaterialType,
   ProtectContent,
 } from '../../ai-analysis/entities/article-analysis.entity';
@@ -46,8 +45,6 @@ export class AdminArticleAnalysisResponseDto {
   @ApiProperty() evergreen: boolean;
   @ApiProperty() breakingChanges: boolean;
   @ApiProperty({ type: [String], nullable: true }) tags: string[] | null;
-  @ApiProperty({ enum: ArticleComplexityLevel, nullable: true })
-  complexityLevel: ArticleComplexityLevel | null;
   @ApiProperty({ enum: ArticleMaterialType, nullable: true })
   materialType: ArticleMaterialType | null;
   @ApiProperty({ type: Object, nullable: true, additionalProperties: true })
@@ -87,7 +84,6 @@ export function toAdminAnalysisDto(
     evergreen: analysis.evergreen,
     breakingChanges: analysis.breakingChanges,
     tags: analysis.tags,
-    complexityLevel: analysis.complexityLevel,
     materialType: analysis.materialType,
     releaseData: analysis.releaseData,
     securityData: analysis.securityData,

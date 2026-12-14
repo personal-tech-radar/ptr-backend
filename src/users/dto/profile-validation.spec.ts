@@ -44,7 +44,6 @@ describe('profile DTO validation', () => {
   it('uses the same GitHub profile rule during onboarding', async () => {
     const base = {
       timezone: 'Asia/Tbilisi',
-      level: 'middle',
       technologyInterests: [{ kind: 'technology', name: 'Node.js' }],
     };
 

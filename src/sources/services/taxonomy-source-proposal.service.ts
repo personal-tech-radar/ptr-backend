@@ -1,10 +1,14 @@
 import { Injectable, OnModuleInit } from '@nestjs/common';
 import { readFileSync } from 'fs';
 import OpenAI from 'openai';
+import { ChatCompletion } from 'openai/resources/chat/completions';
 import * as path from 'path';
 import { SourceRole, SourceType } from '../entities/source.entity';
 import { SanitizedProviderError } from '../../common/error/sanitized-provider.error';
+import { LoggingService } from '../../common/logging/logging.service';
+import { getAiModel, getAiReasoningEffort } from '../../common/ai/ai-config';
 import { isDisallowedSourcePath, isOperationalSourceUrl } from './source-url-policy.util';
+import { completionJson } from '../../common/ai/completion.util';
 
 export interface TaxonomySourceProposal {
   name: string;
@@ -21,28 +25,50 @@ export interface RejectedTaxonomySourceProposal {
 }
 
 const MAX_PROPOSALS = 5;
+const TAXONOMY_MAX_COMPLETION_TOKENS = 4096;
 
 const stringValue = (value: unknown, fallback = ''): string =>
   typeof value === 'string' ? value.trim() : fallback;
 
 @Injectable()
 export class TaxonomySourceProposalService implements OnModuleInit {
+  private readonly logger = new LoggingService(TaxonomySourceProposalService.name);
+  private model = getAiModel();
+  private readonly reasoningEffort = getAiReasoningEffort();
   private openai: OpenAI;
   private technologyPrompt = '';
   private interestPrompt = '';
+  private initialRequestPrompt = '';
+  private retryRequestPrompt = '';
   // Kept as a testable compatibility seam for callers that inject a prompt directly.
   private prompt = '';
+
+  constructor() {
+    this.loadRequestPrompts();
+  }
 
   onModuleInit(): void {
     this.openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
     this.interestPrompt = readFileSync(
-      path.join(__dirname, '..', 'instructions', 'propose-taxonomy-sources.txt'),
+      path.join(__dirname, '..', 'instructions', 'propose-taxonomy-sources.md'),
       'utf8',
     );
     this.technologyPrompt = readFileSync(
-      path.join(__dirname, '..', 'instructions', 'propose-technology-sources.txt'),
+      path.join(__dirname, '..', 'instructions', 'propose-technology-sources.md'),
       'utf8',
     );
+    this.loadRequestPrompts();
+  }
+
+  private loadRequestPrompts(): void {
+    this.initialRequestPrompt = this.readRequiredPrompt('propose-sources-initial-request.md');
+    this.retryRequestPrompt = this.readRequiredPrompt('propose-sources-retry-request.md');
+  }
+
+  private readRequiredPrompt(filename: string): string {
+    const prompt = readFileSync(path.join(__dirname, '..', 'instructions', filename), 'utf8');
+    if (!prompt.trim()) throw new Error(`Required AI prompt is missing or empty: ${filename}`);
+    return prompt;
   }
 
   async propose(
@@ -50,10 +76,13 @@ export class TaxonomySourceProposalService implements OnModuleInit {
     taxonomyKind: string,
     rejectedProposals: RejectedTaxonomySourceProposal[] = [],
   ): Promise<TaxonomySourceProposal[]> {
-    let response: Awaited<ReturnType<OpenAI['chat']['completions']['create']>>;
+    const startedAt = Date.now();
+    let parsed: { candidates?: unknown[] };
+    let response: ChatCompletion | undefined;
     try {
-      response = await this.openai.chat.completions.create({
-        model: process.env.OPENAI_MODEL || 'gpt-4o-mini',
+      response = (await this.openai.chat.completions.create({
+        model: this.model,
+        reasoning_effort: this.reasoningEffort,
         messages: [
           {
             role: 'system',
@@ -63,19 +92,31 @@ export class TaxonomySourceProposalService implements OnModuleInit {
           },
           {
             role: 'user',
-            content: [
-              `Kind: ${taxonomyKind}`,
-              `Name: ${taxonomyName}`,
-              rejectedProposals.length > 0
-                ? `First-round rejected URLs and reasons (return different canonical editorial URLs only):\n${rejectedProposals.map(({ url, reason }) => `- ${url}: ${reason}`).join('\n')}`
-                : 'No first-round candidate was verified as an editorial source. Return different canonical editorial feed or listing URLs only.',
-            ].join('\n'),
+            content: (rejectedProposals.length > 0
+              ? this.retryRequestPrompt
+              : this.initialRequestPrompt
+            )
+              .replace('{{KIND}}', taxonomyKind)
+              .replace('{{NAME}}', taxonomyName)
+              .replace(
+                '{{REJECTED_PROPOSALS}}',
+                rejectedProposals.map(({ url, reason }) => `- ${url}: ${reason}`).join('\n'),
+              ),
           },
         ],
         response_format: { type: 'json_object' },
-        temperature: 0.2,
-      });
+        max_completion_tokens: TAXONOMY_MAX_COMPLETION_TOKENS,
+      })) as ChatCompletion;
+      parsed = completionJson<{ candidates?: unknown[] }>(response, 'Taxonomy source proposal');
     } catch (error) {
+      this.logger.info('OpenAI taxonomy proposal completion', {
+        operation: 'taxonomy-source-proposal',
+        outcome: 'error',
+        model: response?.model ?? this.model,
+        finishReason: response?.choices?.[0]?.finish_reason ?? null,
+        latencyMs: Date.now() - startedAt,
+        usage: response?.usage ?? null,
+      });
       const status = this.providerStatus(error);
       throw new SanitizedProviderError({
         provider: 'openai',
@@ -84,10 +125,11 @@ export class TaxonomySourceProposalService implements OnModuleInit {
         retryable: status === null || status === 429 || status >= 500,
       });
     }
-    const raw = response.choices[0]?.message?.content ?? '{}';
-    const parsed = JSON.parse(raw) as { candidates?: unknown[] };
-    if (!Array.isArray(parsed.candidates)) return [];
-    return parsed.candidates
+    if (!Array.isArray(parsed.candidates)) {
+      this.logProposalCompletion(response, 'rejected', startedAt);
+      return [];
+    }
+    const proposals = parsed.candidates
       .filter((item): item is Record<string, unknown> => !!item && typeof item === 'object')
       .map((item) => ({
         name: stringValue(item.name),
@@ -112,6 +154,23 @@ export class TaxonomySourceProposalService implements OnModuleInit {
           Object.values(SourceType).includes(item.expectedSourceType),
       )
       .slice(0, MAX_PROPOSALS);
+    this.logProposalCompletion(response, proposals.length > 0 ? 'model' : 'rejected', startedAt);
+    return proposals;
+  }
+
+  private logProposalCompletion(
+    response: ChatCompletion | undefined,
+    outcome: 'model' | 'rejected',
+    startedAt: number,
+  ): void {
+    this.logger.info('OpenAI taxonomy proposal completion', {
+      operation: 'taxonomy-source-proposal',
+      outcome,
+      model: response?.model ?? this.model,
+      finishReason: response?.choices?.[0]?.finish_reason ?? null,
+      latencyMs: Date.now() - startedAt,
+      usage: response?.usage ?? null,
+    });
   }
 
   private providerStatus(error: unknown): number | null {

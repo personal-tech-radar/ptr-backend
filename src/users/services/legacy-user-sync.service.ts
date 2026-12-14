@@ -32,7 +32,6 @@ export interface LegacyUserManifestEntry {
   email: string;
   role: string;
   timezone: string;
-  level?: string;
   githubUrl: string;
   dailyDigestEnabled?: boolean;
   weeklyDigestEnabled?: boolean;

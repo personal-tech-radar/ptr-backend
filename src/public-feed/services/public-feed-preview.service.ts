@@ -12,7 +12,7 @@ import {
   zonedStartOfDayUTC,
 } from '../../common/util/timezone.util';
 import { RelevanceScoringService } from '../../scoring/services/relevance-scoring.service';
-import { ScorableArticle, ScoringProfile } from '../../scoring/scoring.types';
+import { resolveDirection, ScorableArticle, ScoringProfile } from '../../scoring/scoring.types';
 import { TechnologyInterestKind } from '../../taxonomy/entities/technology-interest.entity';
 import { TechnologyInterestQueryService } from '../../taxonomy/services/technology-interest-query.service';
 import { PreviewFeedArticleItemDto } from '../dto/preview-feed-article-item.dto';
@@ -172,13 +172,17 @@ export class PublicFeedPreviewService {
         };
         return {
           analysis,
-          result: this.relevanceScoringService.computeScore(scorable, profile),
+          result: this.relevanceScoringService.computeScore(
+            scorable,
+            profile,
+            resolveDirection(analysis),
+          ),
         };
       })
       .filter((item) => item.result.eligible)
       .sort((a, b) => b.result.score - a.result.score)
       .slice(0, PREVIEW_RESULT_LIMIT)
-      .map((item) => this.toItemDto(item.analysis, item.result.score));
+      .map((item) => this.toItemDto(item.analysis, item.result.score, item.result.breakdown.direction));
   }
 
   // Same batched, two-query lookup pattern as FeedQueryService.buildScorableMaps — O(1) DB round
@@ -214,7 +218,11 @@ export class PublicFeedPreviewService {
     };
   }
 
-  private toItemDto(analysis: ArticleAnalysis, score: number): PreviewFeedArticleItemDto {
+  private toItemDto(
+    analysis: ArticleAnalysis,
+    score: number,
+    direction: PreviewFeedArticleItemDto['direction'],
+  ): PreviewFeedArticleItemDto {
     return {
       articleId: analysis.articleId,
       title: analysis.article.title,
@@ -223,9 +231,9 @@ export class PublicFeedPreviewService {
       publishedAt: analysis.article.publishedAt as Date,
       shortSummary: analysis.shortSummary ?? '',
       whyItMatters: analysis.whyItMatters ?? null,
-      complexityLevel: analysis.complexityLevel,
       materialType: analysis.materialType,
       score,
+      direction,
     };
   }
 }

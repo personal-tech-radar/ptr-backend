@@ -1,7 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import { PublicFeedPreviewService } from './public-feed-preview.service';
 import { RelevanceScoringService } from '../../scoring/services/relevance-scoring.service';
-import { ArticleComplexityLevel } from '../../ai-analysis/entities/article-analysis.entity';
 import { ArticleStatus } from '../../articles/entities/article.entity';
 import { PreviewFeedDto } from '../dto/preview-feed.dto';
 
@@ -20,7 +19,6 @@ function makeAnalysis(
   opts: {
     publishedAt?: string;
     qualityScore?: number | null;
-    complexityLevel?: ArticleComplexityLevel | null;
   } = {},
 ) {
   return {
@@ -29,7 +27,6 @@ function makeAnalysis(
     shortSummary: 'summary',
     whyItMatters: 'This matters to platform teams.',
     qualityScore: opts.qualityScore ?? 70,
-    complexityLevel: opts.complexityLevel ?? ArticleComplexityLevel.INTERMEDIATE,
     materialType: null,
     article: {
       id: articleId,
@@ -130,6 +127,24 @@ describe('PublicFeedPreviewService', () => {
   });
 
   describe('scoring integration (real RelevanceScoringService)', () => {
+    it('scores and renders an ordinary Protect-only source as Protect', async () => {
+      const analysis = makeAnalysis('protect-only');
+      analysis.article.source.eligibleDirections = ['protect'];
+      const qb = buildQb([analysis]);
+      mockAnalysisRepo.createQueryBuilder.mockReturnValue(qb);
+      mockArticleTechnologyInterestRepo.find.mockResolvedValue([
+        {
+          articleId: 'protect-only',
+          technologyInterestId: selectedTaxonomyId,
+          technologyInterest: { kind: 'technology' },
+        },
+      ]);
+
+      const result = await service.preview(dto);
+
+      expect(result.data[0].direction).toBe('protect');
+    });
+
     it('scores a small candidate set and returns eligible items sorted by score descending', async () => {
       const selectedId = selectedTaxonomyId;
       const matching = makeAnalysis('match-1', { qualityScore: 90 });

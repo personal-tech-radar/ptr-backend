@@ -18,7 +18,7 @@ import { PlaywrightFetchService } from './playwright-fetch.service';
 import { WebDiscoveryMethod } from '../entities/web-source-config.entity';
 
 const openAiJsonResponse = (payload: unknown) => ({
-  choices: [{ message: { content: JSON.stringify(payload) } }],
+  choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(payload) } }],
 });
 
 describe('SourceStructureAiService', () => {

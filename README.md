@@ -127,14 +127,16 @@ exposed by any product API.
 Every publication is stored globally. Pre-analysis accepts an English article when it matches at
 least one catalog technology or interest; a stream match is not required. A rejected pre-analysis
 is retained with `skipped` status. Full LLM analysis runs globally at most once and stores quality,
-taxonomy, primary direction metadata, normalized difficulty (`beginner`, `intermediate`, `advanced`),
-short and long summaries, and release/security metadata. `shortSummary` is used in feeds and
+taxonomy, primary direction metadata, short and long summaries, and release/security metadata.
+`shortSummary` is used in feeds and
 digests; `longSummary` is a grounded three-paragraph article-page explanation. Existing analyses
-were backfilled from their short summaries by migration. Historical `architect` difficulty values
-migrate to `advanced`.
+were backfilled from their short summaries by migration.
 
 Article summaries remain global. Digest formation assigns each stored item one `discover` or `protect`
-direction; the assignment is persisted with the sent digest item.
+direction; the assignment is persisted with the sent digest item. Protect requires source-grounded
+evidence tied to one exact technology selected by the user; interest-only or related-technology
+evidence is insufficient. Persisted source-verified evidence may be reused verbatim after checking the
+full stored article.
 
 For enrichment, the model receives the current taxonomy catalog and article content where available.
 Signals resolve to existing canonical technology/interest entries or aliases, with bounded similarity
@@ -146,25 +148,17 @@ The enrichment pipeline accepts only primarily English source articles. Non-Engl
 stored for audit and deduplication but are marked skipped during pre-analysis and are excluded from
 feeds and digests.
 
-Personal feed and digest ranking use one deterministic formula:
+Personal feed, Daily digest, Weekly digest, and public preview use one deterministic scorer. Direction
+is resolved before ranking and capping:
 
 ```text
-score = 0.25 × quality
-      + 0.25 × technologyMatch
-      + 0.20 × interestMatch
-      + 0.20 × difficultyMatch
-      + 0.10 × freshness
-      + personalSourceAdjustment
+Discover = (0.25 × quality + 0.20 × interestMatch + 0.10 × freshness) / 0.55 + sourceAdjustment
+Protect  = (0.25 × quality + 0.25 × technologyMatch + 0.10 × freshness) / 0.60 + sourceAdjustment
 ```
 
 Taxonomy match scores are 0 for no match, 60 for one, 80 for two, and 100 for three or more;
-an untagged dimension is neutral at 50. Difficulty uses this matrix:
-
-| User level | beginner | intermediate | advanced |
-| ---------- | -------: | -----------: | -------: |
-| junior     |      100 |           70 |       30 |
-| middle     |       60 |          100 |       70 |
-| senior     |       20 |           50 |      100 |
+an untagged dimension is neutral at 50. Discover has zero technology contribution; Protect has zero
+interest contribution. Source adjustment is added after the normalized core score.
 
 Freshness retains the existing buckets: 100 through 12 hours, 60 through 24 hours, then 20.
 

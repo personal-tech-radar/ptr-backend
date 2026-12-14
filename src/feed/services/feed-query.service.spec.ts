@@ -100,4 +100,56 @@ describe('FeedQueryService', () => {
       ),
     ).toBe(true);
   });
+
+  it('scores and renders an ordinary Protect-only source as Protect', async () => {
+    const analysis = {
+      articleId: 'protect-only-article',
+      shortSummary: 'A routine platform update.',
+      tags: [],
+      securityData: null,
+      materialType: ArticleMaterialType.ARTICLE,
+      releaseData: null,
+      article: {
+        id: 'protect-only-article',
+        sourceId: 'source-1',
+        title: 'Platform update',
+        url: 'https://example.com/platform-update',
+        publishedAt: new Date('2026-11-23T10:00:00Z'),
+        status: ArticleStatus.ANALYZED,
+        source: {
+          id: 'source-1',
+          name: 'Protect source',
+          eligibleDirections: [SourceDirection.PROTECT],
+        },
+      },
+    };
+    const analysisQb: any = {
+      innerJoinAndSelect: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      getMany: jest.fn().mockResolvedValue([analysis]),
+    };
+    const scoredDirections: DigestDirection[] = [];
+    const service = new FeedQueryService(
+      { createQueryBuilder: jest.fn().mockReturnValue(analysisQb) } as any,
+      { find: jest.fn().mockResolvedValue([]) } as any,
+      { find: jest.fn().mockResolvedValue([]) } as any,
+      { createQueryBuilder: jest.fn() } as any,
+      { findByIds: jest.fn().mockResolvedValue([]) } as any,
+      { findById: jest.fn().mockResolvedValue({ id: 'user-1', timezone: 'UTC' }) } as any,
+      { buildProfile: jest.fn().mockResolvedValue({ technologyInterestIds: [] }) } as any,
+      {
+        computeScore: jest.fn((_candidate, _profile, direction) => {
+          scoredDirections.push(direction);
+          return { eligible: true, score: 50, breakdown: { direction } };
+        }),
+      } as any,
+      { findOrCreateLinksBatch: jest.fn().mockResolvedValue(new Map()) } as any,
+    );
+
+    const result = await service.getFeed('user-1', { days: 1, beforeDate: '2026-11-23' });
+
+    expect(scoredDirections).toEqual([DigestDirection.PROTECT]);
+    expect(result.days[0].articles[0].direction).toBe(DigestDirection.PROTECT);
+  });
 });

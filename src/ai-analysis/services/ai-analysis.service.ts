@@ -12,15 +12,19 @@ import { TechnologyInterestResolverService } from '../../taxonomy/services/techn
 import { TechnologyInterestKind } from '../../taxonomy/entities/technology-interest.entity';
 import { TechnologyInterestQueryService } from '../../taxonomy/services/technology-interest-query.service';
 import { MetricsService } from '../../common/metrics/metrics.service';
+import { completionJson } from '../../common/ai/completion.util';
+import { getAiModel, getAiReasoningEffort } from '../../common/ai/ai-config';
 import {
   ArticleAnalysis,
-  ArticleComplexityLevel,
   ArticleMaterialType,
   ProtectContent,
 } from '../entities/article-analysis.entity';
 import { ArticleTechnologyInterest } from '../entities/article-technology-interest.entity';
 import { safeDisplayHeadline } from '../utils/display-headline.util';
 import { isRoutineRelease } from '../utils/is-routine-release.util';
+
+const PRE_ANALYSIS_MAX_COMPLETION_TOKENS = 2048;
+const FULL_ANALYSIS_MAX_COMPLETION_TOKENS = 4096;
 
 interface PreAnalysisResult {
   isEnglish: boolean;
@@ -39,7 +43,6 @@ interface FullAnalysisResult {
   tags: string[];
   relevanceScore: number;
   qualityScore: number;
-  complexityLevel: ArticleComplexityLevel;
   materialType: ArticleMaterialType;
   urgencyScore: number;
   evergreen: boolean;
@@ -59,6 +62,8 @@ interface FullAnalysisResult {
 @Injectable()
 export class AiAnalysisService implements OnModuleInit {
   private readonly logger = new LoggingService(AiAnalysisService.name);
+  private model = getAiModel();
+  private readonly reasoningEffort = getAiReasoningEffort();
   private openai: OpenAI;
   private systemPromptTemplate: string = '';
   private preAnalysisPromptTemplate: string = '';
@@ -82,20 +87,20 @@ export class AiAnalysisService implements OnModuleInit {
 
   private loadSystemPrompt(): void {
     try {
-      const filePath = path.join(__dirname, '..', 'instructions', 'analyze-article.txt');
+      const filePath = path.join(__dirname, '..', 'instructions', 'analyze-article.md');
       this.systemPromptTemplate = readFileSync(filePath, 'utf8');
     } catch (err) {
-      this.logger.error('Failed to load analyze-article.txt', err);
+      this.logger.error('Failed to load analyze-article.md', err);
       this.systemPromptTemplate = '';
     }
   }
 
   private loadPreAnalysisPrompt(): void {
     try {
-      const filePath = path.join(__dirname, '..', 'instructions', 'pre-analyze-article.txt');
+      const filePath = path.join(__dirname, '..', 'instructions', 'pre-analyze-article.md');
       this.preAnalysisPromptTemplate = readFileSync(filePath, 'utf8');
     } catch (err) {
-      this.logger.error('Failed to load pre-analyze-article.txt', err);
+      this.logger.error('Failed to load pre-analyze-article.md', err);
       this.preAnalysisPromptTemplate = '';
     }
   }
@@ -302,7 +307,6 @@ export class AiAnalysisService implements OnModuleInit {
         analysis.relevanceScore = result.relevanceScore;
         analysis.qualityScore = result.qualityScore;
         analysis.finalScore = Math.round(finalScore * 100) / 100;
-        analysis.complexityLevel = result.complexityLevel;
         analysis.materialType = result.materialType;
         analysis.urgencyScore = result.urgencyScore;
         analysis.evergreen = result.evergreen;
@@ -421,8 +425,6 @@ export class AiAnalysisService implements OnModuleInit {
     requiredTaxonomyName?: string,
     rawContent?: string | null,
   ): Promise<PreAnalysisResult> {
-    const model = process.env.OPENAI_MODEL || 'gpt-4o-mini';
-
     const taxonomy = await this.technologyInterestQueryService.findAllActive();
 
     const userContent = [
@@ -447,24 +449,30 @@ export class AiAnalysisService implements OnModuleInit {
       .filter(Boolean)
       .join('\n');
 
-    const response = await this.openai.chat.completions.create({
-      model,
-      messages: [
-        { role: 'system', content: this.preAnalysisPromptTemplate },
-        { role: 'user', content: userContent },
-      ],
-      response_format: { type: 'json_object' },
-      temperature: 0.1,
-    });
+    const startedAt = Date.now();
+    try {
+      const response = await this.openai.chat.completions.create({
+        model: this.model,
+        reasoning_effort: this.reasoningEffort,
+        messages: [
+          { role: 'system', content: this.preAnalysisPromptTemplate },
+          { role: 'user', content: userContent },
+        ],
+        response_format: { type: 'json_object' },
+        max_completion_tokens: PRE_ANALYSIS_MAX_COMPLETION_TOKENS,
+      });
+      const parsed = completionJson<Record<string, unknown>>(response, 'Article pre-analysis');
+      this.logModelResult('article-pre-analysis', startedAt, response, 'model');
 
-    const raw = response.choices[0]?.message?.content ?? '{}';
-    const parsed = JSON.parse(raw);
-
-    return {
-      isEnglish: parsed.isEnglish === true,
-      isPotentiallyRelevant: Boolean(parsed.isPotentiallyRelevant),
-      shortReason: String(parsed.shortReason ?? ''),
-    };
+      return {
+        isEnglish: parsed.isEnglish === true,
+        isPotentiallyRelevant: Boolean(parsed.isPotentiallyRelevant),
+        shortReason: String(parsed.shortReason ?? ''),
+      };
+    } catch (err) {
+      this.logModelResult('article-pre-analysis', startedAt, undefined, 'error');
+      throw err;
+    }
   }
 
   private async callOpenAI(article: {
@@ -474,7 +482,6 @@ export class AiAnalysisService implements OnModuleInit {
     summaryFromFeed?: string | null;
     rawContent?: string | null;
   }): Promise<FullAnalysisResult> {
-    const model = process.env.OPENAI_MODEL || 'gpt-4o-mini';
     const taxonomy = await this.technologyInterestQueryService.findAllActive();
     const taxonomyCatalog = taxonomy
       .map(
@@ -494,18 +501,25 @@ export class AiAnalysisService implements OnModuleInit {
       .filter(Boolean)
       .join('\n');
 
-    const response = await this.openai.chat.completions.create({
-      model,
-      messages: [
-        { role: 'system', content: this.systemPromptTemplate },
-        { role: 'user', content: userContent },
-      ],
-      response_format: { type: 'json_object' },
-      temperature: 0.3,
-    });
-
-    const raw = response.choices[0]?.message?.content ?? '{}';
-    const parsed = JSON.parse(raw);
+    const startedAt = Date.now();
+    let parsed: Record<string, unknown>;
+    try {
+      const response = await this.openai.chat.completions.create({
+        model: this.model,
+        reasoning_effort: this.reasoningEffort,
+        messages: [
+          { role: 'system', content: this.systemPromptTemplate },
+          { role: 'user', content: userContent },
+        ],
+        response_format: { type: 'json_object' },
+        max_completion_tokens: FULL_ANALYSIS_MAX_COMPLETION_TOKENS,
+      });
+      parsed = completionJson<Record<string, unknown>>(response, 'Article full analysis');
+      this.logModelResult('article-full-analysis', startedAt, response, 'model');
+    } catch (err) {
+      this.logModelResult('article-full-analysis', startedAt, undefined, 'error');
+      throw err;
+    }
     const affectedTechnology =
       typeof parsed.affectedTechnology === 'string' ? parsed.affectedTechnology.trim() : null;
 
@@ -524,9 +538,6 @@ export class AiAnalysisService implements OnModuleInit {
       tags: Array.isArray(parsed.tags) ? parsed.tags.map(String) : [],
       relevanceScore: clampScore(parsed.relevanceScore),
       qualityScore: clampScore(parsed.qualityScore),
-      complexityLevel: isValidComplexityLevel(parsed.complexityLevel)
-        ? parsed.complexityLevel
-        : ArticleComplexityLevel.INTERMEDIATE,
       materialType: isValidMaterialType(parsed.materialType)
         ? parsed.materialType
         : ArticleMaterialType.ARTICLE,
@@ -534,9 +545,13 @@ export class AiAnalysisService implements OnModuleInit {
       evergreen: Boolean(parsed.evergreen),
       breakingChanges: Boolean(parsed.breakingChanges),
       releaseData:
-        parsed.releaseData && typeof parsed.releaseData === 'object' ? parsed.releaseData : null,
+        parsed.releaseData && typeof parsed.releaseData === 'object'
+          ? (parsed.releaseData as Record<string, unknown>)
+          : null,
       securityData:
-        parsed.securityData && typeof parsed.securityData === 'object' ? parsed.securityData : null,
+        parsed.securityData && typeof parsed.securityData === 'object'
+          ? (parsed.securityData as Record<string, unknown>)
+          : null,
       technologySignals: Array.isArray(parsed.technologySignals)
         ? parsed.technologySignals.map(String)
         : [],
@@ -546,6 +561,24 @@ export class AiAnalysisService implements OnModuleInit {
       shouldIncludeInDailyDigest: Boolean(parsed.shouldIncludeInDailyDigest),
       shouldIncludeInWeeklyDigest: Boolean(parsed.shouldIncludeInWeeklyDigest),
     };
+  }
+
+  private logModelResult(
+    operation: string,
+    startedAt: number,
+    response:
+      | { model?: unknown; usage?: unknown; choices?: Array<{ finish_reason?: unknown }> }
+      | undefined,
+    outcome: 'model' | 'error',
+  ): void {
+    this.logger.info('OpenAI analysis completion', {
+      operation,
+      outcome,
+      model: response?.model ?? this.model,
+      finishReason: response?.choices?.[0]?.finish_reason ?? null,
+      latencyMs: Date.now() - startedAt,
+      usage: response?.usage ?? null,
+    });
   }
 
   private parseProtectContent(
@@ -595,10 +628,6 @@ function clampScore(value: unknown): number {
   return Math.min(100, Math.max(0, Number(value ?? 0)));
 }
 
-function isValidComplexityLevel(value: unknown): value is ArticleComplexityLevel {
-  return (Object.values(ArticleComplexityLevel) as unknown[]).includes(value);
-}
-
 function isValidMaterialType(value: unknown): value is ArticleMaterialType {
   return (Object.values(ArticleMaterialType) as unknown[]).includes(value);
 }
@@ -638,9 +667,14 @@ function normalizeProtectContent(
       /\b(?:security\s+(?:fix(?:es)?|patch(?:es)?|issues?|flaws?)|migration\s+required|compatib\w*|breaking\s+change|boot\s+failure|startup\s+failure|fails?\s+to\s+boot|cannot\s+start|authenticat\w+\s+required|crash\w*|outage\w*|downtime|regression\w*|incident\w*|data\s+loss|remote\s+code\s+execution|production\s+(?:reliab\w*|failure|repair|issue)|replica\s+set.*containers?\s+running|reconnect\w*\s+isolated\s+networks?)\b/i.test(
         text,
       );
+    const hasExplicitInjectionFix =
+      /\b(?:fix\w*|prevent\w*|mitigat\w*|patch\w*|block\w*|sanitiz\w*)\b.{0,80}\b(?:css\s+property|property|script|command|sql)\s+injection\b/i.test(
+        text,
+      );
     const hasPositiveIssue =
       /\b(?:cve|vulnerabilit\w*|exploit\w*)\b/i.test(text) ||
       hasConcreteChange ||
+      hasExplicitInjectionFix ||
       (isConfirmedSecurityRelease && hasLocalSeverityCveContext(text, sourceText));
     const isExplicitAbsence = /\bno\b.*\b(?:advisory|vulnerabilit(?:y|ies))\b/i.test(text);
 

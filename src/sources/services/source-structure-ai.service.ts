@@ -2,9 +2,12 @@ import { Injectable, OnModuleInit } from '@nestjs/common';
 import * as cheerio from 'cheerio';
 import { readFileSync } from 'fs';
 import OpenAI from 'openai';
+import { ChatCompletion } from 'openai/resources/chat/completions';
 import * as path from 'path';
 import { HttpService } from '../../common/http/http.service';
 import { LoggingService } from '../../common/logging/logging.service';
+import { getAiModel, getAiReasoningEffort } from '../../common/ai/ai-config';
+import { completionJson } from '../../common/ai/completion.util';
 import { RedisService } from '../../common/redis/redis.service';
 import { WebDiscoveryMethod, WebSourceConfig } from '../entities/web-source-config.entity';
 import { DiscoveryResult, SourceDiscoveryService } from './source-discovery.service';
@@ -19,6 +22,7 @@ const MAX_SITEMAP_PEEK = 10;
 
 const AI_FALLBACK_REDIS_KEY_PREFIX = 'source-discovery:ai-fallback:count:';
 const REDIS_COUNTER_TTL_SECONDS = 60 * 60 * 24;
+const STRUCTURE_MAX_COMPLETION_TOKENS = 4096;
 
 export function isAiFallbackEnabled(): boolean {
   return process.env.SOURCE_DISCOVERY_AI_FALLBACK_ENABLED === 'true';
@@ -77,6 +81,8 @@ export interface ValidatedDiscoverySuggestion {
 @Injectable()
 export class SourceStructureAiService implements OnModuleInit {
   private readonly logger = new LoggingService(SourceStructureAiService.name);
+  private model = getAiModel();
+  private readonly reasoningEffort = getAiReasoningEffort();
   private openai: OpenAI;
   private instructionTemplate = '';
 
@@ -93,10 +99,10 @@ export class SourceStructureAiService implements OnModuleInit {
 
   private loadInstructionTemplate(): void {
     try {
-      const filePath = path.join(__dirname, '..', 'instructions', 'discover-source-structure.txt');
+      const filePath = path.join(__dirname, '..', 'instructions', 'discover-source-structure.md');
       this.instructionTemplate = readFileSync(filePath, 'utf8');
     } catch (err) {
-      this.logger.error('Failed to load discover-source-structure.txt', err);
+      this.logger.error('Failed to load discover-source-structure.md', err);
       this.instructionTemplate = '';
     }
   }
@@ -117,24 +123,30 @@ export class SourceStructureAiService implements OnModuleInit {
       return null;
     }
 
-    let suggestion: AiStructureSuggestion;
+    let completion: {
+      suggestion: AiStructureSuggestion;
+      response: ChatCompletion;
+      startedAt: number;
+    };
     try {
       const snapshot = await this.buildSnapshot(baseUrl, config, failureReason);
-      suggestion = await this.callOpenAI(snapshot);
+      completion = await this.callOpenAI(snapshot);
     } catch (err) {
       this.logger.error('AI structural fallback call failed', err, { baseUrl });
       return null;
     }
 
-    const revalidated = await this.revalidate(baseUrl, config, suggestion);
+    const revalidated = await this.revalidate(baseUrl, config, completion.suggestion);
     if (!revalidated) {
+      this.logCompletion(completion.response, 'rejected', completion.startedAt);
       this.logger.warn('AI-suggested recipe failed deterministic re-validation, discarding', {
         baseUrl,
-        suggestion,
+        suggestion: completion.suggestion,
       });
       return null;
     }
 
+    this.logCompletion(completion.response, 'model', completion.startedAt);
     this.logger.info('AI-suggested recipe passed re-validation', {
       baseUrl,
       method: revalidated.method,
@@ -256,35 +268,62 @@ export class SourceStructureAiService implements OnModuleInit {
     }
   }
 
-  private async callOpenAI(snapshot: StructureSnapshot): Promise<AiStructureSuggestion> {
-    const model = process.env.OPENAI_MODEL || 'gpt-4o-mini';
-
-    const response = await this.openai.chat.completions.create({
-      model,
-      messages: [
-        { role: 'system', content: this.instructionTemplate },
-        { role: 'user', content: JSON.stringify(snapshot) },
-      ],
-      response_format: { type: 'json_object' },
-      temperature: 0.1,
-    });
-
-    const raw = response.choices[0]?.message?.content ?? '{}';
-    // `JSON.parse` is inherently untyped — treat the result as `unknown` and narrow every
-    // field with an explicit runtime guard below, rather than trusting OpenAI's shape.
-    const parsed: unknown = JSON.parse(raw);
+  private async callOpenAI(
+    snapshot: StructureSnapshot,
+  ): Promise<{ suggestion: AiStructureSuggestion; response: ChatCompletion; startedAt: number }> {
+    const startedAt = Date.now();
+    let response: ChatCompletion | undefined;
+    let parsed: unknown;
+    try {
+      response = (await this.openai.chat.completions.create({
+        model: this.model,
+        reasoning_effort: this.reasoningEffort,
+        messages: [
+          { role: 'system', content: this.instructionTemplate },
+          { role: 'user', content: JSON.stringify(snapshot) },
+        ],
+        response_format: { type: 'json_object' },
+        max_completion_tokens: STRUCTURE_MAX_COMPLETION_TOKENS,
+      })) as ChatCompletion;
+      parsed = completionJson<unknown>(response, 'Source structure');
+    } catch (err) {
+      this.logCompletion(response, 'error', startedAt);
+      throw err;
+    }
+    // The response parser returns unknown; narrow every field rather than trusting model output.
     const record =
       typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, unknown>) : {};
 
     return {
-      method:
-        record.method === 'playwright' ? WebDiscoveryMethod.PLAYWRIGHT : WebDiscoveryMethod.CHEERIO,
-      articleLinkSelector:
-        typeof record.articleLinkSelector === 'string' ? record.articleLinkSelector : undefined,
-      entryUrls: Array.isArray(record.entryUrls)
-        ? record.entryUrls.filter((url: unknown): url is string => typeof url === 'string')
-        : undefined,
-      reasoning: typeof record.reasoning === 'string' ? record.reasoning : undefined,
+      response,
+      startedAt,
+      suggestion: {
+        method:
+          record.method === 'playwright'
+            ? WebDiscoveryMethod.PLAYWRIGHT
+            : WebDiscoveryMethod.CHEERIO,
+        articleLinkSelector:
+          typeof record.articleLinkSelector === 'string' ? record.articleLinkSelector : undefined,
+        entryUrls: Array.isArray(record.entryUrls)
+          ? record.entryUrls.filter((url: unknown): url is string => typeof url === 'string')
+          : undefined,
+        reasoning: typeof record.reasoning === 'string' ? record.reasoning : undefined,
+      },
     };
+  }
+
+  private logCompletion(
+    response: ChatCompletion | undefined,
+    outcome: 'model' | 'rejected' | 'error',
+    startedAt: number,
+  ): void {
+    this.logger.info('OpenAI source-structure completion', {
+      operation: 'source-structure',
+      outcome,
+      model: response?.model ?? this.model,
+      finishReason: response?.choices?.[0]?.finish_reason ?? null,
+      latencyMs: Date.now() - startedAt,
+      usage: response?.usage ?? null,
+    });
   }
 }

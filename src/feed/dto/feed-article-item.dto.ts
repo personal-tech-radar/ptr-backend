@@ -1,8 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
-import {
-  ArticleComplexityLevel,
-  ArticleMaterialType,
-} from '../../ai-analysis/entities/article-analysis.entity';
+import { ArticleMaterialType } from '../../ai-analysis/entities/article-analysis.entity';
 import { ProtectContent } from '../../ai-analysis/entities/article-analysis.entity';
 import { DigestDirection } from '../../digest/entities/digest-item.entity';
 
@@ -37,14 +34,6 @@ export class FeedArticleItemDto {
   whyItMatters: string | null;
   @ApiProperty({ type: Object, nullable: true })
   protectContent: ProtectContent | null;
-
-  @ApiProperty({
-    description: 'Complexity level',
-    enum: ArticleComplexityLevel,
-    nullable: true,
-    example: ArticleComplexityLevel.INTERMEDIATE,
-  })
-  complexityLevel: ArticleComplexityLevel | null;
 
   @ApiProperty({
     description: 'Material type',
