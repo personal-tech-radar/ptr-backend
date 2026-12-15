@@ -12,7 +12,8 @@ import {
   zonedStartOfDayUTC,
 } from '../../common/util/timezone.util';
 import { RelevanceScoringService } from '../../scoring/services/relevance-scoring.service';
-import { resolveDirection, ScorableArticle, ScoringProfile } from '../../scoring/scoring.types';
+import { isDirectionAllowed, ScorableArticle, ScoringProfile } from '../../scoring/scoring.types';
+import { DigestDirection } from '../../digest/entities/digest-item.entity';
 import { TechnologyInterestKind } from '../../taxonomy/entities/technology-interest.entity';
 import { TechnologyInterestQueryService } from '../../taxonomy/services/technology-interest-query.service';
 import { PreviewFeedArticleItemDto } from '../dto/preview-feed-article-item.dto';
@@ -115,12 +116,8 @@ export class PublicFeedPreviewService {
       .innerJoinAndSelect('a.source', 's')
       .where('aa.deletedAt IS NULL')
       .andWhere('aa.fullAnalysisAt IS NOT NULL')
+      .andWhere(`aa."contentClassification" <> 'rejected'`)
       .andWhere('aa.invalidatedAt IS NULL')
-      .andWhere(
-        `NOT ((COALESCE(a."contentExtractionConfig"->>'method', '') IN ('opengraph', 'json_ld')) ` +
-          `AND COALESCE(length(a."rawContent"), 0) < 240)`,
-      )
-      .andWhere('aa.preScreenIsRelevant = true')
       .andWhere('a.deletedAt IS NULL')
       .andWhere('s.deletedAt IS NULL')
       .andWhere('a.status = :status', { status: ArticleStatus.ANALYZED })
@@ -170,19 +167,21 @@ export class PublicFeedPreviewService {
           technologyIds: technologyIdsByArticle.get(analysis.articleId) ?? [],
           interestIds: interestIdsByArticle.get(analysis.articleId) ?? [],
         };
-        return {
-          analysis,
-          result: this.relevanceScoringService.computeScore(
-            scorable,
-            profile,
-            resolveDirection(analysis),
-          ),
-        };
+        const options = [DigestDirection.DISCOVER, DigestDirection.PROTECT]
+          .filter((direction) => isDirectionAllowed(analysis, direction))
+          .map((direction) => ({
+            analysis,
+            result: this.relevanceScoringService.computeScore(scorable, profile, direction),
+          }));
+        return options.sort((a, b) => b.result.score - a.result.score)[0];
       })
+      .filter((item): item is NonNullable<typeof item> => Boolean(item))
       .filter((item) => item.result.eligible)
       .sort((a, b) => b.result.score - a.result.score)
       .slice(0, PREVIEW_RESULT_LIMIT)
-      .map((item) => this.toItemDto(item.analysis, item.result.score, item.result.breakdown.direction));
+      .map((item) =>
+        this.toItemDto(item.analysis, item.result.score, item.result.breakdown.direction),
+      );
   }
 
   // Same batched, two-query lookup pattern as FeedQueryService.buildScorableMaps — O(1) DB round
@@ -232,6 +231,7 @@ export class PublicFeedPreviewService {
       shortSummary: analysis.shortSummary ?? '',
       whyItMatters: analysis.whyItMatters ?? null,
       materialType: analysis.materialType,
+      contentClassification: analysis.contentClassification,
       score,
       direction,
     };

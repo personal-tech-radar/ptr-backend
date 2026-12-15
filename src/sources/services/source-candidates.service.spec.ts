@@ -23,8 +23,10 @@ describe('SourceCandidatesService', () => {
     save: jest.fn((value) => Promise.resolve(value)),
   };
   const httpService = { request: jest.fn() };
-  const discoveryService = { discoverEntryPoints: jest.fn() };
-  const extractionService = { extract: jest.fn() };
+  const discoveryService = {
+    discoverEntryPoints: jest.fn(),
+    runDiscoveryMethod: jest.fn(),
+  };
   const sourceIdentityService = { resolveOrCreate: jest.fn() };
   const metrics = { increment: jest.fn() };
   let service: SourceCandidatesService;
@@ -42,12 +44,12 @@ describe('SourceCandidatesService', () => {
       ],
       articleLinkSelector: 'article a',
     });
+    discoveryService.runDiscoveryMethod.mockResolvedValue({
+      success: false,
+      method: WebDiscoveryMethod.CHEERIO,
+      entryUrls: [],
+    });
     httpService.request.mockResolvedValue({ data: '<article>technical article</article>' });
-    extractionService.extract.mockImplementation((_html: string, url: string) => ({
-      success: true,
-      isArticle: url.includes('/article-'),
-      title: 'Technical article',
-    }));
     sourceIdentityService.resolveOrCreate.mockImplementation(
       async (
         _url: string,
@@ -66,7 +68,6 @@ describe('SourceCandidatesService', () => {
       coverageRepo as never,
       httpService as never,
       discoveryService as never,
-      extractionService as never,
       sourceIdentityService as never,
       metrics as never,
     );
@@ -157,11 +158,6 @@ describe('SourceCandidatesService', () => {
       }
       return { status: 200, data: '<article>technical article</article>', url };
     });
-    extractionService.extract.mockImplementation((_html: string, url: string) => ({
-      success: true,
-      isArticle: url.includes('/ai/'),
-      title: 'Microsoft AI article',
-    }));
 
     const result = await service.verifyAndPersist({
       url: 'https://blogs.microsoft.com/ai',
@@ -190,11 +186,6 @@ describe('SourceCandidatesService', () => {
       data: '<html><title>Google Cloud</title></html>',
       url: 'https://cloud.google.com/blog/topics/backend-infrastructure',
     });
-    extractionService.extract.mockImplementation((_html: string, url: string) => ({
-      success: true,
-      isArticle: url.includes('/docs/'),
-      title: 'Unrelated article',
-    }));
 
     await expect(
       service.verifyAndPersist({
@@ -218,15 +209,81 @@ describe('SourceCandidatesService', () => {
       requestedUrls.push(url);
       return { status: 200, data: '<article>technical article</article>', url };
     });
-    extractionService.extract.mockReturnValue({
-      success: true,
-      isArticle: true,
-      title: 'Owned article',
-    });
 
     await service.verifyAndPersist({ url: 'https://example.com/blog' });
 
     expect(requestedUrls).not.toContain('https://evil.example/steal-article-title');
+  });
+
+  it('uses links observed from the submitted listing instead of unrelated sitemap links', async () => {
+    discoveryService.discoverEntryPoints.mockResolvedValueOnce({
+      success: true,
+      method: WebDiscoveryMethod.SITEMAP,
+      entryUrls: ['https://example.com/other-area/unrelated-article'],
+    });
+    discoveryService.runDiscoveryMethod.mockResolvedValueOnce({
+      success: true,
+      method: WebDiscoveryMethod.CHEERIO,
+      entryUrls: ['https://example.com/vuln/CVE-2026-1234'],
+    });
+
+    const result = await service.verifyAndPersist({
+      url: 'https://example.com/package/npm/pkg',
+      technologyInterestId: 'pkg-taxonomy',
+      origin: SourceDiscoveryOrigin.TECHNOLOGY,
+    });
+
+    expect(result.status).toBe(SourceCandidateStatus.VERIFIED);
+    expect(result.proposedConfig).toMatchObject({
+      verifiedArticleUrls: ['https://example.com/vuln/CVE-2026-1234'],
+    });
+    expect(discoveryService.runDiscoveryMethod).toHaveBeenCalledWith(
+      WebDiscoveryMethod.CHEERIO,
+      'https://example.com/package/npm/pkg',
+      expect.objectContaining({
+        entryUrls: ['https://example.com/package/npm/pkg'],
+      }),
+    );
+    expect(httpService.request).toHaveBeenCalledWith(
+      expect.objectContaining({ url: 'https://example.com/vuln/CVE-2026-1234' }),
+    );
+    expect(httpService.request).not.toHaveBeenCalledWith(
+      expect.objectContaining({ url: 'https://example.com/other-area/unrelated-article' }),
+    );
+  });
+
+  it('uses direct listing provenance for interest candidates too', async () => {
+    discoveryService.discoverEntryPoints.mockResolvedValueOnce({
+      success: true,
+      method: WebDiscoveryMethod.SITEMAP,
+      entryUrls: ['https://example.com/unrelated/global-article'],
+    });
+    discoveryService.runDiscoveryMethod.mockResolvedValueOnce({
+      success: true,
+      method: WebDiscoveryMethod.CHEERIO,
+      entryUrls: ['https://example.com/nested/listing/real-article'],
+    });
+
+    const result = await service.verifyAndPersist({
+      url: 'https://example.com/nested/listing',
+      technologyInterestId: 'interest-taxonomy',
+      origin: SourceDiscoveryOrigin.INTEREST,
+    });
+
+    expect(result.status).toBe(SourceCandidateStatus.VERIFIED);
+    expect(result.proposedConfig).toMatchObject({
+      verifiedArticleUrls: ['https://example.com/nested/listing/real-article'],
+    });
+    expect(discoveryService.runDiscoveryMethod).toHaveBeenCalledWith(
+      WebDiscoveryMethod.CHEERIO,
+      'https://example.com/nested/listing',
+      expect.objectContaining({
+        entryUrls: ['https://example.com/nested/listing'],
+      }),
+    );
+    expect(httpService.request).not.toHaveBeenCalledWith(
+      expect.objectContaining({ url: 'https://example.com/unrelated/global-article' }),
+    );
   });
 
   it('preserves the original proposal and replacement history on repeated verification', async () => {
@@ -256,11 +313,6 @@ describe('SourceCandidatesService', () => {
       }
       return { status: 200, data: '<article>technical article</article>', url };
     });
-    extractionService.extract.mockImplementation((_html: string, url: string) => ({
-      success: true,
-      isArticle: url.includes('/ai/'),
-      title: 'Microsoft AI article',
-    }));
 
     await service.verify('00000000-0000-4000-8000-000000000001');
     await service.verify('00000000-0000-4000-8000-000000000001');
@@ -332,11 +384,6 @@ describe('SourceCandidatesService', () => {
       }
       return { status: 200, data: '<article>technical article</article>', url };
     });
-    extractionService.extract.mockImplementation((_html: string, url: string) => ({
-      success: true,
-      isArticle: url.includes('/ai/'),
-      title: 'Microsoft AI article',
-    }));
 
     await service.verify(owner.id);
     candidateRepo.save.mockClear();
@@ -417,11 +464,6 @@ describe('SourceCandidatesService', () => {
       }
       return { status: 200, data: '<article>technical article</article>', url };
     });
-    extractionService.extract.mockImplementation((_html: string, url: string) => ({
-      success: true,
-      isArticle: url.includes('/ai/'),
-      title: 'Microsoft AI article',
-    }));
     sourceIdentityService.resolveOrCreate.mockRejectedValueOnce(
       new Error('owner persistence failed'),
     );
@@ -466,7 +508,6 @@ describe('SourceCandidatesService', () => {
       role: SourceRole.OPERATIONAL,
       eligibleDirections: [SourceDirection.PROTECT],
     });
-    expect(extractionService.extract).not.toHaveBeenCalled();
   });
 
   it('routes a GitHub Releases page to the repository Atom feed instead of github.com web content', async () => {
@@ -488,10 +529,9 @@ describe('SourceCandidatesService', () => {
       'https://github.com/angular/angular/releases.atom',
     );
     expect(httpService.request).not.toHaveBeenCalled();
-    expect(extractionService.extract).not.toHaveBeenCalled();
   });
 
-  it('rejects a scoped listing whose discovered articles escape the proposed path', async () => {
+  it('accepts a scoped listing whose observed articles use a different path', async () => {
     discoveryService.discoverEntryPoints.mockResolvedValueOnce({
       success: true,
       method: WebDiscoveryMethod.CHEERIO,
@@ -506,8 +546,7 @@ describe('SourceCandidatesService', () => {
         url: 'https://securityweek.com/blog/tag/angular',
         technologyInterestId: 'angular-taxonomy',
       }),
-    ).rejects.toThrow('did not contain any article URLs owned by the submitted publication');
-    expect(candidateRepo.create).not.toHaveBeenCalled();
+    ).resolves.toMatchObject({ status: SourceCandidateStatus.VERIFIED });
   });
 
   it('does not attach a generic specialist homepage to a taxonomy', async () => {
@@ -536,7 +575,7 @@ describe('SourceCandidatesService', () => {
     expect(discoveryService.discoverEntryPoints).not.toHaveBeenCalled();
   });
 
-  it('uses the original scoped proposal when an existing candidate URL is already broad', async () => {
+  it('keeps a verified canonical URL when the original scoped proposal is broad', async () => {
     discoveryService.discoverEntryPoints.mockResolvedValueOnce({
       success: true,
       method: WebDiscoveryMethod.CHEERIO,
@@ -552,10 +591,10 @@ describe('SourceCandidatesService', () => {
       technologyInterestId: 'angular-taxonomy',
     });
 
-    expect(result.normalizedUrl).toBe('https://securityweek.com/blog/tag/angular');
+    expect(result.normalizedUrl).toBe('https://securityweek.com/blog');
   });
 
-  it('rejects a taxonomy feed when its entries do not establish the proposed scope', async () => {
+  it('accepts a taxonomy feed when its own entries use another path', async () => {
     discoveryService.discoverEntryPoints.mockResolvedValueOnce({
       success: true,
       method: WebDiscoveryMethod.RSS,
@@ -569,16 +608,10 @@ describe('SourceCandidatesService', () => {
         proposedConfig: { originalProposedUrl: 'https://securityweek.com/blog/tag/angular' },
         technologyInterestId: 'angular-taxonomy',
       }),
-    ).rejects.toThrow('did not contain any article URLs owned by the submitted publication');
-    expect(candidateRepo.create).not.toHaveBeenCalled();
+    ).resolves.toMatchObject({ status: SourceCandidateStatus.VERIFIED });
   });
 
   it('accepts a scoped RSS feed when entries belong to its parent publication section', async () => {
-    extractionService.extract.mockReturnValue({
-      success: true,
-      isArticle: true,
-      title: 'TypeScript article',
-    });
     discoveryService.discoverEntryPoints.mockResolvedValueOnce({
       success: true,
       method: WebDiscoveryMethod.RSS,
@@ -595,11 +628,6 @@ describe('SourceCandidatesService', () => {
   });
 
   it('accepts a technology feed redirect to its scoped parent section', async () => {
-    extractionService.extract.mockReturnValue({
-      success: true,
-      isArticle: true,
-      title: 'Blog article',
-    });
     discoveryService.discoverEntryPoints.mockResolvedValueOnce({
       success: true,
       method: WebDiscoveryMethod.RSS,
@@ -624,7 +652,7 @@ describe('SourceCandidatesService', () => {
     });
   });
 
-  it('rejects a scoped RSS feed entry outside its parent publication section', async () => {
+  it('accepts a scoped RSS feed entry outside its parent path when the feed supplied it', async () => {
     discoveryService.discoverEntryPoints.mockResolvedValueOnce({
       success: true,
       method: WebDiscoveryMethod.RSS,
@@ -637,7 +665,7 @@ describe('SourceCandidatesService', () => {
         url: 'https://devblogs.microsoft.com/typescript/feed/',
         technologyInterestId: 'typescript-taxonomy',
       }),
-    ).rejects.toThrow('did not contain any article URLs owned by the submitted publication');
+    ).resolves.toMatchObject({ status: SourceCandidateStatus.VERIFIED });
   });
 
   it('rejects external-host entries from a scoped RSS feed', async () => {
@@ -662,11 +690,6 @@ describe('SourceCandidatesService', () => {
   ])(
     'accepts an interest editorial feed or blog despite a different article path: %s',
     async (url, articleUrl) => {
-      extractionService.extract.mockReturnValue({
-        success: true,
-        isArticle: true,
-        title: 'Editorial article',
-      });
       discoveryService.discoverEntryPoints.mockResolvedValueOnce({
         success: true,
         method: WebDiscoveryMethod.RSS,
@@ -684,7 +707,7 @@ describe('SourceCandidatesService', () => {
     },
   );
 
-  it('keeps technology-origin root feed entries scoped to the proposed feed section', async () => {
+  it('accepts technology-origin feed entries supplied by the feed despite a different path', async () => {
     discoveryService.discoverEntryPoints.mockResolvedValueOnce({
       success: true,
       method: WebDiscoveryMethod.RSS,
@@ -698,7 +721,7 @@ describe('SourceCandidatesService', () => {
         origin: SourceDiscoveryOrigin.TECHNOLOGY,
         technologyInterestId: 'technology-taxonomy',
       }),
-    ).rejects.toThrow('did not contain any article URLs owned by the submitted publication');
+    ).resolves.toMatchObject({ status: SourceCandidateStatus.VERIFIED });
   });
 
   it.each([
@@ -718,13 +741,10 @@ describe('SourceCandidatesService', () => {
     expect(candidateRepo.create).not.toHaveBeenCalled();
   });
 
-  it('rejects a listing when none of its discovered links are real articles', async () => {
-    extractionService.extract.mockReturnValue({ success: true, isArticle: false });
-
+  it('keeps reachable listing links when extraction cannot classify them', async () => {
     await expect(
       service.verifyAndPersist({ url: 'https://example.com/engineering' }),
-    ).rejects.toThrow('at least one reachable technical article link');
-    expect(candidateRepo.create).not.toHaveBeenCalled();
+    ).resolves.toMatchObject({ status: SourceCandidateStatus.VERIFIED });
   });
 
   it('uses the detected source type when the proposal expected type is stale', async () => {
@@ -747,11 +767,6 @@ describe('SourceCandidatesService', () => {
   });
 
   it('accepts an RSS feed and creates an RSS source', async () => {
-    extractionService.extract.mockReturnValue({
-      success: true,
-      isArticle: true,
-      title: 'RSS article',
-    });
     discoveryService.discoverEntryPoints.mockResolvedValue({
       success: true,
       method: WebDiscoveryMethod.RSS,
@@ -778,11 +793,6 @@ describe('SourceCandidatesService', () => {
   });
 
   it('accepts a non-GitHub Atom feed and creates an Atom source', async () => {
-    extractionService.extract.mockReturnValue({
-      success: true,
-      isArticle: true,
-      title: 'Atom article',
-    });
     discoveryService.discoverEntryPoints.mockResolvedValue({
       success: true,
       method: WebDiscoveryMethod.ATOM,
@@ -808,15 +818,10 @@ describe('SourceCandidatesService', () => {
     );
   });
 
-  it('rejects an individual article even when site-wide discovery finds other articles', async () => {
-    extractionService.extract
-      .mockReturnValueOnce({ success: true, isArticle: true, title: 'Submitted article' })
-      .mockReturnValue({ success: true, isArticle: true, title: 'Discovered article' });
-
+  it('does not use URL shape or extraction as an individual-article veto after discovery', async () => {
     await expect(
       service.verifyAndPersist({ url: 'https://example.com/engineering/submitted-article' }),
-    ).rejects.toThrow('not an individual article');
-    expect(candidateRepo.create).not.toHaveBeenCalled();
+    ).resolves.toMatchObject({ status: SourceCandidateStatus.VERIFIED });
   });
 
   it.each([
@@ -832,11 +837,6 @@ describe('SourceCandidatesService', () => {
         method: WebDiscoveryMethod.CHEERIO,
         entryUrls: [`${origin}/article-one`, `${origin}/article-two`],
       });
-      extractionService.extract.mockReturnValue({
-        success: true,
-        isArticle: true,
-        title: 'Listing page extraction is ambiguous',
-      });
 
       await expect(service.verifyAndPersist({ url })).resolves.toMatchObject({
         status: SourceCandidateStatus.VERIFIED,
@@ -848,36 +848,19 @@ describe('SourceCandidatesService', () => {
     'https://example.com/blog/tag/angular/article-one',
     'https://example.com/blog/category/postgresql/article-one',
     'https://example.com/search/label/angular/article-one',
-  ])('still rejects an article below a taxonomy listing path: %s', async (url) => {
-    extractionService.extract.mockReturnValue({
-      success: true,
-      isArticle: true,
-      title: 'Submitted article',
+  ])('does not veto an article-shaped URL below a taxonomy listing path: %s', async (url) => {
+    await expect(service.verifyAndPersist({ url })).resolves.toMatchObject({
+      status: SourceCandidateStatus.VERIFIED,
     });
-
-    await expect(service.verifyAndPersist({ url })).rejects.toThrow('not an individual article');
-    expect(candidateRepo.create).not.toHaveBeenCalled();
   });
 
   it('does not reject a recognized article-section path when extraction signals are ambiguous', async () => {
-    extractionService.extract.mockReturnValue({
-      success: true,
-      isArticle: true,
-      title: 'Technical article',
-    });
-
     await expect(
       service.verifyAndPersist({ url: 'https://example.com/blog/' }),
     ).resolves.toMatchObject({ status: SourceCandidateStatus.VERIFIED });
   });
 
   it.each(['blog', 'list', 'index'])('retains valid %s publication sections', async (section) => {
-    extractionService.extract.mockReturnValue({
-      success: true,
-      isArticle: true,
-      title: 'Technical article',
-    });
-
     await expect(
       service.verifyAndPersist({ url: `https://example.com/${section}/` }),
     ).resolves.toMatchObject({ status: SourceCandidateStatus.VERIFIED });

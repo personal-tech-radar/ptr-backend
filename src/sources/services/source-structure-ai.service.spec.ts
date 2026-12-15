@@ -10,6 +10,11 @@ jest.mock('openai', () => {
   }));
 });
 
+jest.mock('fs', () => {
+  const actual = jest.requireActual('fs');
+  return { ...actual, readFileSync: jest.fn(actual.readFileSync) };
+});
+
 import { SourceStructureAiService } from './source-structure-ai.service';
 import { HttpService } from '../../common/http/http.service';
 import { RedisService } from '../../common/redis/redis.service';
@@ -49,6 +54,36 @@ describe('SourceStructureAiService', () => {
 
   afterAll(() => {
     process.env = originalEnv;
+  });
+
+  it('fails initialization when the required structure instruction is empty', () => {
+    const readFileSync = (jest.requireMock('fs') as { readFileSync: jest.Mock }).readFileSync;
+    readFileSync.mockReturnValue('');
+    const uninitialized = new SourceStructureAiService(
+      mockHttpService as unknown as HttpService,
+      mockRedisService as unknown as RedisService,
+      mockSourceDiscoveryService as unknown as SourceDiscoveryService,
+    );
+
+    expect(() => uninitialized.onModuleInit()).toThrow(
+      'Required AI prompt is missing or empty: discover-source-structure.md',
+    );
+    readFileSync.mockImplementation(jest.requireActual('fs').readFileSync);
+  });
+
+  it('fails initialization when the required structure instruction is missing', () => {
+    const readFileSync = (jest.requireMock('fs') as { readFileSync: jest.Mock }).readFileSync;
+    readFileSync.mockImplementation(() => {
+      throw new Error('ENOENT');
+    });
+    const uninitialized = new SourceStructureAiService(
+      mockHttpService as unknown as HttpService,
+      mockRedisService as unknown as RedisService,
+      mockSourceDiscoveryService as unknown as SourceDiscoveryService,
+    );
+
+    expect(() => uninitialized.onModuleInit()).toThrow('ENOENT');
+    readFileSync.mockImplementation(jest.requireActual('fs').readFileSync);
   });
 
   describe('SOURCE_DISCOVERY_AI_FALLBACK_ENABLED gating', () => {
@@ -115,6 +150,66 @@ describe('SourceStructureAiService', () => {
   });
 
   describe('mandatory re-validation gate (critical path)', () => {
+    it('accepts a valid negative response without coercing it to Cheerio or saving a recipe', async () => {
+      mockCreate.mockResolvedValue(
+        openAiJsonResponse({
+          method: null,
+          articleLinkSelector: null,
+          entryUrls: [],
+          reasoning: 'The snapshot does not identify publication links.',
+        }),
+      );
+
+      await expect(
+        service.suggestAndValidate('https://example.com', null, 'deterministic chain exhausted'),
+      ).resolves.toBeNull();
+      expect(mockSourceDiscoveryService.runDiscoveryMethod).not.toHaveBeenCalled();
+    });
+
+    it('treats an unknown or missing method as malformed without a repair request', async () => {
+      mockCreate.mockResolvedValue(openAiJsonResponse({ articleLinkSelector: '.posts a' }));
+
+      await expect(
+        service.suggestAndValidate('https://example.com', null, 'deterministic chain exhausted'),
+      ).resolves.toBeNull();
+      expect(mockCreate).toHaveBeenCalledTimes(1);
+      expect(mockSourceDiscoveryService.runDiscoveryMethod).not.toHaveBeenCalled();
+    });
+
+    it('allows a validated release listing recipe, including GitHub Releases, through deterministic verification', async () => {
+      mockCreate.mockResolvedValue(
+        openAiJsonResponse({
+          method: 'cheerio',
+          articleLinkSelector: 'article a',
+          entryUrls: ['https://github.com/example/project/releases'],
+          reasoning: 'The snapshot exposes release links in article elements.',
+        }),
+      );
+      const releaseResult = {
+        success: true,
+        method: WebDiscoveryMethod.CHEERIO,
+        entryUrls: ['https://github.com/example/project/releases/tag/v1.0.0'],
+        confidence: 'medium',
+      };
+      mockSourceDiscoveryService.runDiscoveryMethod.mockResolvedValue(releaseResult);
+
+      const result = await service.suggestAndValidate(
+        'https://github.com/example/project/releases',
+        null,
+        'deterministic chain exhausted',
+      );
+
+      expect(result?.result).toBe(releaseResult);
+      expect(mockSourceDiscoveryService.runDiscoveryMethod).toHaveBeenCalledWith(
+        WebDiscoveryMethod.CHEERIO,
+        'https://github.com/example/project/releases',
+        expect.objectContaining({
+          entryUrls: ['https://github.com/example/project/releases'],
+          articleLinkSelector: 'article a',
+        }),
+      );
+    });
+
     it('discards the AI suggestion and returns null when deterministic re-validation fails — it must NOT be persisted', async () => {
       mockCreate.mockResolvedValue(
         openAiJsonResponse({

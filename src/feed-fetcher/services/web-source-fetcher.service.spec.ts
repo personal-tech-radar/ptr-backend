@@ -108,6 +108,53 @@ describe('WebSourceFetcherService', () => {
   });
 
   describe('recipe reuse and self-healing fallback', () => {
+    it.each([
+      ['www.honeycomb.io', '/scope-of-support', '/blog/real-observability-article'],
+      ['strapi.io', '/cms-for-content-editors', '/blog/real-strapi-article'],
+    ])(
+      'sends same-host site paths through the common ingestion and extraction flow: %s%s',
+      async (host, nonArticlePath, articlePath) => {
+        const source = buildSource();
+        source.url = `https://${host}/blog`;
+        source.webConfig = buildConfig({ preferredDiscoveryMethod: WebDiscoveryMethod.SITEMAP });
+        mockSourceDiscoveryService.runDiscoveryMethod.mockResolvedValue({
+          success: true,
+          method: WebDiscoveryMethod.SITEMAP,
+          entryUrls: [
+            `https://${host}${nonArticlePath}`,
+            `https://${host}${articlePath}`,
+          ],
+          confidence: 'high',
+        });
+        mockArticlesService.findByUrlHash.mockResolvedValue(null);
+        mockContentExtractionService.extract.mockReturnValue({
+          success: true,
+          isArticle: true,
+          method: 'readability',
+          title: 'Real article',
+          content: 'substantive content',
+          textContent: 'substantive content',
+          publishedAt: '2026-12-10T00:00:00Z',
+          publicationDateSource: 'json_ld',
+        });
+        mockHttpService.request.mockResolvedValue({ data: '<html />' });
+
+        await service.fetchSource(source);
+
+        expect(mockHttpService.request).toHaveBeenCalledTimes(2);
+        expect(mockHttpService.request).toHaveBeenCalledWith(
+          expect.objectContaining({
+            url: `https://${host}${nonArticlePath}`,
+          }),
+        );
+        expect(mockHttpService.request).toHaveBeenCalledWith(
+          expect.objectContaining({
+            url: `https://${host}${articlePath}`,
+          }),
+        );
+      },
+    );
+
     it('uses the stored discovery method without walking the full chain when it still works', async () => {
       const source = buildSource();
       source.webConfig = buildConfig({ preferredDiscoveryMethod: WebDiscoveryMethod.SITEMAP });

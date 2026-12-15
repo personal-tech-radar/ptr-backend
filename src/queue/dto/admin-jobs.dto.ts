@@ -21,6 +21,36 @@ export const ADMIN_JOB_STATES = [
   'waiting-children',
 ] as const;
 export type AdminJobState = (typeof ADMIN_JOB_STATES)[number];
+export const ADMIN_JOB_TYPES = [
+  'fetch-source',
+  'analyze-article',
+  'digest-sweep',
+  'send-personal-digest',
+  'browser-fetch-source',
+  'discover-taxonomy-sources',
+  'process-source-candidate',
+  'cleanup-technical-history',
+  'resend-digest',
+] as const;
+export type AdminJobType = (typeof ADMIN_JOB_TYPES)[number];
+
+export interface AdminSkippedSourceResult {
+  outcome: 'skipped';
+  reason: 'source_missing';
+  sourceId: string;
+}
+
+export interface AdminCleanupResult {
+  outcome: 'completed';
+  cutoff: string;
+  removed: {
+    ingestionAttempts: number;
+    discoveryQuotaRecords: number;
+    discoveryRequests: number;
+  };
+}
+
+export type AdminJobResult = AdminSkippedSourceResult | AdminCleanupResult;
 
 export class AdminJobsQueryDto {
   @ApiPropertyOptional({ enum: ADMIN_QUEUE_NAMES })
@@ -31,6 +61,10 @@ export class AdminJobsQueryDto {
   @IsOptional()
   @IsEnum(ADMIN_JOB_STATES)
   state?: AdminJobState;
+  @ApiPropertyOptional({ enum: ADMIN_JOB_TYPES })
+  @IsOptional()
+  @IsEnum(ADMIN_JOB_TYPES)
+  jobType?: AdminJobType;
   @ApiPropertyOptional({ minimum: 1, default: 1 })
   @IsOptional()
   @Type(() => Number)
@@ -54,8 +88,8 @@ export class AdminJobReferenceDto {
 export class AdminJobDto {
   @ApiProperty({ example: 'article-analysis' }) queue: AdminQueueName;
   @ApiProperty({ example: 'article-123' }) id: string;
-  @ApiProperty({ example: 'analyze-article' }) type: string;
-  @ApiProperty({ example: 'analyze-article' }) name: string;
+  @ApiProperty({ enum: ADMIN_JOB_TYPES, example: 'analyze-article' }) type: AdminJobType;
+  @ApiProperty({ enum: ADMIN_JOB_TYPES, example: 'analyze-article' }) name: AdminJobType;
   @ApiProperty({ enum: ADMIN_JOB_STATES }) state: AdminJobState | 'unknown';
   @ApiProperty({ example: 1763899200000 }) timestamp: number;
   @ApiProperty({ nullable: true }) processedOn: number | null;
@@ -67,6 +101,11 @@ export class AdminJobDto {
   attemptErrors: string[];
   @ApiProperty({ type: AdminJobReferenceDto, nullable: true })
   reference: AdminJobReferenceDto | null;
+  @ApiProperty({
+    nullable: true,
+    description: 'Allowlisted worker return value; raw BullMQ return values are never exposed',
+  })
+  result: AdminJobResult | null;
 }
 
 export class AdminJobsMetaDto {

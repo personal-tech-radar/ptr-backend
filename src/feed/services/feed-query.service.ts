@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, Optional } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, IsNull, Repository } from 'typeorm';
 import { ArticleAnalysis } from '../../ai-analysis/entities/article-analysis.entity';
@@ -14,8 +14,7 @@ import {
 } from '../../common/util/timezone.util';
 import { RelevanceScoringService } from '../../scoring/services/relevance-scoring.service';
 import { UserScoringProfileService } from '../../scoring/services/user-scoring-profile.service';
-import { Source, SourceDirection, SourceRole } from '../../sources/entities/source.entity';
-import { ArticleMaterialType } from '../../ai-analysis/entities/article-analysis.entity';
+import { Source } from '../../sources/entities/source.entity';
 import { TechnologyInterestKind } from '../../taxonomy/entities/technology-interest.entity';
 import { TechnologyInterestQueryService } from '../../taxonomy/services/technology-interest-query.service';
 import { PersonalArticleLinkContext } from '../../user-actions/entities/personal-article-link.entity';
@@ -27,8 +26,7 @@ import { FeedDayGroupDto } from '../dto/feed-day-group.dto';
 import { FeedResponseDto } from '../dto/feed-response.dto';
 import { QueryFeedDto } from '../dto/query-feed.dto';
 import { FeedCandidate, FeedScoredCandidate } from '../feed.types';
-import { UserArticleDirection } from '../../digest/entities/user-article-direction.entity';
-import { resolveDirection } from '../../scoring/scoring.types';
+import { isDirectionAllowed, resolveDirection } from '../../scoring/scoring.types';
 import { DigestDirection } from '../../digest/entities/digest-item.entity';
 
 const DEFAULT_DAYS = 7;
@@ -58,9 +56,6 @@ export class FeedQueryService {
     private readonly userScoringProfileService: UserScoringProfileService,
     private readonly relevanceScoringService: RelevanceScoringService,
     private readonly personalArticleLinkService: PersonalArticleLinkService,
-    @Optional()
-    @InjectRepository(UserArticleDirection)
-    private readonly directionRepo?: Repository<UserArticleDirection>,
   ) {}
 
   async getFeed(userId: string, query: QueryFeedDto): Promise<FeedResponseDto> {
@@ -196,11 +191,8 @@ export class FeedQueryService {
       .innerJoinAndSelect('a.source', 's')
       .where('aa.deletedAt IS NULL')
       .andWhere('aa.fullAnalysisAt IS NOT NULL')
+      .andWhere(`aa."contentClassification" <> 'rejected'`)
       .andWhere('aa.invalidatedAt IS NULL')
-      .andWhere(
-        `NOT ((COALESCE(a."contentExtractionConfig"->>'method', '') IN ('opengraph', 'json_ld')) AND COALESCE(length(a."rawContent"), 0) < 240)`,
-      )
-      .andWhere('aa.preScreenIsRelevant = true')
       .andWhere('a.deletedAt IS NULL')
       .andWhere('s.deletedAt IS NULL')
       .andWhere('a.status = :status', { status: ArticleStatus.ANALYZED })
@@ -248,11 +240,8 @@ export class FeedQueryService {
       .innerJoinAndSelect('a.source', 's')
       .where('aa.deletedAt IS NULL')
       .andWhere('aa.fullAnalysisAt IS NOT NULL')
+      .andWhere(`aa."contentClassification" <> 'rejected'`)
       .andWhere('aa.invalidatedAt IS NULL')
-      .andWhere(
-        `NOT ((COALESCE(a."contentExtractionConfig"->>'method', '') IN ('opengraph', 'json_ld')) AND COALESCE(length(a."rawContent"), 0) < 240)`,
-      )
-      .andWhere('aa.preScreenIsRelevant = true')
       .andWhere('a.status = :status', { status: ArticleStatus.ANALYZED })
       .andWhere('aa.articleId IN (:...articleIds)', { articleIds })
       .getMany();
@@ -284,23 +273,22 @@ export class FeedQueryService {
       alwaysInclude: isSaved,
     }));
 
-    const persisted = this.directionRepo
-      ? await this.directionRepo.find({ where: { userId, articleId: In(articleIds) } })
-      : [];
-    const persistedByArticle = new Map(persisted.map((row) => [row.articleId, row.direction]));
     return candidates
-      .map((candidate) => {
-        const direction = resolveDirection(
-          candidate.analysis,
-          this.isDiscoverExcluded(candidate.analysis)
-            ? null
-            : persistedByArticle.get(candidate.analysis.articleId),
+      .map((candidate): FeedScoredCandidate | null => {
+        const directions = [DigestDirection.DISCOVER, DigestDirection.PROTECT].filter((direction) =>
+          isDirectionAllowed(candidate.analysis, direction),
         );
-        return {
-        candidate,
-        direction,
-        result: this.relevanceScoringService.computeScore(candidate, profile, direction),
-      };})
+        return (
+          directions
+            .map((direction) => ({
+              candidate,
+              direction,
+              result: this.relevanceScoringService.computeScore(candidate, profile, direction),
+            }))
+            .sort((a, b) => b.result.score - a.result.score)[0] ?? null
+        );
+      })
+      .filter((item): item is FeedScoredCandidate => item !== null)
       .filter((item) => item.candidate.alwaysInclude || item.result.eligible);
   }
 
@@ -391,11 +379,7 @@ export class FeedQueryService {
             PersonalArticleLinkContext.FEED,
           )
         : new Map<string, string>();
-    const directions =
-      finalArticleIds.length && this.directionRepo
-        ? await this.directionRepo.find({ where: { userId, articleId: In(finalArticleIds) } })
-        : [];
-    const directionByArticle = new Map(directions.map((row) => [row.articleId, row.direction]));
+    const directionByArticle = new Map<string, DigestDirection>();
 
     const appUrl = process.env.APP_URL ?? '';
 
@@ -429,30 +413,12 @@ export class FeedQueryService {
       whyItMatters: analysis.whyItMatters ?? null,
       protectContent: analysis.protectContent,
       materialType: analysis.materialType,
+      contentClassification: analysis.contentClassification,
       score: item.result.score,
       direction: resolveDirection(
         analysis,
         directionByArticle.get(analysis.articleId) ?? item.direction,
       ),
     };
-  }
-
-  private inferDirection(analysis: ArticleAnalysis): DigestDirection {
-    return resolveDirection(analysis);
-  }
-
-  private isDiscoverExcluded(analysis: ArticleAnalysis): boolean {
-    const source = analysis.article.source;
-    const eligibleDirections = source?.eligibleDirections;
-    const isProtectOnlySource =
-      source?.role === SourceRole.OPERATIONAL ||
-      (Array.isArray(eligibleDirections) &&
-        eligibleDirections.length > 0 &&
-        !eligibleDirections.includes(SourceDirection.DISCOVER));
-    return (
-      isProtectOnlySource ||
-      analysis.materialType === ArticleMaterialType.RELEASE_NOTES ||
-      analysis.releaseData != null
-    );
   }
 }

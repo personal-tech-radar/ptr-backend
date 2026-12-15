@@ -3,6 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import { SourceCoverage } from '../../sources/entities/source-coverage.entity';
 import { Source, SourceStatus, SourceType } from '../../sources/entities/source.entity';
+import { getLatestSourceFetchAt } from '../../sources/services/source-fetch-timing.util';
 const DEFAULT_INGESTION_INTERVAL_HOURS = 12;
 
 export interface DueSourceJob {
@@ -39,7 +40,8 @@ export class IngestionScheduleService {
     for (const [sourceId, sourceCoverages] of grouped) {
       const shortestHours = DEFAULT_INGESTION_INTERVAL_HOURS;
       const source = sourceCoverages[0].source;
-      const last = source.lastSuccessfulFetchAt ?? source.lastAttemptAt;
+      if (source.status === SourceStatus.DISABLED || source.enabled === false) continue;
+      const last = getLatestSourceFetchAt(source.lastAttemptAt, source.lastSuccessfulFetchAt);
       if (last && now.getTime() - last.getTime() < shortestHours * 3_600_000) continue;
       jobs.push({
         sourceId,
@@ -61,7 +63,8 @@ export class IngestionScheduleService {
       .getMany();
     if (uncovered.length > 0) {
       for (const source of uncovered) {
-        const last = source.lastSuccessfulFetchAt ?? source.lastAttemptAt;
+        if (source.status === SourceStatus.DISABLED || source.enabled === false) continue;
+        const last = getLatestSourceFetchAt(source.lastAttemptAt, source.lastSuccessfulFetchAt);
         if (last && now.getTime() - last.getTime() < 3_600_000) continue;
         jobs.push({
           sourceId: source.id,

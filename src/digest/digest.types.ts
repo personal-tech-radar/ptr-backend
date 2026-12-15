@@ -34,6 +34,7 @@ export interface DigestBuildDebug {
   attempts: DigestBuildAttempt[];
   finalWindowHours: number;
   finalSelectedCount: number;
+  error?: string;
 }
 
 // No live producer as of MVP3 Phase 10 — personal digests deliberately omit this pipeline-health

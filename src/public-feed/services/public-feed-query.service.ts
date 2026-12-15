@@ -9,11 +9,6 @@ import { zonedEndOfDayExclusiveUTC, zonedStartOfDayUTC } from '../../common/util
 import { PublicFeedResponseDto } from '../dto/public-feed-response.dto';
 import { QueryPublicFeedDto } from '../dto/query-public-feed.dto';
 
-// Hardcoded, not env-configurable — mirrors DigestBuilderService.getAnalyzedCandidates' primary-
-// tier `qualityScore >= 50` precedent. Applies to the public feed's eligibility gate only —
-// PublicFeedPreviewService deliberately has no such hard gate.
-export const PUBLIC_FEED_MIN_QUALITY_SCORE = 50;
-
 @Injectable()
 export class PublicFeedQueryService {
   private readonly logger = new LoggingService(PublicFeedQueryService.name);
@@ -35,11 +30,12 @@ export class PublicFeedQueryService {
       .innerJoinAndSelect('a.source', 's')
       .where('aa.deletedAt IS NULL')
       .andWhere('aa.fullAnalysisAt IS NOT NULL')
-      .andWhere('aa.preScreenIsRelevant = true')
+      .andWhere(`aa."contentClassification" <> 'rejected'`)
+      .andWhere('aa.invalidatedAt IS NULL')
+      .andWhere('aa.isEnglish IS NOT FALSE')
       .andWhere('a.deletedAt IS NULL')
       .andWhere('s.deletedAt IS NULL')
-      .andWhere('a.status = :status', { status: ArticleStatus.ANALYZED })
-      .andWhere('aa.qualityScore >= :minQuality', { minQuality: PUBLIC_FEED_MIN_QUALITY_SCORE });
+      .andWhere('a.status = :status', { status: ArticleStatus.ANALYZED });
 
     if (query.dateFrom) {
       qb.andWhere('a.publishedAt >= :dateFrom', {
@@ -72,5 +68,4 @@ export class PublicFeedQueryService {
       meta: { total, page, limit, totalPages: Math.ceil(total / limit) },
     };
   }
-
 }

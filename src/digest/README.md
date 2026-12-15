@@ -23,10 +23,21 @@ not create additional Weekly eligibility events. Empty Weekly results are sent a
 
 Protect classification is strict: a publication must contain source-grounded evidence for a concrete
 issue or defensive practice affecting one exact technology selected by the user. Interest-only,
-vendor-only, broad-ecosystem, or related-technology matches do not qualify. When persisted
-source-verified Protect evidence exists, classification may reuse an exact non-empty excerpt from the
-stored article, including evidence outside a bounded preview, while still requiring the exact
-source-corpus check.
+vendor-only, broad-ecosystem, or related-technology matches do not qualify. Persisted Protect explanations are passed to selection as article analysis. They may be accurate
+paraphrases; the application does not require quotations or source-string matches.
+
+## Personal batch contract
+
+Personalization uses one batch model request per user and issue, with no per-user article classifier.
+The batch receives every deterministic eligible publication after feed/digest filtering, together
+with the stored global analysis, profile, source provenance, issue window, and historical Weekly
+direction. It does not truncate article summaries, pre-drop candidates, or silently rebalance input.
+
+Returned IDs are validated against the supplied set, the independent section limits, exact source and
+technology rules, and the maximum two candidate-source publications per Daily section. Weekly keeps
+its historical direction and has no extra candidate quota. A malformed provider response is a
+terminal failure; there is no semantic repair request. SDK retries are disabled and the BullMQ job
+has one attempt. Empty pools complete without a provider call.
 
 ## Immutable sent archive
 
@@ -51,3 +62,5 @@ never changed. Empty Daily previews are still rendered and sent with an explicit
 preview label. The normal scheduler continues to use its rolling and Monday catch-up windows.
 For one arbitrary completed day, use `POST /admin/digests/replay-daily` with `userId` and a
 non-future local `date`; the same administrator-only recipient and idempotency rules apply.
+
+Scheduled Daily coverage uses the preceding sent scheduled issue's `periodEnd`, ordered by coverage end, rather than its mail-delivery `sentAt`. Only a coverage end inside the current window can narrow that window; later/future coverage is ignored. A delayed delivery therefore does not create an uncovered interval. Explicit replay windows and Monday delivered-ID exclusion keep their existing behavior.

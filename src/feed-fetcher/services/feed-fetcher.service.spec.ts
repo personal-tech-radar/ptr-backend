@@ -10,6 +10,7 @@ const mockParseURL = jest.fn();
 jest.mock('rss-parser', () => jest.fn().mockImplementation(() => ({ parseURL: mockParseURL })));
 
 import { FeedFetcherService } from './feed-fetcher.service';
+import { NotFoundException } from '@nestjs/common';
 import { ArticleSkipReason, ArticleStatus } from '../../articles/entities/article.entity';
 import { SourceType } from '../../sources/entities/source.entity';
 
@@ -67,6 +68,19 @@ describe('FeedFetcherService', () => {
   });
 
   describe('non-WEB source types (regression: rss-parser path must stay byte-for-byte unchanged)', () => {
+    it('returns an explicit source_missing skip without starting an attempt or parsing HTTP', async () => {
+      mockSourcesService.findOne.mockRejectedValue(new NotFoundException('missing'));
+
+      await expect(service.fetchSource('missing-source')).resolves.toEqual({
+        outcome: 'skipped',
+        reason: 'source_missing',
+        sourceId: 'missing-source',
+      });
+      expect(mockSourcesService.beginIngestionAttempt).not.toHaveBeenCalled();
+      expect(mockParseURL).not.toHaveBeenCalled();
+      expect(mockHttpService.request).not.toHaveBeenCalled();
+    });
+
     it('parses the feed, saves new articles, and queues fresh ones for analysis', async () => {
       const source = buildRssSource();
       mockSourcesService.findOne.mockResolvedValue(source);
@@ -143,6 +157,56 @@ describe('FeedFetcherService', () => {
       expect(mockQueueService.addAnalyzeArticleJob).not.toHaveBeenCalled();
     });
 
+    it('fetches canonical content for a new eligible item even when RSS already has a long body', async () => {
+      const source = buildRssSource();
+      mockSourcesService.findOne.mockResolvedValue(source);
+      mockParseURL.mockResolvedValue({
+        items: [{
+          title: 'Full RSS body',
+          link: 'https://example.com/full-rss',
+          isoDate: new Date().toISOString(),
+          content: 'RSS body that is already longer than the old threshold.'.repeat(20),
+        }],
+      });
+      mockArticlesService.findByUrlHash.mockResolvedValue(null);
+      mockArticlesService.findByTitleHashInLastDays.mockResolvedValue(null);
+      mockHttpService.request.mockResolvedValue({ data: '<html>canonical</html>' });
+      mockContentExtractionService.extract.mockReturnValue({
+        success: true,
+        method: 'readability',
+        content: '<p>canonical full body</p>',
+        textContent: 'canonical full body',
+      });
+
+      await service.fetchSource(source.id);
+
+      expect(mockHttpService.request).toHaveBeenCalledWith(expect.objectContaining({
+        method: 'GET',
+        url: 'https://example.com/full-rss',
+      }));
+      expect(mockArticlesService.create).toHaveBeenCalledWith(expect.objectContaining({
+        rawContent: '<p>canonical full body</p>',
+        contentExtractionMethod: 'readability',
+      }));
+    });
+
+    it('does not fetch canonical content for dated old or title-duplicate items', async () => {
+      const source = buildRssSource();
+      mockSourcesService.findOne.mockResolvedValue(source);
+      mockParseURL.mockResolvedValue({ items: [
+        { title: 'Old', link: 'https://example.com/old-2', isoDate: new Date(Date.now() - 169 * 3600000).toISOString() },
+        { title: 'Duplicate', link: 'https://example.com/dup-2', isoDate: new Date().toISOString() },
+      ] });
+      mockArticlesService.findByUrlHash.mockResolvedValue(null);
+      mockArticlesService.findByTitleHashInLastDays
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({ id: 'earlier' });
+
+      await service.fetchSource(source.id);
+
+      expect(mockHttpService.request).not.toHaveBeenCalled();
+    });
+
     it('does not queue an item dated in the future', async () => {
       const source = buildRssSource();
       mockSourcesService.findOne.mockResolvedValue(source);
@@ -170,6 +234,10 @@ describe('FeedFetcherService', () => {
         publishedAt: new Date().toISOString(), publicationDateSource: 'visible', publicationDateTrusted: false,
       });
       await service.fetchSource(source.id);
+      expect(mockHttpService.request).toHaveBeenCalledWith(expect.objectContaining({
+        method: 'GET',
+        url: 'https://example.com/visible',
+      }));
       expect(mockArticlesService.create).toHaveBeenCalledWith(expect.objectContaining({
         publishedAt: null,
         status: ArticleStatus.SKIPPED,

@@ -16,20 +16,19 @@ export class FeedFetchProcessor extends WorkerHost {
     super();
   }
 
-  async process(job: Job): Promise<void> {
+  async process(job: Job): Promise<unknown> {
     await this.metricsService.observeQueueLag(
       QUEUE_FEED_FETCH,
       Math.max(0, Date.now() - job.timestamp),
     );
     switch (job.name) {
       case 'fetch-source':
-        await this.feedFetcherService.fetchSource(job.data.sourceId);
-        break;
+        return this.feedFetcherService.fetchSource(job.data.sourceId);
       case 'cleanup-technical-history':
-        await this.feedFetcherService.cleanupTechnicalHistory();
-        break;
+        return this.feedFetcherService.cleanupTechnicalHistory();
       default:
         this.logger.warn(`Unknown job name: ${job.name}`);
+        return undefined;
     }
   }
 }

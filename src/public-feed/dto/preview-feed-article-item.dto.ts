@@ -1,5 +1,8 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { ArticleMaterialType } from '../../ai-analysis/entities/article-analysis.entity';
+import {
+  ArticleMaterialType,
+  ContentClassification,
+} from '../../ai-analysis/entities/article-analysis.entity';
 import { DigestDirection } from '../../digest/entities/digest-item.entity';
 
 export class PreviewFeedArticleItemDto {
@@ -36,6 +39,9 @@ export class PreviewFeedArticleItemDto {
     example: ArticleMaterialType.ARTICLE,
   })
   materialType: ArticleMaterialType | null;
+
+  @ApiProperty({ enum: ContentClassification, nullable: true })
+  contentClassification: ContentClassification | null;
 
   @ApiProperty({ enum: DigestDirection })
   direction: DigestDirection;

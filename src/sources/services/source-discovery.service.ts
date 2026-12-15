@@ -251,7 +251,10 @@ export class SourceDiscoveryService {
       if (budget && (!remaining || remaining <= 0)) return null;
       const response = budget
         ? await this.httpService.getText(robotsUrl, undefined, { timeout: remaining, retries: 0 })
-        : await this.httpService.getText(robotsUrl);
+        : await this.httpService.getText(robotsUrl, undefined, {
+            timeout: SITEMAP_REQUEST_TIMEOUT_MS,
+            retries: 0,
+          });
       return response.status === 200 ? response.data : null;
     } catch (err) {
       this.logger.info('robots.txt unavailable, skipping', {

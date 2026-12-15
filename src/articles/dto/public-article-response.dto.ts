@@ -1,5 +1,8 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { ProtectContent } from '../../ai-analysis/entities/article-analysis.entity';
+import {
+  ContentClassification,
+  ProtectContent,
+} from '../../ai-analysis/entities/article-analysis.entity';
 
 export class PublicTaxonomyItemDto {
   @ApiProperty()
@@ -35,6 +38,8 @@ export class PublicArticleResponseDto {
   whyItMatters: string | null;
   @ApiPropertyOptional({ type: Object, nullable: true })
   protectContent: ProtectContent | null;
+  @ApiPropertyOptional({ enum: ContentClassification, nullable: true })
+  contentClassification: ContentClassification | null;
   @ApiProperty({ type: [PublicTaxonomyItemDto] })
   technologies: PublicTaxonomyItemDto[];
   @ApiProperty({ type: [PublicTaxonomyItemDto] })

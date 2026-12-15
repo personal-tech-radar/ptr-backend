@@ -186,13 +186,9 @@ describe('PublicFeedPreviewService', () => {
       await service.preview(dto);
 
       expect(qb.andWhere).toHaveBeenCalledWith('aa.invalidatedAt IS NULL');
-      expect(
-        qb.andWhere.mock.calls.some(([sql]: [string]) =>
-          sql.includes("a.\"contentExtractionConfig\"->>'method'") &&
-          sql.includes("COALESCE(a.\"contentExtractionConfig\"->>'method', '')") &&
-          sql.includes('COALESCE(length(a."rawContent"), 0) < 240'),
-        ),
-      ).toBe(true);
+      expect(qb.andWhere.mock.calls.some(([sql]: [string]) => String(sql).includes('240'))).toBe(
+        false,
+      );
     });
 
     it('filters candidates by selected article taxonomy links before scoring', async () => {

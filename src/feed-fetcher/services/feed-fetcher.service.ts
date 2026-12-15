@@ -1,8 +1,8 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { createHash } from 'crypto';
 import RssParser = require('rss-parser');
 import { LoggingService } from '../../common/logging/logging.service';
-import { ArticleStatus } from '../../articles/entities/article.entity';
+import { ArticleSkipReason, ArticleStatus } from '../../articles/entities/article.entity';
 import { getArticleSkipReason } from '../../articles/article-date-policy';
 import { ArticlesService } from '../../articles/services/articles.service';
 import { SourceType } from '../../sources/entities/source.entity';
@@ -23,7 +23,19 @@ type FeedItem = RssParser.Item & {
   summary?: string;
 };
 
-const MIN_SUBSTANTIVE_CONTENT_LENGTH = 400;
+export type FetchSourceResult =
+  | { outcome: 'skipped'; reason: 'source_missing'; sourceId: string }
+  | { outcome: 'completed'; sourceId: string; newCount: number };
+
+export interface TechnicalHistoryCleanupResult {
+  outcome: 'completed';
+  cutoff: Date;
+  removed: {
+    ingestionAttempts: number;
+    discoveryQuotaRecords: number;
+    discoveryRequests: number;
+  };
+}
 
 @Injectable()
 export class FeedFetcherService {
@@ -52,12 +64,21 @@ export class FeedFetcherService {
     private readonly contentExtractionService: ContentExtractionService,
   ) {}
 
-  async cleanupTechnicalHistory(): Promise<void> {
-    await this.sourcesService.cleanupTechnicalHistory();
+  async cleanupTechnicalHistory(): Promise<TechnicalHistoryCleanupResult> {
+    return this.sourcesService.cleanupTechnicalHistory();
   }
 
-  async fetchSource(sourceId: string): Promise<void> {
-    const source = await this.sourcesService.findOne(sourceId);
+  async fetchSource(sourceId: string): Promise<FetchSourceResult> {
+    let source: Awaited<ReturnType<SourcesService['findOne']>>;
+    try {
+      source = await this.sourcesService.findOne(sourceId);
+    } catch (error) {
+      if (error instanceof NotFoundException) {
+        this.logger.info('Source missing; ingestion job skipped', { sourceId });
+        return { outcome: 'skipped', reason: 'source_missing', sourceId };
+      }
+      throw error;
+    }
     if (
       source.type !== SourceType.RSS &&
       source.type !== SourceType.ATOM &&
@@ -70,9 +91,9 @@ export class FeedFetcherService {
     try {
       if (source.type === SourceType.WEB) {
         const count = await this.webSourceFetcherService.fetchSource(source, attempt.id);
-        if (count === null) return;
+        if (count === null) return { outcome: 'completed', sourceId, newCount: 0 };
         await this.sourcesService.recordIngestionSuccess(sourceId, attempt.id, count);
-        return;
+        return { outcome: 'completed', sourceId, newCount: count };
       }
 
       const feed = await this.parser.parseURL(source.url);
@@ -92,6 +113,7 @@ export class FeedFetcherService {
       await this.sourcesService.updateLastChecked(sourceId);
       await this.sourcesService.recordIngestionSuccess(sourceId, attempt.id, newCount);
       this.logger.info(`Finished fetching ${source.name}`, { newCount });
+      return { outcome: 'completed', sourceId, newCount };
     } catch (err) {
       this.logger.error(`Failed to fetch source ${source.name}`, err);
       await this.sourcesService.recordIngestionFailure(sourceId, attempt.id, err);
@@ -121,9 +143,13 @@ export class FeedFetcherService {
       | import('../../articles/entities/article.entity').ContentExtractionMethod
       | undefined;
 
-    // RSS descriptions are frequently only teasers. Enrich them from the canonical article
-    // page, but keep the feed payload intact when the page is unavailable or non-substantive.
-    if (url && this.needsCanonicalEnrichment(summaryFromFeed, rawContent)) {
+    const feedSkipReason = getArticleSkipReason(publishedAt);
+    // Fetch the canonical page once for new, potentially eligible items. RSS length is not a
+    // reliable indication of whether the canonical page contains the article body.
+    if (
+      !titleDuplicate &&
+      (!feedSkipReason || feedSkipReason === ArticleSkipReason.MISSING_PUBLICATION_DATE)
+    ) {
       try {
         const response = await this.httpService.request<string>({
           method: 'GET',
@@ -132,19 +158,19 @@ export class FeedFetcherService {
         });
         const extraction = this.contentExtractionService.extract(response.data, url);
         if (extraction.success && extraction.textContent) {
-          if (extraction.textContent.length > String(rawContent ?? '').length) {
-            rawContent = extraction.content ?? extraction.textContent;
-            summaryFromFeed = extraction.textContent.slice(0, 500);
-            contentExtractionMethod = toContentExtractionMethod(extraction.method!);
-          }
-          if (!publishedAt && hasTrustedPublicationDate(extraction)) {
-            publishedAt = parsePublicationDate(extraction.publishedAt);
-          }
+          rawContent = extraction.content ?? extraction.textContent;
+          summaryFromFeed = extraction.textContent.slice(0, 500);
+          contentExtractionMethod = toContentExtractionMethod(extraction.method!);
+        }
+        if (!publishedAt && hasTrustedPublicationDate(extraction)) {
+          publishedAt = parsePublicationDate(extraction.publishedAt);
         } else {
-          this.logger.info('Canonical RSS article rejected during enrichment', {
-            url,
-            reason: extraction.reason ?? 'unknown',
-          });
+          if (!extraction.success || !extraction.textContent) {
+            this.logger.info('Canonical RSS article rejected during enrichment', {
+              url,
+              reason: extraction.reason ?? 'unknown',
+            });
+          }
         }
       } catch (err) {
         this.logger.info('Canonical RSS article enrichment unavailable', {
@@ -184,11 +210,4 @@ export class FeedFetcherService {
     return true;
   }
 
-  private needsCanonicalEnrichment(summary: string | null, rawContent: string | null): boolean {
-    const length = Math.max(
-      summary?.replace(/<[^>]+>/g, ' ').trim().length ?? 0,
-      rawContent?.replace(/<[^>]+>/g, ' ').trim().length ?? 0,
-    );
-    return length < MIN_SUBSTANTIVE_CONTENT_LENGTH;
-  }
 }

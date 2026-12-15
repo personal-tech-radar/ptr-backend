@@ -10,8 +10,6 @@ import { ArticleListQueryDto } from '../dto/article-list-query.dto';
 import { PublicArticleResponseDto } from '../dto/public-article-response.dto';
 import { ArticleStatus } from '../entities/article.entity';
 
-const PUBLIC_CONTENT_MIN_QUALITY_SCORE = 50;
-
 @Injectable()
 export class PublicArticlesService {
   constructor(
@@ -50,9 +48,10 @@ export class PublicArticlesService {
       .innerJoinAndSelect('analysis.article', 'a')
       .innerJoinAndSelect('a.source', 'source')
       .where('analysis.fullAnalysisAt IS NOT NULL')
-      .andWhere('analysis.preScreenIsRelevant = true')
+      .andWhere(`analysis."contentClassification" <> 'rejected'`)
+      .andWhere('analysis.invalidatedAt IS NULL')
+      .andWhere('analysis.isEnglish IS NOT FALSE')
       .andWhere('a.status = :status', { status: ArticleStatus.ANALYZED })
-      .andWhere('analysis.qualityScore >= :quality', { quality: PUBLIC_CONTENT_MIN_QUALITY_SCORE })
       .andWhere('a.deletedAt IS NULL')
       .andWhere('source.deletedAt IS NULL');
   }
@@ -64,8 +63,15 @@ export class PublicArticlesService {
       where: { articleId: In(ids) },
       relations: ['technologyInterest'],
     });
+    const taxonomyByArticle = new Map<string, typeof taxonomy>();
+    for (const link of taxonomy) {
+      taxonomyByArticle.set(link.articleId, [
+        ...(taxonomyByArticle.get(link.articleId) ?? []),
+        link,
+      ]);
+    }
     return rows.map((analysis) => {
-      const articleTaxonomy = taxonomy.filter((link) => link.articleId === analysis.articleId);
+      const articleTaxonomy = taxonomyByArticle.get(analysis.articleId) ?? [];
       const mapTaxonomy = (kind: TechnologyInterestKind) =>
         articleTaxonomy
           .filter((link) => link.technologyInterest.kind === kind)
@@ -76,6 +82,7 @@ export class PublicArticlesService {
         title: article.title,
         displayHeadline: safeDisplayHeadline(analysis.displayHeadline, article.title),
         affectedTechnology: analysis.affectedTechnology,
+        contentClassification: analysis.contentClassification,
         originalUrl: article.url,
         publicRedirectUrl: `/go/articles/${article.id}`,
         source: { id: article.source.id, name: article.source.name, type: article.source.type },

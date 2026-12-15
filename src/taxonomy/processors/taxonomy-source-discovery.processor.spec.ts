@@ -150,8 +150,27 @@ describe('TaxonomySourceDiscoveryProcessor', () => {
     expect(proposalService.propose).toHaveBeenNthCalledWith(1, 'OpenTelemetry', 'technology');
     expect(proposalService.propose).toHaveBeenNthCalledWith(2, 'OpenTelemetry', 'technology', [
       { url: 'https://example.com/first', reason: 'not an editorial listing' },
-    ]);
+    ], { followUp: true });
     expect(candidateService.verifyAndPersist).toHaveBeenCalledTimes(2);
+  });
+
+  it('forces one follow-up when the first round has no editorial result and no rejections', async () => {
+    proposalService.propose
+      .mockResolvedValueOnce([
+        { name: 'Operational', url: 'https://example.com/release', expectedSourceType: 'web', role: 'operational' },
+      ])
+      .mockResolvedValueOnce([]);
+    candidateService.verifyAndPersist.mockResolvedValue({ role: 'operational', status: 'verified' });
+
+    await processor.process(thisJob(0));
+
+    expect(proposalService.propose).toHaveBeenNthCalledWith(
+      2,
+      'OpenTelemetry',
+      'technology',
+      [],
+      { followUp: true },
+    );
   });
 
   it('does not retry the proposal round after editorial coverage is verified', async () => {

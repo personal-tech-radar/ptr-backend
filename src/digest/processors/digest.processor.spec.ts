@@ -17,7 +17,11 @@ describe('DigestProcessor', () => {
     buildDailyDigest: jest.fn(),
     buildWeeklyDigest: jest.fn(),
   };
-  const mockDigestQueryService = { markSent: jest.fn(), markFailed: jest.fn() };
+  const mockDigestQueryService = {
+    findByIdWithItems: jest.fn(),
+    markSent: jest.fn(),
+    markFailed: jest.fn(),
+  };
   const mockUserQueryService = { findById: jest.fn() };
   const mockMailService = { sendDigest: jest.fn() };
 
@@ -69,6 +73,25 @@ describe('DigestProcessor', () => {
     expect(mockMailService.sendDigest).toHaveBeenCalledWith(digest, user.email);
   });
 
+  it('does not mail or mark sent when digest assembly persisted FAILED', async () => {
+    mockDigestBootstrapService.buildDailyDigest.mockResolvedValue({
+      id: 'digest-failed',
+      status: 'failed',
+      periodKey: 'daily:2026-12-15',
+      htmlBody: 'not publishable',
+    });
+
+    await expect(
+      processor.process({
+        name: 'send-personal-digest',
+        data: { userId: 'user-1', type: DigestType.DAILY },
+      } as any),
+    ).rejects.toThrow('Digest build failed for daily:daily:2026-12-15');
+
+    expect(mockMailService.sendDigest).not.toHaveBeenCalled();
+    expect(mockDigestQueryService.markSent).not.toHaveBeenCalled();
+  });
+
   it('sends nothing and marks nothing for a persisted skipped-empty digest', async () => {
     mockDigestBootstrapService.buildDailyDigest.mockResolvedValue({
       id: 'digest-empty',
@@ -96,6 +119,34 @@ describe('DigestProcessor', () => {
     ).rejects.toThrow('send failed');
 
     expect(mockDigestQueryService.markFailed).toHaveBeenCalledWith('digest-1');
+  });
+
+  it('retries a legitimate mail failure with the already assembled digest content', async () => {
+    const assembled = {
+      id: 'digest-1',
+      status: 'draft',
+      htmlBody: '<p>assembled</p>',
+      user: { email: user.email },
+    };
+    mockDigestBootstrapService.buildDailyDigest.mockResolvedValue(assembled);
+    mockMailService.sendDigest
+      .mockRejectedValueOnce(new Error('temporary mail failure'))
+      .mockResolvedValueOnce(undefined);
+    mockDigestQueryService.findByIdWithItems.mockResolvedValue(assembled);
+
+    await expect(
+      processor.process({
+        name: 'send-personal-digest',
+        data: { userId: 'user-1', type: DigestType.DAILY },
+      } as any),
+    ).rejects.toThrow('temporary mail failure');
+    expect(mockDigestQueryService.markFailed).toHaveBeenCalledWith('digest-1');
+
+    await processor.process({ name: 'resend-digest', data: { digestId: 'digest-1' } } as any);
+    expect(mockMailService.sendDigest).toHaveBeenNthCalledWith(1, assembled, user.email);
+    expect(mockMailService.sendDigest).toHaveBeenNthCalledWith(2, assembled, user.email);
+    expect(mockDigestQueryService.markSent).toHaveBeenCalledWith('digest-1', user.email);
+    expect(mockDigestBootstrapService.buildDailyDigest).toHaveBeenCalledTimes(1);
   });
 
   it('warns and does nothing for an unknown job name', async () => {

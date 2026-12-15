@@ -20,6 +20,13 @@ export enum ArticleMaterialType {
   REFERENCE = 'reference',
 }
 
+export enum ContentClassification {
+  DISCOVER = 'discover',
+  PROTECT = 'protect',
+  BOTH = 'both',
+  REJECTED = 'rejected',
+}
+
 export interface ProtectContent {
   summary: string;
   evidence: string[];
@@ -47,13 +54,7 @@ export class ArticleAnalysis {
   article: Article;
 
   @Column({ type: 'boolean', nullable: true })
-  preScreenIsRelevant: boolean | null;
-
-  @Column({ type: 'text', nullable: true })
-  preScreenReason: string | null;
-
-  @Column({ type: 'timestamp', nullable: true })
-  preScreenAt: Date | null;
+  isEnglish: boolean | null;
 
   @Column({ type: 'timestamp', nullable: true })
   fullAnalysisAt: Date | null;
@@ -95,12 +96,6 @@ export class ArticleAnalysis {
   @Column({ type: 'decimal', precision: 5, scale: 2, nullable: true })
   finalScore: number | null;
 
-  @Column({ default: false })
-  shouldIncludeInDailyDigest: boolean;
-
-  @Column({ default: false })
-  shouldIncludeInWeeklyDigest: boolean;
-
   @Column({ type: 'enum', enum: ArticleMaterialType, nullable: true })
   materialType: ArticleMaterialType | null;
 
@@ -108,10 +103,11 @@ export class ArticleAnalysis {
   urgencyScore: number | null;
 
   @Column({ type: 'boolean', default: false })
-  evergreen: boolean;
-
-  @Column({ type: 'boolean', default: false })
   breakingChanges: boolean;
+
+  // Global editorial classification; it is independent of any user's profile.
+  @Column({ type: 'enum', enum: ContentClassification, nullable: true })
+  contentClassification: ContentClassification | null;
 
   @Column({ type: 'jsonb', nullable: true })
   releaseData: Record<string, unknown> | null;

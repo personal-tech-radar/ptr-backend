@@ -33,8 +33,6 @@ import { DigestArchive } from './entities/digest-archive.entity';
 import { DigestArchiveController } from './controllers/digest-archive.controller';
 import { AdminDigestArchiveController } from './controllers/admin-digest-archive.controller';
 import { DigestArchiveService } from './services/digest-archive.service';
-import { UserArticleDirection } from './entities/user-article-direction.entity';
-import { ArticleDirectionBackfillService } from './services/article-direction-backfill.service';
 import { User } from '../users/entities/user.entity';
 import { AdminDigestDeliveryService } from './services/admin-digest-delivery.service';
 import { AdminDigestReplayService } from './services/admin-digest-replay.service';
@@ -55,7 +53,6 @@ import { AdminDigestReplayService } from './services/admin-digest-replay.service
       SourcePromotionEvidence,
       SourceTaxonomyObservation,
       DigestArchive,
-      UserArticleDirection,
       User,
     ]),
     MailModule,
@@ -79,7 +76,6 @@ import { AdminDigestReplayService } from './services/admin-digest-replay.service
     DigestBootstrapService,
     SourcePromotionService,
     DigestArchiveService,
-    ArticleDirectionBackfillService,
     AdminDigestDeliveryService,
     AdminDigestReplayService,
   ],

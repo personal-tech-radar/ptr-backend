@@ -14,7 +14,7 @@ versioned feed caches, and exporter-neutral internal counters.
   technology/interest catalog and the Discover/Protect digest directions.
 - `sources`: taxonomy proposals, deterministic feed/section verification,
   fetchable candidate sources, identity resolution, coverage, health, and administration.
-- `feed-fetcher` and `ai-analysis`: global ingestion, pre-analysis, and one-time full analysis.
+- `feed-fetcher` and `ai-analysis`: global ingestion and one global article enrichment.
   The Playwright queue is an isolated slow sub-step of this same logical pipeline.
 - `scoring`, `feed`, and `public-feed`: deterministic personalization and versioned Redis caches.
 - `scheduler`, `queue`, and `digest`: one five-minute orchestrator and separate ingestion,
@@ -124,29 +124,29 @@ exposed by any product API.
 
 ## Global analysis and personalization
 
-Every publication is stored globally. Pre-analysis accepts an English article when it matches at
-least one catalog technology or interest; a stream match is not required. A rejected pre-analysis
-is retained with `skipped` status. Full LLM analysis runs globally at most once and stores quality,
-taxonomy, primary direction metadata, short and long summaries, and release/security metadata.
-`shortSummary` is used in feeds and
-digests; `longSummary` is a grounded three-paragraph article-page explanation. Existing analyses
-were backfilled from their short summaries by migration.
+Every publication is stored globally. One enrichment request identifies language and content value,
+produces the global `contentClassification` (`discover`, `protect`, `both`, or `rejected`), and stores
+quality, taxonomy, summaries, and release/security metadata. Valid rejection is persisted as
+`rejected`; malformed/provider failures remain `failed`. There is no separate AI pre-screen,
+per-user classifier, or automatic historical re-enrichment. Completed results are reused unless
+explicitly invalidated. `shortSummary` serves feeds and digests; `longSummary` is a standalone
+article-page explanation, normally 250–450 English words with a 500-word ceiling and shorter text
+when the source is sparse.
 
 Article summaries remain global. Digest formation assigns each stored item one `discover` or `protect`
 direction; the assignment is persisted with the sent digest item. Protect requires source-grounded
 evidence tied to one exact technology selected by the user; interest-only or related-technology
-evidence is insufficient. Persisted source-verified evidence may be reused verbatim after checking the
-full stored article.
+evidence is insufficient. Protect explanations can faithfully paraphrase the article; selection uses the saved analysis
+without requiring quotations or matching its wording against the source.
 
 For enrichment, the model receives the current taxonomy catalog and article content where available.
-Signals resolve to existing canonical technology/interest entries or aliases, with bounded similarity
-used only to match near spellings. No new taxonomy entry is silently created by article analysis.
+Signals resolve to existing canonical technology/interest entries or exact aliases. No new taxonomy entry is silently created by article analysis.
 Valid publication dates are preserved; malformed or missing dates remain null and old or undated web
 articles are retained for audit but are not queued for analysis.
 
 The enrichment pipeline accepts only primarily English source articles. Non-English articles remain
-stored for audit and deduplication but are marked skipped during pre-analysis and are excluded from
-feeds and digests.
+stored for audit and deduplication, receive an explicit rejected enrichment result, and are excluded
+from feeds and digests.
 
 Personal feed, Daily digest, Weekly digest, and public preview use one deterministic scorer. Direction
 is resolved before ranking and capping:
@@ -254,10 +254,15 @@ periods begin at the previous successful weekly delivery and are capped at seven
 digests use those same maximum windows. A unique `(user, type, localPeriod)` identity makes
 generation idempotent. Delivery retries resend the stored digest and permanent action UUIDs.
 
-Daily selection classifies each publication for the user into Discover or Protect, with up to three
-articles in each section. Up to two suitable Candidate-source publications receive reserved
-opportunities without a score boost. Weekly uses the same Discover/Protect directions and retains
-each article's assigned direction. Empty results persist as `skipped_empty` and are not emailed.
+Daily selection sends every eligible publication to one personal batch request and selects up to
+the configured limit in each section. There is no arbitrary input-record or byte cap and no silent
+candidate dropping or summary truncation. The final Daily result permits at most two suitable
+Candidate-source publications per section; this does not restrict the input pool. Weekly has its
+own instruction, reads sent Daily history, and preserves each article's historical direction.
+The batch receives source eligibility, canonical taxonomy names, global classification, full saved
+summaries, Protect evidence/actions, publication time, separate profile interests/technologies,
+and the exact issue window. Assembly failures persist a terminal `failed` issue and cannot send an
+empty failure email or trigger another model request on same-period reuse.
 
 Daily email renders Discover and Protect sections plus a `/radar` View all link. Both email types
 render one description paragraph, tracked title/publication/Open links, and

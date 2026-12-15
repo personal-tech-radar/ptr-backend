@@ -41,10 +41,10 @@ interface StructureSnapshot {
 }
 
 interface AiStructureSuggestion {
-  method: WebDiscoveryMethod.CHEERIO | WebDiscoveryMethod.PLAYWRIGHT;
-  articleLinkSelector?: string;
-  entryUrls?: string[];
-  reasoning?: string;
+  method: WebDiscoveryMethod.CHEERIO | WebDiscoveryMethod.PLAYWRIGHT | null;
+  articleLinkSelector: string | null;
+  entryUrls: string[];
+  reasoning: string | null;
 }
 
 // Not exported — the nominal brand key for `ValidatedDiscoverySuggestion`. Since the symbol never
@@ -98,13 +98,13 @@ export class SourceStructureAiService implements OnModuleInit {
   }
 
   private loadInstructionTemplate(): void {
-    try {
-      const filePath = path.join(__dirname, '..', 'instructions', 'discover-source-structure.md');
-      this.instructionTemplate = readFileSync(filePath, 'utf8');
-    } catch (err) {
-      this.logger.error('Failed to load discover-source-structure.md', err);
-      this.instructionTemplate = '';
-    }
+    this.instructionTemplate = this.readRequiredPrompt('discover-source-structure.md');
+  }
+
+  private readRequiredPrompt(filename: string): string {
+    const prompt = readFileSync(path.join(__dirname, '..', 'instructions', filename), 'utf8');
+    if (!prompt.trim()) throw new Error(`Required AI prompt is missing or empty: ${filename}`);
+    return prompt;
   }
 
   async suggestAndValidate(
@@ -136,7 +136,17 @@ export class SourceStructureAiService implements OnModuleInit {
       return null;
     }
 
-    const revalidated = await this.revalidate(baseUrl, config, completion.suggestion);
+    if (completion.suggestion.method === null) {
+      this.logCompletion(completion.response, 'negative', completion.startedAt);
+      this.logger.info('AI structural fallback returned a valid negative result', { baseUrl });
+      return null;
+    }
+
+    const method = completion.suggestion.method;
+    const suggestion: AiStructureSuggestion & {
+      method: WebDiscoveryMethod.CHEERIO | WebDiscoveryMethod.PLAYWRIGHT;
+    } = { ...completion.suggestion, method };
+    const revalidated = await this.revalidate(baseUrl, config, suggestion);
     if (!revalidated) {
       this.logCompletion(completion.response, 'rejected', completion.startedAt);
       this.logger.warn('AI-suggested recipe failed deterministic re-validation, discarding', {
@@ -169,7 +179,9 @@ export class SourceStructureAiService implements OnModuleInit {
   private async revalidate(
     baseUrl: string,
     config: Partial<WebSourceConfig> | null | undefined,
-    suggestion: AiStructureSuggestion,
+    suggestion: AiStructureSuggestion & {
+      method: WebDiscoveryMethod.CHEERIO | WebDiscoveryMethod.PLAYWRIGHT;
+    },
   ): Promise<DiscoveryResult | null> {
     const candidateConfig: Partial<WebSourceConfig> = {
       ...config,
@@ -275,6 +287,9 @@ export class SourceStructureAiService implements OnModuleInit {
     let response: ChatCompletion | undefined;
     let parsed: unknown;
     try {
+      if (!this.instructionTemplate.trim()) {
+        throw new Error('Source structure instruction is missing or empty');
+      }
       response = (await this.openai.chat.completions.create({
         model: this.model,
         reasoning_effort: this.reasoningEffort,
@@ -294,27 +309,42 @@ export class SourceStructureAiService implements OnModuleInit {
     const record =
       typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, unknown>) : {};
 
+    const method =
+      record.method === 'playwright'
+        ? WebDiscoveryMethod.PLAYWRIGHT
+        : record.method === 'cheerio'
+          ? WebDiscoveryMethod.CHEERIO
+          : record.method === null
+            ? null
+            : undefined;
+    const isValidNegative =
+      method === null &&
+      record.articleLinkSelector === null &&
+      Array.isArray(record.entryUrls) &&
+      record.entryUrls.length === 0;
+    if (method === undefined || (method === null && !isValidNegative)) {
+      this.logCompletion(response, 'malformed', startedAt);
+      throw new Error('Source structure response has an unknown or missing method');
+    }
+
     return {
       response,
       startedAt,
       suggestion: {
-        method:
-          record.method === 'playwright'
-            ? WebDiscoveryMethod.PLAYWRIGHT
-            : WebDiscoveryMethod.CHEERIO,
+        method,
         articleLinkSelector:
-          typeof record.articleLinkSelector === 'string' ? record.articleLinkSelector : undefined,
+          typeof record.articleLinkSelector === 'string' ? record.articleLinkSelector : null,
         entryUrls: Array.isArray(record.entryUrls)
           ? record.entryUrls.filter((url: unknown): url is string => typeof url === 'string')
-          : undefined,
-        reasoning: typeof record.reasoning === 'string' ? record.reasoning : undefined,
+          : [],
+        reasoning: typeof record.reasoning === 'string' ? record.reasoning : null,
       },
     };
   }
 
   private logCompletion(
     response: ChatCompletion | undefined,
-    outcome: 'model' | 'rejected' | 'error',
+    outcome: 'model' | 'rejected' | 'negative' | 'malformed' | 'error',
     startedAt: number,
   ): void {
     this.logger.info('OpenAI source-structure completion', {

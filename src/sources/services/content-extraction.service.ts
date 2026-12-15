@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import * as cheerio from 'cheerio';
 import { JSDOM } from 'jsdom';
 import { Readability } from '@mozilla/readability';
+import type { AnyNode, Element } from 'domhandler';
 import { LoggingService } from '../../common/logging/logging.service';
 import { WebExtractionMethod } from '../entities/web-source-config.entity';
 import { ContentExtractionMethod } from '../../articles/entities/article.entity';
@@ -41,7 +42,7 @@ export interface ExtractionResult {
   // Left unparsed here — the caller decides how to parse and what to fall back to.
   publishedAt?: string | null;
   /** Provenance of publishedAt; body extraction method is not date provenance. */
-  publicationDateSource?: 'json_ld' | 'opengraph' | 'frontmatter' | 'visible' | null;
+  publicationDateSource?: 'json_ld' | 'opengraph' | 'microdata' | 'frontmatter' | 'visible' | null;
   /** Only true for the source-scoped primary article date. */
   publicationDateTrusted?: boolean;
   reason?: string;
@@ -50,6 +51,7 @@ export interface ExtractionResult {
 export function hasTrustedPublicationDate(result: Pick<ExtractionResult, 'publicationDateSource' | 'publicationDateTrusted'>): boolean {
   return result.publicationDateSource === 'json_ld' ||
     result.publicationDateSource === 'opengraph' ||
+    result.publicationDateSource === 'microdata' ||
     ((result.publicationDateSource === 'visible' || result.publicationDateSource === 'frontmatter') && result.publicationDateTrusted === true);
 }
 
@@ -92,6 +94,7 @@ export class ContentExtractionService {
     const viaReadability = this.extractViaReadability(html, url);
     if (viaReadability.success) return {
       ...viaReadability,
+      ...this.preferPrimaryContent(html, viaReadability),
       publishedAt: metadata.publishedAt,
       publicationDateSource: metadata.publicationDateSource,
       publicationDateTrusted: metadata.publicationDateTrusted,
@@ -115,6 +118,8 @@ export class ContentExtractionService {
       content: null,
       textContent: null,
       publishedAt: metadata.publishedAt,
+      publicationDateSource: metadata.publicationDateSource,
+      publicationDateTrusted: metadata.publicationDateTrusted,
       reason: 'No article signal or extraction method produced usable content',
     };
   }
@@ -143,7 +148,9 @@ export class ContentExtractionService {
         const article = this.findCanonicalArticleNode(parsed, url);
         if (article) {
           publishedAt = this.asString(article.datePublished);
-          if (publishedAt) return { publishedAt, publicationDateSource: 'json_ld' };
+          if (publishedAt && this.isValidPublicationDate(publishedAt)) {
+            return { publishedAt, publicationDateSource: 'json_ld' };
+          }
         }
       }
     } catch (err) {
@@ -153,7 +160,14 @@ export class ContentExtractionService {
     try {
       const $ = cheerio.load(html);
       const openGraphDate = $('meta[property="article:published_time"]').attr('content')?.trim();
-      if (openGraphDate) return { publishedAt: openGraphDate, publicationDateSource: 'opengraph' };
+      if (openGraphDate && this.isValidPublicationDate(openGraphDate)) {
+        return { publishedAt: openGraphDate, publicationDateSource: 'opengraph' };
+      }
+
+      const microdataDate = this.extractPrimaryMicrodataDate($, url);
+      if (microdataDate) {
+        return { publishedAt: microdataDate, publicationDateSource: 'microdata' };
+      }
 
       const nodeFrontmatterDate = this.extractNodeFrontmatterDate(html, url);
       if (nodeFrontmatterDate) return {
@@ -173,6 +187,33 @@ export class ContentExtractionService {
     }
 
     return { publishedAt, publicationDateSource: null };
+  }
+
+  private extractPrimaryMicrodataDate($: cheerio.CheerioAPI, pageUrl: string): string | null {
+    const headDate = $('head meta[itemprop="datePublished"]').first().attr('content')?.trim();
+    if (headDate && this.isValidPublicationDate(headDate)) return headDate;
+
+    const normalizedPageUrl = this.normalizeCanonicalUrl(pageUrl);
+    let primaryDate: string | null = null;
+    $('article').each((_, element) => {
+      if (primaryDate) return;
+      const article = $(element);
+      const itemType = article.attr('itemtype') ?? '';
+      const mainEntityUrl = article.find('> meta[itemprop="mainEntityOfPage"]').first().attr('content');
+      if (
+        !/article/iu.test(itemType) ||
+        !mainEntityUrl ||
+        this.normalizeCanonicalUrl(mainEntityUrl, pageUrl) !== normalizedPageUrl
+      ) return;
+
+      const value = article.find('> meta[itemprop="datePublished"]').first().attr('content')?.trim();
+      if (value && this.isValidPublicationDate(value)) primaryDate = value;
+    });
+    return primaryDate;
+  }
+
+  private isValidPublicationDate(value: string): boolean {
+    return !Number.isNaN(Date.parse(value));
   }
 
   private extractNodeFrontmatterDate(html: string, url: string): string | null {
@@ -323,8 +364,6 @@ export class ContentExtractionService {
 
   private extractViaReadability(html: string, url: string): ExtractionResult {
     try {
-      if (!this.hasArticleSignals(html, url)) return this.empty('readability');
-
       const dom = new JSDOM(html, { url });
       const parsed = new Readability(dom.window.document).parse();
 
@@ -397,6 +436,7 @@ export class ContentExtractionService {
   }
 
   private extractVisiblePublicationDate($: cheerio.CheerioAPI, url: string): { value: string; trusted: boolean } | null {
+    const primaryRoot = this.findPrimaryScope($);
     const selectors: Array<{ selector: string; trusted: boolean }> = [];
     try {
       const hostname = new URL(url).hostname;
@@ -431,8 +471,20 @@ export class ContentExtractionService {
     } catch {
       // URL policy validation already handles malformed URLs; no source-specific fallback here.
     }
+    const labeledDate = this.extractLabeledPublicationDate($, primaryRoot ?? undefined);
+    if (labeledDate) return { value: labeledDate, trusted: true };
     for (const { selector, trusted } of selectors) {
-      const element = $(selector).first();
+      const element = $(selector)
+        .filter((_, candidate) => {
+          if (!primaryRoot) return false;
+          let current: AnyNode | null = candidate;
+          while (current) {
+            if (current === primaryRoot) return true;
+            current = current.parent ?? null;
+          }
+          return false;
+        })
+        .first();
       const value = element.attr('datetime') ?? element.attr('content') ?? element.text().trim();
       if (value && !Number.isNaN(Date.parse(value))) {
         return { value, trusted };
@@ -441,27 +493,95 @@ export class ContentExtractionService {
     return null;
   }
 
-  private hasArticleSignals(html: string, url: string): boolean {
-    const $ = cheerio.load(html);
-    if ($('article').length > 0) return true;
-    if ($('meta[property="og:type"]').attr('content')?.trim().toLowerCase() === 'article') {
-      return true;
-    }
-    if (
-      $(
-        'time[datetime], meta[property="article:published_time"], meta[name="date"], meta[name="pubdate"], meta[itemprop="datePublished"]',
-      ).length > 0
-    ) {
-      return true;
-    }
-
-    try {
-      const path = new URL(url).pathname.toLowerCase();
-      return /\/(blog|blogs|news|article|articles|post|posts|insight|insights|journal|story|stories|learn|guide|guides|docs|documentation|release|releases|changelog)(\/|$)/.test(
-        path,
-      );
-    } catch {
-      return false;
-    }
+  private extractLabeledPublicationDate($: cheerio.CheerioAPI, root?: Element): string | null {
+    if (!root) return null;
+    const scope = $(root);
+    let value: string | null = null;
+    scope.find('time[datetime], relative-time[datetime], [itemprop="datePublished"]').each(
+      (_, element) => {
+        if (value) return;
+        const item = $(element);
+        const context = item.parent().text().replace(/\s+/gu, ' ').trim().toLowerCase();
+        if (!/\bpublished\b/u.test(context) || /\b(disclosed|updated|modified)\b/u.test(context)) return;
+        const candidate = item.attr('datetime') ?? item.attr('content') ?? item.text().trim();
+        if (candidate && this.isValidPublicationDate(candidate)) value = candidate;
+      },
+    );
+    if (value) return value;
+    scope.find('li, dl > div, [role="listitem"]').each((_, element) => {
+      if (value) return;
+      const item = $(element);
+      const label = item
+        .find('dt, label, span, [class*="label"], [data-testid*="label"]')
+        .first()
+        .text()
+        .replace(/\s+/gu, ' ')
+        .trim()
+        .toLowerCase();
+      if (!/^(published|publication date|date published|published date)$/u.test(label)) return;
+      const candidate = item
+        .find('time, dd, strong, [itemprop="datePublished"]')
+        .first()
+        .text()
+        .replace(/\s+/gu, ' ')
+        .trim();
+      if (candidate && this.isValidPublicationDate(candidate)) value = candidate;
+    });
+    return value;
   }
+
+  private preferPrimaryContent(
+    html: string,
+    fallback: ExtractionResult,
+  ): Pick<ExtractionResult, 'title' | 'content' | 'textContent'> {
+    const primary = this.extractPrimaryContent(html, fallback.title);
+    return primary ?? {
+      title: fallback.title,
+      content: fallback.content,
+      textContent: fallback.textContent,
+    };
+  }
+
+  private extractPrimaryContent(
+    html: string,
+    fallbackTitle: string | null,
+  ): Pick<ExtractionResult, 'title' | 'content' | 'textContent'> | null {
+    const $ = cheerio.load(html);
+    $('script, style, noscript, template, nav').remove();
+    const element = this.findPrimaryScope($);
+    if (!element) return null;
+    const node = $(element);
+    const textContent = node.text().replace(/\s+/gu, ' ').trim();
+    if (!this.hasReadablePrimaryBody(node, $)) return null;
+    const heading = node.find('h1').first();
+    return {
+      title: heading.text().replace(/\s+/gu, ' ').trim() || fallbackTitle,
+      content: node.html(),
+      textContent,
+    };
+  }
+
+  private findPrimaryScope($: cheerio.CheerioAPI): Element | null {
+    const declared = $('main, article, [role="main"], [itemprop="articleBody"]').toArray();
+    const declaredPrimary = declared.find((element) => this.hasReadablePrimaryBody($(element), $));
+    if (declaredPrimary ?? declared[0]) return declaredPrimary ?? declared[0];
+
+    const heading = $('h1').first();
+    for (const parent of heading.parents().toArray()) {
+      const node = $(parent);
+      if (this.hasReadablePrimaryBody(node, $)) return parent;
+    }
+    return null;
+  }
+
+  private hasReadablePrimaryBody(node: cheerio.Cheerio<Element>, $: cheerio.CheerioAPI): boolean {
+    const heading = node.find('h1').first().text().replace(/\s+/gu, ' ').trim();
+    const body = node
+      .find('p, [itemprop="articleBody"], section')
+      .toArray()
+      .map((element) => $(element).text().replace(/\s+/gu, ' ').trim())
+      .find((text) => text && text !== heading);
+    return Boolean(body);
+  }
+
 }
