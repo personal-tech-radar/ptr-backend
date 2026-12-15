@@ -3,40 +3,146 @@ import { SourceRole, SourceType } from '../entities/source.entity';
 import { readFileSync } from 'fs';
 import * as path from 'path';
 
-describe('TaxonomySourceProposalService', () => {
-  it('keeps the source prompt focused on known publications and broad or specialist coverage', () => {
-    const prompt = readFileSync(
-      path.join(__dirname, '..', 'instructions', 'propose-taxonomy-sources.md'),
-      'utf8',
-    );
+jest.mock('fs', () => {
+  const actual = jest.requireActual('fs');
+  return { ...actual, readFileSync: jest.fn(actual.readFileSync) };
+});
 
-    expect(prompt).toContain('never invent a path');
-    expect(prompt).toContain('broad technical blogs');
-    expect(prompt).toContain('at most five objects');
-    expect(prompt).toContain('breadth must be "broad" or');
-    expect(prompt).toContain('"specialist", role must be "editorial" only');
-    expect(prompt).toContain('not a requirement that every article');
-    expect(prompt).toContain('role must be "editorial" only');
-    expect(prompt).toContain('do not propose security-section URLs');
-    expect(prompt).toContain('vulnerability or');
-    expect(prompt).toContain('advisory publications');
-    expect(prompt).toContain('release feeds');
-    expect(prompt).not.toContain('specialist security or IT technology journalism');
+describe('TaxonomySourceProposalService', () => {
+  it('fails construction when a required taxonomy instruction is empty', () => {
+    const readFileSync = (jest.requireMock('fs') as { readFileSync: jest.Mock }).readFileSync;
+    readFileSync.mockReturnValue('');
+
+    expect(() => new TaxonomySourceProposalService()).toThrow(
+      'Required AI prompt is missing or empty: propose-taxonomy-sources.md',
+    );
+    readFileSync.mockImplementation(jest.requireActual('fs').readFileSync);
   });
 
-  it('keeps technology discovery roles split between operational advisories and specialist journalism', () => {
-    const prompt = readFileSync(
-      path.join(__dirname, '..', 'instructions', 'propose-technology-sources.md'),
-      'utf8',
-    );
+  it('fails construction when a required taxonomy instruction is missing', () => {
+    const readFileSync = (jest.requireMock('fs') as { readFileSync: jest.Mock }).readFileSync;
+    readFileSync.mockImplementation(() => {
+      throw new Error('ENOENT');
+    });
 
-    expect(prompt).toContain('independent vulnerability-specialist journalism and blogs');
-    expect(prompt).toContain('role specialist');
-    expect(prompt).toContain('dual-use');
-    expect(prompt).toContain('Official security advisories');
-    expect(prompt).toContain('role operational and are Protect-only');
-    expect(prompt).toContain('GitHub Releases feeds');
-    expect(prompt).toContain('must never be treated as Discover content');
+    expect(() => new TaxonomySourceProposalService()).toThrow('ENOENT');
+    readFileSync.mockImplementation(jest.requireActual('fs').readFileSync);
+  });
+
+  function instruction(name: string): string {
+    return readFileSync(path.join(__dirname, '..', 'instructions', name), 'utf8');
+  }
+
+  function renderRequest(name: string, kind: string, taxonomyName: string, rejected = ''): string {
+    return instruction(name)
+      .replace('{{KIND}}', kind)
+      .replace('{{NAME}}', taxonomyName)
+      .replace('{{REJECTED_PROPOSALS}}', rejected);
+  }
+
+  function initializedService(create: jest.Mock): TaxonomySourceProposalService {
+    const service = new TaxonomySourceProposalService();
+    const previousKey = process.env.OPENAI_API_KEY;
+    process.env.OPENAI_API_KEY = 'test-key-for-prompt-wiring';
+    try {
+      service.onModuleInit();
+    } finally {
+      if (previousKey === undefined) delete process.env.OPENAI_API_KEY;
+      else process.env.OPENAI_API_KEY = previousKey;
+    }
+    Object.defineProperty(service, 'openai', { value: { chat: { completions: { create } } } });
+    return service;
+  }
+
+  it('renders the complete technology instruction as the standalone initial request', async () => {
+    const create = jest.fn().mockResolvedValue({
+      choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ candidates: [] }) } }],
+    });
+    const service = initializedService(create);
+
+    await service.propose('Kubernetes', 'technology');
+
+    const request = create.mock.calls[0][0];
+    expect(request.messages).toEqual([
+      {
+        role: 'system',
+        content: instruction('propose-technology-sources.md').replace('{{NAME}}', 'Kubernetes'),
+      },
+    ]);
+    expect(request.messages[0].content).not.toContain('propose-sources-initial-request');
+  });
+
+  it('renders the complete interest instruction as the standalone initial request', async () => {
+    const create = jest.fn().mockResolvedValue({
+      choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ candidates: [] }) } }],
+    });
+    const service = initializedService(create);
+
+    await service.propose('Platform Engineering', 'interest');
+
+    expect(create.mock.calls[0][0].messages).toEqual([
+      {
+        role: 'system',
+        content: instruction('propose-taxonomy-sources.md').replace(
+          '{{NAME}}',
+          'Platform Engineering',
+        ),
+      },
+    ]);
+  });
+
+  it('loads the retry request and passes rejected URLs and reasons only in that round', async () => {
+    const create = jest.fn().mockResolvedValue({
+      choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ candidates: [] }) } }],
+    });
+    const service = initializedService(create);
+
+    await service.propose('Kubernetes', 'technology', [
+      { url: 'https://example.com/blog', reason: 'homepage is not a publication' },
+    ]);
+
+    const request = create.mock.calls[0][0];
+    const rejected = '- https://example.com/blog: homepage is not a publication';
+    expect(request.messages[0]).toEqual({
+      role: 'system',
+      content: instruction('propose-technology-sources.md').replace('{{NAME}}', 'Kubernetes'),
+    });
+    expect(request.messages[1]).toEqual({
+      role: 'user',
+      content: renderRequest(
+        'propose-sources-retry-request.md',
+        'technology',
+        'Kubernetes',
+        rejected,
+      ),
+    });
+    expect(request.messages[1].content).toContain('https://example.com/blog');
+    expect(request.messages[1].content).toContain('homepage is not a publication');
+  });
+
+  it('keeps the interest system prompt schema and fixed editorial role contract', () => {
+    const prompt = instruction('propose-taxonomy-sources.md');
+
+    expect(prompt).toContain('| `name` |');
+    expect(prompt).toContain('| `url` |');
+    expect(prompt).toContain('| `expectedSourceType` |');
+    expect(prompt).toContain('| `reason` |');
+    expect(prompt).toContain('| `breadth` |');
+    expect(prompt).toContain('| `role` | `editorial`. |');
+  });
+
+  it('keeps the technology system prompt schema and all three source roles', () => {
+    const prompt = instruction('propose-technology-sources.md');
+
+    expect(prompt).toContain('| `name` |');
+    expect(prompt).toContain('| `url` |');
+    expect(prompt).toContain('| `expectedSourceType` |');
+    expect(prompt).toContain('| `reason` |');
+    expect(prompt).toContain('| `breadth` |');
+    expect(prompt).toContain('| `role` |');
+    expect(prompt).toContain('Role: `operational`.');
+    expect(prompt).toContain('Role: `specialist`.');
+    expect(prompt).toContain('Role: `editorial`.');
   });
 
   it('preserves the specialist role for dual-use vulnerability publications', async () => {
@@ -86,6 +192,19 @@ describe('TaxonomySourceProposalService', () => {
 
     expect(create.mock.calls[0][0].messages[1].content).toContain(
       'https://example.com/blog: homepage is not a publication',
+    );
+  });
+
+  it('uses the retry instruction for an explicit empty-rejection follow-up', async () => {
+    const service = initializedService(jest.fn().mockResolvedValue({
+      choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ candidates: [] }) } }],
+    }));
+    const create = (service as any).openai.chat.completions.create as jest.Mock;
+
+    await service.propose('OpenTelemetry', 'technology', [], { followUp: true });
+
+    expect(create.mock.calls[0][0].messages[1].content).toBe(
+      renderRequest('propose-sources-retry-request.md', 'technology', 'OpenTelemetry'),
     );
   });
 

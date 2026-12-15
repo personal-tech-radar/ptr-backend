@@ -70,8 +70,18 @@ export class DigestProcessor extends WorkerHost {
       this.logger.info('No candidates found, personal digest skipped', { userId, type });
       return;
     }
+    if (this.isBuildFailedDigest(digest)) {
+      throw new Error(`Digest build failed for ${type}:${digest.periodKey}`);
+    }
 
     await this.trySend(digest, user.email);
+  }
+
+  private isBuildFailedDigest(digest: Digest): boolean {
+    return (
+      digest.status === DigestStatus.FAILED &&
+      (!digest.htmlBody || !digest.textBody || Boolean(digest.buildDebug?.error))
+    );
   }
 
   private async trySend(digest: Digest, to: string): Promise<void> {
@@ -93,6 +103,9 @@ export class DigestProcessor extends WorkerHost {
   private async handleResend(digestId: string): Promise<void> {
     const digest = await this.digestQueryService.findByIdWithItems(digestId);
     if (digest.status === DigestStatus.SKIPPED_EMPTY) return;
+    if (this.isBuildFailedDigest(digest)) {
+      throw new Error(`Digest build failed for ${digest.id}`);
+    }
     const recipient =
       digest.deliveryMode === DigestDeliveryMode.ADMIN_PREVIEW
         ? digest.actualRecipientEmail

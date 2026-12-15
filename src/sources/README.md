@@ -18,9 +18,10 @@ and the isolated Playwright fallback.
 ## Candidate lifecycle
 
 A submitted candidate is `pending` while queued. Deterministic verification makes it `verified` or
-`rejected`. Taxonomy proposals are verified before candidate persistence, so homepages, individual
-articles, unreachable feeds/listings, and listings without a reachable article link are not stored as
-candidates. A verified candidate owns or reuses a normal `Source` in `candidate` status. RSS/Atom
+`rejected`. Taxonomy proposals are verified before candidate persistence, so unreachable
+feeds/listings and listings without a reachable publication link are not stored as candidates. URL
+shape and content-extraction heuristics do not veto a source after discovery has supplied reachable
+same-host links. A verified candidate owns or reuses a normal `Source` in `candidate` status. RSS/Atom
 candidates store the reachable RSS/Atom feed URL; web candidates store the validated section URL and replayable
 discovery recipe.
 
@@ -40,6 +41,11 @@ coverage records the originating taxonomy and origin without requiring a retired
 Existing equivalent sources are reused and receive only the missing taxonomy relationship.
 
 ## Limits, retries, and idempotency
+
+Source proposal and article analysis are separate AI workflows. Proposal transport is bounded to a
+worst-case 18 requests; the optional structural fallback is bounded to 30 requests per day and is
+disabled by default. These source budgets are not part of the article/digest A + U example. Source
+role and eligible directions remain deterministic inputs to feed and digest selection.
 
 Selection has no five-item product cap. A database-backed rolling 24-hour quota atomically reserves
 at most ten combined new-taxonomy/source-submission discovery operations.
@@ -74,5 +80,24 @@ security/advisory or vulnerability listings. These remain ordinary RSS/Atom/web 
 boundary, but are persisted with `role: operational` and `eligibleDirections: ["protect"]`; specialist
 vulnerability publications use `role: specialist`, remain eligible for both directions, and carry a
 Protect preference. Editorial
-sources default to both Discover and Protect. Direct article URLs and legal/policy destinations remain
-rejected.
+sources default to both Discover and Protect. Legal/policy destinations remain rejected; an
+article-shaped submitted URL is not rejected by URL shape or content extraction when discovery
+supplies reachable same-host publication links.
+
+## Verification without URL-shape vetoes
+
+Candidate verification does not classify the entry page by URL depth, slug words, or readable text. After discovery it checks reachable same-publication links; content classification belongs to global enrichment. Links observed in the submitted listing or its feed may use unrelated URL paths.
+
+When initial discovery returns a sitemap, verification makes one direct Cheerio pass over the submitted listing for every origin and taxonomy kind. A successful direct result replaces the sitemap result so unrelated site-wide URLs cannot stand in for the chosen section. This adds the existing robots/page pass (normally two logical GETs), followed by at most five existing link probes; it adds no model request or recurring process. With current retries, this pass plus the five probes has a conservative maximum of 25 transport attempts, excluding the earlier discovery/probe work. Sitemap-only results retain conservative ownership checks when direct evidence is unavailable.
+
+Ingestion has no automatic host-specific Honeycomb/Strapi path blacklist. Discovered URLs proceed through the same host/configured-path checks, fetch, deduplication, extraction and publication-date handling.
+
+Content extraction attempts Readability without a preliminary blog-path/article-markup veto. Generic primary-content preservation retains publication headings, headers, package/version details and fixes when the statistical reader would omit them. Explicit publication-date labels are read only from primary content; footer/related dates are excluded. Existing old/missing/future publication-date skips remain separate from content classification.
+
+## Working model instructions
+
+Initial interest discovery uses only `instructions/propose-taxonomy-sources.md`; initial technology discovery uses only `instructions/propose-technology-sources.md`. Each complete Markdown instruction contains the topic placeholder and becomes one rendered message. There is no shared initial-request instruction.
+
+When the first round verifies no editorial source, the processor explicitly requests one editorial follow-up, even when the rejected-URL list is empty. The accepted retry Markdown remains separate and unchanged; both the main topic and retry placeholders are rendered. At most two logical proposal calls occur in one job execution.
+
+The optional source-structure fallback is universal across editorial articles, advisories, incidents and releases. A valid `method: null`, `articleLinkSelector: null`, `entryUrls: []` response is a terminal negative, not a Cheerio recipe. Missing/unknown methods are malformed. Neither outcome saves a recipe or triggers repair AI. A positive strategy still requires deterministic verification before persistence. Empty instructions cannot reach the provider.

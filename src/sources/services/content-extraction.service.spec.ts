@@ -14,6 +14,7 @@ import { JSDOM } from 'jsdom';
 import { Readability } from '@mozilla/readability';
 import {
   ContentExtractionService,
+  hasTrustedPublicationDate,
   toContentExtractionMethod,
   toWebExtractionMethod,
 } from './content-extraction.service';
@@ -33,6 +34,21 @@ describe('ContentExtractionService', () => {
   });
 
   describe('extract', () => {
+    it('preserves trusted metadata provenance when body extraction fails', () => {
+      const html = `
+        <article itemtype="https://schema.org/Article">
+          <meta itemprop="mainEntityOfPage" content="/post">
+          <meta itemprop="datePublished" content="2026-06-27T08:30:00Z">
+        </article>`;
+
+      const result = service.extract(html, 'https://example.com/post');
+
+      expect(result.success).toBe(false);
+      expect(result.publishedAt).toBe('2026-06-27T08:30:00Z');
+      expect(result.publicationDateSource).toBe('microdata');
+      expect(hasTrustedPublicationDate(result)).toBe(true);
+    });
+
     it('succeeds via JSON-LD when an Article/BlogPosting node is present', () => {
       const html = `
         <html><head>
@@ -160,6 +176,61 @@ describe('ContentExtractionService', () => {
 
       expect(result.success).toBe(true);
       expect(result.publishedAt).toBe('2026-06-21T08:30:00Z');
+    });
+
+    it('surfaces a valid head-level datePublished microdata value as trusted structured metadata', () => {
+      MockedReadability.mockImplementation(() => ({
+        parse: () => ({ title: 'Readability title', content: '<p>body</p>', textContent: 'Substantive body' }),
+      }));
+      const html = '<head><meta itemprop="datePublished" content="2026-06-22T08:30:00Z"></head>';
+
+      const result = service.extract(html, 'https://example.com/post');
+
+      expect(result.publishedAt).toBe('2026-06-22T08:30:00Z');
+      expect(result.publicationDateSource).toBe('microdata');
+      expect(result.publicationDateTrusted).toBeUndefined();
+    });
+
+    it('accepts primary article microdata outside head without accepting related cards', () => {
+      MockedReadability.mockImplementation(() => ({
+        parse: () => ({ title: 'Readability title', content: '<p>body</p>', textContent: 'Substantive body' }),
+      }));
+      const html = `
+        <aside><article itemtype="https://schema.org/Article">
+          <meta itemprop="mainEntityOfPage" content="/other">
+          <meta itemprop="datePublished" content="2026-01-01T00:00:00Z">
+        </article></aside>
+        <article itemtype="https://schema.org/Article">
+          <meta itemprop="mainEntityOfPage" content="/post">
+          <meta itemprop="datePublished" content="2026-06-23T08:30:00Z">
+        </article>
+        <aside><article itemtype="https://schema.org/Article">
+          <meta itemprop="datePublished" content="2026-01-01T00:00:00Z">
+        </article></aside>`;
+
+      expect(service.extract(html, 'https://example.com/post').publishedAt).toBe('2026-06-23T08:30:00Z');
+    });
+
+    it('ignores invalid and related-card-only microdata dates', () => {
+      const invalid = '<article itemtype="https://schema.org/Article"><meta itemprop="mainEntityOfPage" content="/post"><meta itemprop="datePublished" content="not-a-date"></article>';
+      expect(service.extract(invalid, 'https://example.com/post').publishedAt).toBeNull();
+
+      const related = '<aside><article itemtype="https://schema.org/Article"><meta itemprop="datePublished" content="2026-01-01"></article></aside>';
+      expect(service.extract(related, 'https://example.com/post').publishedAt).toBeNull();
+    });
+
+    it('preserves valid JSON-LD and OpenGraph precedence over microdata', () => {
+      const html = `
+        <head>
+          <meta property="article:published_time" content="2026-06-24T08:30:00Z">
+          <meta itemprop="datePublished" content="2026-06-25T08:30:00Z">
+        </head>
+        <article itemtype="https://schema.org/Article">
+          <meta itemprop="mainEntityOfPage" content="/post">
+          <meta itemprop="datePublished" content="2026-06-26T08:30:00Z">
+        </article>`;
+
+      expect(service.extract(html, 'https://example.com/post').publishedAt).toBe('2026-06-24T08:30:00Z');
     });
 
     it('ignores a related-article time before the publication time in the article header', () => {
@@ -296,6 +367,105 @@ describe('ContentExtractionService', () => {
       expect(result.title).toBe('Readability Title');
       expect(result.textContent).toBe('Full text content extracted by Readability.');
       expect(MockedJSDOM).toHaveBeenCalledWith(html, { url: 'https://example.com/article' });
+    });
+
+    it('runs Readability for an advisory URL without URL or metadata article signals', () => {
+      MockedReadability.mockImplementation(() => ({
+        parse: () => ({
+          title: 'Advisory title',
+          content: '<p>Advisory body</p>',
+          textContent: 'Advisory body extracted from the page.',
+        }),
+      }));
+
+      const html = '<html><head><title>Advisory title</title></head><body><div>body</div></body></html>';
+      const result = service.extract(html, 'https://example.com/security/advisories/GHSA-example');
+
+      expect(result.success).toBe(true);
+      expect(result.method).toBe('readability');
+      expect(result.textContent).toBe('Advisory body extracted from the page.');
+      expect(MockedReadability).toHaveBeenCalled();
+    });
+
+    it('prefers generic primary content when Readability returns a shorter page primer', () => {
+      MockedReadability.mockImplementation(() => ({
+        parse: () => ({
+          title: 'Generic primer',
+          content: '<p>Primer</p>',
+          textContent: 'Generic primer text that is otherwise substantive and misleading.',
+        }),
+      }));
+
+      const html = `<main><header><h1>Cross-site Scripting Affecting @angular/core</h1>
+        <aside>Severity moderate and affected versions metadata.</aside></header>
+        <p>Affected versions are vulnerable to XSS.</p>
+        <p>Upgrade @angular/core to version 20.3.28 or higher.</p>
+        <p>${'Detailed primary vulnerability explanation. '.repeat(20)}</p></main>`;
+      const result = service.extract(html, 'https://example.com/vuln/SNYK-example');
+
+      expect(result.success).toBe(true);
+      expect(result.title).toBe('Cross-site Scripting Affecting @angular/core');
+      expect(result.textContent).toContain('@angular/core');
+      expect(result.textContent).toContain('20.3.28');
+      expect(result.textContent).toContain('Severity moderate');
+      expect(result.textContent).not.toBe('Generic primer text that is otherwise substantive and misleading.');
+    });
+
+    it('extracts an explicitly labelled published date without using disclosed or updated dates', () => {
+      MockedReadability.mockImplementation(() => ({
+        parse: () => ({ title: 'Primary', content: '<p>body</p>', textContent: 'A substantive body with enough words to pass.' }),
+      }));
+      const html = `<main><h1>Primary</h1><p>${'body '.repeat(30)}</p>
+        <ul><li><span>published</span><strong>14 Sept 2026</strong></li>
+        <li><span>disclosed</span><strong>10 Sept 2026</strong></li></ul></main>`;
+
+      const result = service.extract(html, 'https://example.com/vuln/primary');
+
+      expect(result.publishedAt).toBe('14 Sept 2026');
+      expect(result.publicationDateSource).toBe('visible');
+      expect(result.publicationDateTrusted).toBe(true);
+    });
+
+    it('keeps publication date selection inside primary content', () => {
+      MockedReadability.mockImplementation(() => ({
+        parse: () => ({ title: 'Primary', content: '<p>body</p>', textContent: 'A substantive body with enough words to pass.' }),
+      }));
+      const html = `<main><h1>Primary</h1><p>${'body '.repeat(30)}</p>
+        <ul><li><span>published</span><strong>14 Sept 2026</strong></li>
+        <li><span>disclosed</span><strong>10 Sept 2026</strong></li>
+        <li><span>updated</span><strong>15 Sept 2026</strong></li></ul></main>
+        <aside><ul><li><span>published</span><strong>2099-01-01</strong></li></ul></aside>
+        <footer><ul><li><span>published</span><strong>2098-01-01</strong></li></ul></footer>`;
+
+      const result = service.extract(html, 'https://example.com/vuln/primary');
+
+      expect(result.publishedAt).toBe('14 Sept 2026');
+      expect(result.publicationDateTrusted).toBe(true);
+    });
+
+    it('does not trust a published date from footer or related markup without a primary date', () => {
+      MockedReadability.mockImplementation(() => ({
+        parse: () => ({ title: 'Primary', content: '<p>body</p>', textContent: 'A substantive body with enough words to pass.' }),
+      }));
+      const html = `<main><h1>Primary</h1><p>${'body '.repeat(30)}</p></main>
+        <aside><ul><li><span>published</span><strong>2099-01-01</strong></li></ul></aside>
+        <footer><ul><li><span>published</span><time datetime="2098-01-01">2098-01-01</time></li></ul></footer>`;
+
+      const result = service.extract(html, 'https://example.com/vuln/primary');
+
+      expect(result.publishedAt).toBeNull();
+      expect(result.publicationDateSource).toBeNull();
+      expect(result.publicationDateTrusted).not.toBe(true);
+    });
+
+    it('does not produce a body for empty markup', () => {
+      MockedReadability.mockImplementation(() => ({ parse: () => null }));
+
+      const result = service.extract('', 'https://example.com/security/advisories/GHSA-empty');
+
+      expect(result.success).toBe(false);
+      expect(result.textContent).toBeNull();
+      expect(result.content).toBeNull();
     });
 
     it('falls back to the configured CSS selector when Readability produces no usable content', () => {

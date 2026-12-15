@@ -66,6 +66,9 @@ export class AdminDigestDeliveryService {
       if (digest.status === DigestStatus.SKIPPED_EMPTY) {
         return { accepted: true, sent: false, digestId: digest.id, skipped: 'empty' };
       }
+      if (this.isBuildFailedDigest(digest)) {
+        throw new ConflictException(`Daily digest build failed for period ${periodKey}`);
+      }
 
       try {
         // The recipient is always the selected user's persisted address; admins cannot override it.
@@ -148,6 +151,9 @@ export class AdminDigestDeliveryService {
           }
         }
       }
+      if (this.isBuildFailedDigest(revision)) {
+        throw new ConflictException(`Daily revision build failed for period ${periodKey}`);
+      }
       if (revision.status === DigestStatus.SKIPPED_EMPTY) {
         return {
           accepted: true,
@@ -209,6 +215,13 @@ export class AdminDigestDeliveryService {
       ]);
       await queryRunner.release();
     }
+  }
+
+  private isBuildFailedDigest(digest: Digest): boolean {
+    return (
+      digest.status === DigestStatus.FAILED &&
+      (!digest.htmlBody || !digest.textBody || Boolean(digest.buildDebug?.error))
+    );
   }
 
   private sameSelection(original: Digest, revision: Digest): boolean {

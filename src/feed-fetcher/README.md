@@ -23,3 +23,9 @@ creating a parallel ingestion path.
 Official GitHub Releases and advisory/vulnerability sources use the same RSS/Atom or web ingestion path as
 editorial sources. Their articles are analyzed normally and are restricted to Protect by source role; release
 notes from ordinary editorial sources are not eligible for Discover.
+
+## Canonical RSS content
+
+For each new, nonduplicate RSS/Atom item with an in-window or missing publication date, ingestion attempts one canonical-page HTTP request regardless of feed-body length. Known old/future items and URL/title duplicates avoid this request. Successful extraction supplies the canonical body without a length comparison against feed HTML. A valid feed date is preserved; a missing date can be recovered independently from trusted canonical metadata. HTTP/extraction failure retains the feed content. Missing/old/future dates still finalize as skipped instead of reaching paid analysis.
+
+The HTTP client defaults to three retries (four transport attempts); the feed queue allows three job attempts. Persisted items are deduplicated on a repeated job. Before persistence, a repeatedly failing operation can reach twelve transport attempts across those layers; no new retry loop is introduced.

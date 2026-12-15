@@ -1,4 +1,7 @@
-import { ArticleAnalysis } from '../ai-analysis/entities/article-analysis.entity';
+import {
+  ArticleAnalysis,
+  ContentClassification,
+} from '../ai-analysis/entities/article-analysis.entity';
 import { DigestDirection } from '../digest/entities/digest-item.entity';
 
 export interface ScoringProfile {
@@ -64,7 +67,10 @@ export const PROTECT_SCORING_WEIGHTS: ScoringConfig['weights'] = {
 };
 
 export function resolveDirection(
-  analysis: Pick<ArticleAnalysis, 'materialType' | 'releaseData' | 'securityData'> & {
+  analysis: Pick<
+    ArticleAnalysis,
+    'materialType' | 'releaseData' | 'securityData' | 'contentClassification'
+  > & {
     article: {
       title: string;
       source?: {
@@ -78,6 +84,15 @@ export function resolveDirection(
   },
   persisted?: DigestDirection | null,
 ): DigestDirection {
+  if (analysis.contentClassification === ContentClassification.REJECTED) {
+    return DigestDirection.DISCOVER;
+  }
+  if (analysis.contentClassification === ContentClassification.PROTECT) {
+    return DigestDirection.PROTECT;
+  }
+  if (analysis.contentClassification === ContentClassification.DISCOVER) {
+    return DigestDirection.DISCOVER;
+  }
   const source = analysis.article.source;
   const forcedProtect =
     source?.role === 'operational' ||
@@ -85,9 +100,9 @@ export function resolveDirection(
     analysis.releaseData != null;
   const configured = source?.eligibleDirections;
   const allows = (direction: DigestDirection): boolean =>
-    !Array.isArray(configured) || configured.length === 0 || configured.includes(direction);
+    !Array.isArray(configured) || configured.includes(direction);
   if (forcedProtect) {
-    return DigestDirection.PROTECT;
+    return allows(DigestDirection.PROTECT) ? DigestDirection.PROTECT : DigestDirection.DISCOVER;
   }
   if (persisted && allows(persisted)) return persisted;
   if (allows(DigestDirection.PROTECT) && !allows(DigestDirection.DISCOVER)) {
@@ -102,12 +117,53 @@ export function resolveDirection(
     .filter(Boolean)
     .join(' ')
     .toLowerCase();
-  const inferred = /security|vulnerab|breach|exploit|cve[- ]?\d|attack|threat|outage|incident|deprecat|patch|bug|backup|disaster|hardening|compliance/.test(
-    text,
-  ) ? DigestDirection.PROTECT : DigestDirection.DISCOVER;
+  const inferred =
+    /security|vulnerab|breach|exploit|cve[- ]?\d|attack|threat|outage|incident|deprecat|patch|bug|backup|disaster|hardening|compliance/.test(
+      text,
+    )
+      ? DigestDirection.PROTECT
+      : DigestDirection.DISCOVER;
   return allows(inferred)
     ? inferred
     : inferred === DigestDirection.PROTECT
       ? DigestDirection.DISCOVER
       : DigestDirection.PROTECT;
+}
+
+export function isDirectionAllowed(
+  analysis: Pick<ArticleAnalysis, 'materialType' | 'releaseData' | 'contentClassification'> & {
+    article: {
+      source?: {
+        role?: string | null;
+        eligibleDirections?: string[] | null;
+      };
+    };
+  },
+  direction: DigestDirection,
+): boolean {
+  if (analysis.contentClassification === ContentClassification.REJECTED) return false;
+  if (
+    analysis.contentClassification === ContentClassification.DISCOVER &&
+    direction !== DigestDirection.DISCOVER
+  ) {
+    return false;
+  }
+  if (
+    analysis.contentClassification === ContentClassification.PROTECT &&
+    direction !== DigestDirection.PROTECT
+  ) {
+    return false;
+  }
+  const source = analysis.article.source;
+  if (
+    direction === DigestDirection.DISCOVER &&
+    (source?.role === 'operational' ||
+      analysis.materialType === 'release_notes' ||
+      analysis.releaseData != null)
+  ) {
+    return false;
+  }
+  return (
+    !Array.isArray(source?.eligibleDirections) || source.eligibleDirections.includes(direction)
+  );
 }

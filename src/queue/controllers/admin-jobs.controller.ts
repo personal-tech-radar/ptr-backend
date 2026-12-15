@@ -31,7 +31,13 @@ export class AdminJobsController {
   @ApiResponse({ status: 200, type: AdminJobsResponseDto })
   @ApiResponse({ status: 401, description: 'Invalid administrator token' })
   list(@Query() query: AdminJobsQueryDto): Promise<AdminJobsResponseDto> {
-    return this.queueService.listJobs(query.queue, query.state, query.page, query.limit);
+    return this.queueService.listJobs(
+      query.queue,
+      query.state,
+      query.page,
+      query.limit,
+      query.jobType,
+    );
   }
 
   @Get('failed')

@@ -99,3 +99,15 @@ npm run migration:run
 npm run migration:revert
 npm run migration:show
 ```
+
+## Explicit AI pipeline and runtime-cost review
+
+- Keep every model instruction and request template in a Markdown `.md` file with readable headings and lists. Instruction exports must also use Markdown, never `.txt`. In compiled exports clearly separate the actual `system` and `user` message contents; explain that export labels and separators are not sent as instruction text.
+
+- Present the actual execution graph for any background/AI change: trigger/frequency, global or per-user scope, candidate/data bounds, normal/worst-case provider calls, persisted outcomes/invalidation and total SDK/service/queue retry ceiling. Include a concrete scale example and name the resource when describing complexity.
+- Global article enrichment owns the article content classification. Successful, rejected, pending and failed/malformed outcomes must remain explicit; never silently default a missing classification to Discover.
+- Do not introduce recurring per-user-by-article model scans or AI work in feed/public-preview reads. Personalized digest selection must use a bounded batch with existing global analyses and the user's profile. Any material change to this execution design requires explicit disclosure within the user's authorization scope.
+- Inspect cron decorators, timers, queue workers, maintenance scripts and relevant callers beyond the diff. Trace duplicate decisions and repeated valid-negative responses. Existing scheduled behavior is not exempt from review.
+- Verify that each model receives the source evidence, canonical taxonomy/profile data, exact time window and eligibility metadata needed for its decision. UUID lists are not meaningful taxonomy names.
+- Check actual model call counts, payload caps and repeated execution, plus candidate thresholds/provenance/promotion, source eligibility, exact Protect technology, dedupe and Weekly historical direction. A build or a green replacement test suite alone is insufficient acceptance evidence.
+- Retain meaningful business scenarios when changing a provider contract; do not delete them to obtain a passing suite. Fix accidental nested scans with indexed/grouped lookups where practical, without introducing unapproved infrastructure.

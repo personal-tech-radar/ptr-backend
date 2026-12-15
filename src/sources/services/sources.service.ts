@@ -36,6 +36,7 @@ import { SourceDiscoveryService } from './source-discovery.service';
 import { SourceStructureAiService } from './source-structure-ai.service';
 import { SourceIdentityService } from './source-identity.service';
 import { SourcePromotionEvidence } from '../entities/source-promotion-evidence.entity';
+import { getLatestSourceFetchAt } from './source-fetch-timing.util';
 
 type SourceWithWebConfig = Source & {
   webConfig?: WebSourceConfig;
@@ -378,7 +379,7 @@ export class SourcesService {
           name: coverage.technologyInterest.name,
         }));
       const intervalHours = 12;
-      const last = source.lastSuccessfulFetchAt ?? source.lastAttemptAt;
+      const last = getLatestSourceFetchAt(source.lastAttemptAt, source.lastSuccessfulFetchAt);
       return {
         ...source,
         promotionEvidenceCount: evidenceCountBySourceId.get(source.id) ?? 0,
@@ -536,7 +537,15 @@ export class SourcesService {
     await this.queueService.addFetchSourceJob(id);
   }
 
-  async cleanupTechnicalHistory(): Promise<void> {
+  async cleanupTechnicalHistory(): Promise<{
+    outcome: 'completed';
+    cutoff: Date;
+    removed: {
+      ingestionAttempts: number;
+      discoveryQuotaRecords: number;
+      discoveryRequests: number;
+    };
+  }> {
     const days = Number(process.env.TECHNICAL_HISTORY_RETENTION_DAYS ?? 30);
     const cutoff = new Date(Date.now() - days * 86_400_000);
     const [attempts, quotaRecords, discoveryRequests] = await Promise.all([
@@ -550,6 +559,15 @@ export class SourcesService {
       discoveryQuotaRecords: quotaRecords.affected ?? 0,
       discoveryRequests: discoveryRequests.affected ?? 0,
     });
+    return {
+      outcome: 'completed',
+      cutoff,
+      removed: {
+        ingestionAttempts: attempts.affected ?? 0,
+        discoveryQuotaRecords: quotaRecords.affected ?? 0,
+        discoveryRequests: discoveryRequests.affected ?? 0,
+      },
+    };
   }
 
   async updateWebSourceConfigRecipe(

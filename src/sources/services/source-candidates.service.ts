@@ -29,7 +29,6 @@ import {
 } from '../entities/source.entity';
 import { SourceCoverage } from '../entities/source-coverage.entity';
 import { WebDiscoveryMethod, WebSourceConfig } from '../entities/web-source-config.entity';
-import { ContentExtractionService } from './content-extraction.service';
 import { DiscoveryResult, SourceDiscoveryService } from './source-discovery.service';
 import { SourceIdentityService } from './source-identity.service';
 
@@ -76,7 +75,6 @@ export class SourceCandidatesService {
     private readonly sourceCoverageRepo: Repository<SourceCoverage>,
     private readonly httpService: HttpService,
     private readonly sourceDiscoveryService: SourceDiscoveryService,
-    private readonly contentExtractionService: ContentExtractionService,
     private readonly sourceIdentityService: SourceIdentityService,
     private readonly metricsService: MetricsService,
   ) {}
@@ -305,7 +303,7 @@ export class SourceCandidatesService {
       allowedPathPatterns: this.stringArrayConfigValue(proposedConfig, 'allowedPathPatterns'),
       excludedPathPatterns: this.stringArrayConfigValue(proposedConfig, 'excludedPathPatterns'),
     };
-    const discovery = await this.sourceDiscoveryService.discoverEntryPoints(
+    let discovery = await this.sourceDiscoveryService.discoverEntryPoints(
       normalizedUrl,
       discoveryConfig,
     );
@@ -315,7 +313,18 @@ export class SourceCandidatesService {
       );
     }
 
-    await this.rejectIndividualArticleEntryPoint(normalizedUrl, discovery.feedUrl ?? null);
+    // A sitemap is site-wide evidence, not proof that its URLs came from a narrow submitted
+    // section. For taxonomy-scoped candidates, make one bounded direct listing probe and use
+    // only links observed there when it succeeds. If it does not, retain the sitemap result and
+    // its conservative path guard; do not broaden the sitemap scan or invent ownership.
+    if (discovery.method === WebDiscoveryMethod.SITEMAP) {
+      const directListing = await this.sourceDiscoveryService.runDiscoveryMethod(
+        WebDiscoveryMethod.CHEERIO,
+        normalizedUrl,
+        discoveryConfig,
+      );
+      if (directListing.success && directListing.entryUrls.length > 0) discovery = directListing;
+    }
 
     if (isGithubReleaseFeedUrl(discovery.feedUrl ?? '') && !operational) {
       throw new BadRequestException('GitHub Releases require an operational source role');
@@ -350,18 +359,13 @@ export class SourceCandidatesService {
       origin === SourceDiscoveryOrigin.INTEREST &&
       inputRoleFromConfig(proposedConfig) !== SourceRole.SPECIALIST;
     const technologyScoped = Boolean(technologyInterestId) && !interestEditorial;
-    const scopedFeed =
-      technologyScoped &&
-      (detectedType === SourceCandidateDetectedType.RSS ||
-        detectedType === SourceCandidateDetectedType.ATOM) &&
-      !isGithubReleaseFeedUrl(discovery.feedUrl ?? normalizedUrl);
-    const scopedFeedAnchor = scopedFeed
-      ? (this.feedParentSection(scopeAnchor) ?? scopeAnchor)
-      : scopeAnchor;
+    const sitemapDiscovery = discovery.method === WebDiscoveryMethod.SITEMAP;
     const ownedEntryUrls = discovery.entryUrls.filter(
       (entryUrl) =>
         this.hostOf(entryUrl) === publicationHost &&
-        (!technologyScoped || this.isEntryPathContained(scopedFeedAnchor, entryUrl)),
+        (!technologyScoped ||
+          !sitemapDiscovery ||
+          this.isEntryPathContained(scopeAnchor, entryUrl)),
     );
     if (ownedEntryUrls.length === 0) {
       throw new BadRequestException(
@@ -380,15 +384,9 @@ export class SourceCandidatesService {
           url: normalizedEntryUrl,
           responseType: 'text',
         });
-        const extraction = this.contentExtractionService.extract(
-          response.data,
-          normalizedEntryUrl,
-          null,
-        );
         if (
-          extraction.success &&
-          extraction.isArticle !== false &&
-          extraction.title &&
+          (typeof response.status !== 'number' ||
+            (response.status >= 200 && response.status < 300)) &&
           !articleUrlSet.has(normalizedEntryUrl)
         ) {
           articleUrlSet.add(normalizedEntryUrl);
@@ -403,7 +401,7 @@ export class SourceCandidatesService {
     }
     if (articleUrls.length === 0) {
       throw new BadRequestException(
-        'Candidate URL must expose at least one reachable technical article link; homepages and individual articles are not accepted',
+        'Candidate URL must expose at least one reachable publication link',
       );
     }
 
@@ -420,12 +418,7 @@ export class SourceCandidatesService {
       const probe = candidate === normalizedUrl ? exact : await this.probeEntryPoint(candidate);
       if (!probe.ok) continue;
       if (
-        (detectedType === SourceCandidateDetectedType.WEB || scopedFeed) &&
-        technologyScoped &&
-        !this.isEntryPathContained(scopedFeedAnchor, probe.finalUrl)
-      )
-        continue;
-      if (
+        sitemapDiscovery &&
         detectedType === SourceCandidateDetectedType.WEB &&
         exact.statusKnown &&
         !this.articlesBelongToEntry(candidate, articleUrls)
@@ -579,22 +572,6 @@ export class SourceCandidatesService {
     }
   }
 
-  private feedParentSection(url: string): string | null {
-    try {
-      const parsed = new URL(url);
-      const segments = parsed.pathname.split('/').filter(Boolean);
-      const lastSegment = segments.at(-1)?.toLowerCase() ?? '';
-      const feedSuffixes = new Set(['feed', 'feed.xml', 'rss', 'rss.xml', 'atom', 'atom.xml']);
-      if (!feedSuffixes.has(lastSegment) || segments.length <= 1) return null;
-      parsed.pathname = `/${segments.slice(0, -1).join('/')}/`;
-      parsed.search = '';
-      parsed.hash = '';
-      return normalizeUrl(parsed.toString());
-    } catch {
-      return null;
-    }
-  }
-
   private isUnscopedSpecialistEntryPoint(url: string): boolean {
     const parsed = new URL(url);
     const pathSegments = parsed.pathname
@@ -721,72 +698,6 @@ export class SourceCandidatesService {
       result.push({ from: item['from'], to: item['to'], reason: item['reason'] });
     }
     return result;
-  }
-
-  private async rejectIndividualArticleEntryPoint(
-    normalizedUrl: string,
-    discoveredFeedUrl: string | null,
-  ): Promise<void> {
-    if (discoveredFeedUrl && normalizeUrl(discoveredFeedUrl) === normalizedUrl) return;
-    if (!this.looksLikeArticlePath(normalizedUrl)) return;
-
-    try {
-      const response = await this.httpService.request<string>({
-        method: 'GET',
-        url: normalizedUrl,
-        responseType: 'text',
-      });
-      const extraction = this.contentExtractionService.extract(response.data, normalizedUrl, null);
-      if (extraction.success && extraction.isArticle === true) {
-        throw new BadRequestException(
-          'Candidate URL must be a feed or article-section listing, not an individual article',
-        );
-      }
-    } catch (error) {
-      if (error instanceof BadRequestException) throw error;
-      this.logger.info('Candidate entry point could not be classified as an article', {
-        url: normalizedUrl,
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
-  }
-
-  private looksLikeArticlePath(normalizedUrl: string): boolean {
-    const path = new URL(normalizedUrl).pathname.toLowerCase();
-    const segments = path.split('/').filter(Boolean);
-    if (segments.length === 0) return false;
-
-    // These are publication taxonomy/listing routes, even though their depth makes them
-    // resemble article slugs. Keep this allowlist narrow: direct article paths still proceed
-    // to extraction-based rejection below.
-    const terminalTaxonomyListing =
-      segments.length >= 2 &&
-      (segments[segments.length - 2] === 'tag' || segments[segments.length - 2] === 'category') &&
-      segments[segments.length - 1].length > 0;
-    const terminalSearchListing =
-      segments.length >= 3 &&
-      segments.slice(-3, -1).join('/') === 'search/label' &&
-      segments[segments.length - 1].length > 0;
-    if (terminalTaxonomyListing || terminalSearchListing) return false;
-
-    const lastSegment = segments[segments.length - 1];
-    const listingSegments = new Set([
-      'articles',
-      'blog',
-      'docs',
-      'engineering',
-      'insights',
-      'news',
-      'releases',
-      'security',
-    ]);
-    if (listingSegments.has(lastSegment)) return false;
-
-    return (
-      segments.length >= 2 ||
-      /\/\d{4}\/\d{2}(\/\d{2})?\//.test(path) ||
-      lastSegment.split('-').length >= 3
-    );
   }
 
   private async persistVerified(

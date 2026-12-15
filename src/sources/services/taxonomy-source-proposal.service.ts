@@ -38,7 +38,6 @@ export class TaxonomySourceProposalService implements OnModuleInit {
   private openai: OpenAI;
   private technologyPrompt = '';
   private interestPrompt = '';
-  private initialRequestPrompt = '';
   private retryRequestPrompt = '';
   // Kept as a testable compatibility seam for callers that inject a prompt directly.
   private prompt = '';
@@ -49,19 +48,12 @@ export class TaxonomySourceProposalService implements OnModuleInit {
 
   onModuleInit(): void {
     this.openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
-    this.interestPrompt = readFileSync(
-      path.join(__dirname, '..', 'instructions', 'propose-taxonomy-sources.md'),
-      'utf8',
-    );
-    this.technologyPrompt = readFileSync(
-      path.join(__dirname, '..', 'instructions', 'propose-technology-sources.md'),
-      'utf8',
-    );
     this.loadRequestPrompts();
   }
 
   private loadRequestPrompts(): void {
-    this.initialRequestPrompt = this.readRequiredPrompt('propose-sources-initial-request.md');
+    this.interestPrompt = this.readRequiredPrompt('propose-taxonomy-sources.md');
+    this.technologyPrompt = this.readRequiredPrompt('propose-technology-sources.md');
     this.retryRequestPrompt = this.readRequiredPrompt('propose-sources-retry-request.md');
   }
 
@@ -75,6 +67,7 @@ export class TaxonomySourceProposalService implements OnModuleInit {
     taxonomyName: string,
     taxonomyKind: string,
     rejectedProposals: RejectedTaxonomySourceProposal[] = [],
+    options: { followUp?: boolean } = {},
   ): Promise<TaxonomySourceProposal[]> {
     const startedAt = Date.now();
     let parsed: { candidates?: unknown[] };
@@ -83,27 +76,34 @@ export class TaxonomySourceProposalService implements OnModuleInit {
       response = (await this.openai.chat.completions.create({
         model: this.model,
         reasoning_effort: this.reasoningEffort,
-        messages: [
-          {
-            role: 'system',
-            content:
-              this.prompt ||
-              (taxonomyKind === 'technology' ? this.technologyPrompt : this.interestPrompt),
-          },
-          {
-            role: 'user',
-            content: (rejectedProposals.length > 0
-              ? this.retryRequestPrompt
-              : this.initialRequestPrompt
-            )
-              .replace('{{KIND}}', taxonomyKind)
-              .replace('{{NAME}}', taxonomyName)
-              .replace(
-                '{{REJECTED_PROPOSALS}}',
-                rejectedProposals.map(({ url, reason }) => `- ${url}: ${reason}`).join('\n'),
-              ),
-          },
-        ],
+        messages:
+          options.followUp || rejectedProposals.length > 0
+            ? [
+                {
+                  role: 'system',
+                  content: (this.prompt ||
+                    (taxonomyKind === 'technology' ? this.technologyPrompt : this.interestPrompt)
+                  ).replace('{{NAME}}', taxonomyName),
+                },
+                {
+                  role: 'user',
+                  content: this.retryRequestPrompt
+                    .replace('{{KIND}}', taxonomyKind)
+                    .replace('{{NAME}}', taxonomyName)
+                    .replace(
+                      '{{REJECTED_PROPOSALS}}',
+                      rejectedProposals.map(({ url, reason }) => `- ${url}: ${reason}`).join('\n'),
+                    ),
+                },
+              ]
+            : [
+                {
+                  role: 'system',
+                  content: (this.prompt ||
+                    (taxonomyKind === 'technology' ? this.technologyPrompt : this.interestPrompt)
+                  ).replace('{{NAME}}', taxonomyName),
+                },
+              ],
         response_format: { type: 'json_object' },
         max_completion_tokens: TAXONOMY_MAX_COMPLETION_TOKENS,
       })) as ChatCompletion;

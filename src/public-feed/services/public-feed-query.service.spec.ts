@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/require-await, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-return */
-import { PUBLIC_FEED_MIN_QUALITY_SCORE, PublicFeedQueryService } from './public-feed-query.service';
+import { PublicFeedQueryService } from './public-feed-query.service';
 import { ArticleStatus } from '../../articles/entities/article.entity';
 import { QueryPublicFeedDto } from '../dto/query-public-feed.dto';
 import { ArticleAnalysis } from '../../ai-analysis/entities/article-analysis.entity';
@@ -100,8 +100,7 @@ describe('PublicFeedQueryService', () => {
     });
   });
 
-  describe('legacy stream membership', () => {
-  });
+  describe('legacy stream membership', () => {});
 
   describe('date range filter', () => {
     it('applies dateFrom/dateTo as UTC-zoned bounds', async () => {
@@ -136,16 +135,17 @@ describe('PublicFeedQueryService', () => {
   });
 
   describe('eligibility predicates', () => {
-    it('gates on the hardcoded quality threshold', async () => {
-      const qb = buildQb([]);
+    it('does not reject globally accepted articles solely because quality is below 50', async () => {
+      const lowQuality = makeAnalysis('low-quality', { qualityScore: 40 });
+      const qb = buildQb([lowQuality]);
       mockAnalysisRepo.createQueryBuilder.mockReturnValue(qb);
 
-      await service.getFeed({} as QueryPublicFeedDto);
+      const result = await service.getFeed({} as QueryPublicFeedDto);
 
-      expect(qb.andWhere).toHaveBeenCalledWith('aa.qualityScore >= :minQuality', {
-        minQuality: PUBLIC_FEED_MIN_QUALITY_SCORE,
-      });
-      expect(PUBLIC_FEED_MIN_QUALITY_SCORE).toBe(50);
+      expect(result.data).toHaveLength(1);
+      expect(
+        qb.andWhere.mock.calls.some(([sql]: [string]) => String(sql).includes('qualityScore')),
+      ).toBe(false);
     });
 
     it('requires full analysis and a successful pre-screen', async () => {
@@ -155,7 +155,8 @@ describe('PublicFeedQueryService', () => {
       await service.getFeed({} as QueryPublicFeedDto);
 
       expect(qb.andWhere).toHaveBeenCalledWith('aa.fullAnalysisAt IS NOT NULL');
-      expect(qb.andWhere).toHaveBeenCalledWith('aa.preScreenIsRelevant = true');
+      expect(qb.andWhere).toHaveBeenCalledWith('aa.invalidatedAt IS NULL');
+      expect(qb.andWhere).not.toHaveBeenCalledWith(expect.stringContaining('preScreenIsRelevant'));
     });
 
     it('requires the article status to be analyzed', async () => {

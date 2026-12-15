@@ -31,7 +31,6 @@
     "seed:legacy-user:sync": "ts-node -r tsconfig-paths/register src/seeds/sync-legacy-user.ts",
     "seed:legacy-user:sync:prod": "node dist/seeds/sync-legacy-user.js",
     "repair:articles": "ts-node -r tsconfig-paths/register src/maintenance/repair-article-data.ts",
-    "backfill:article-directions": "ts-node -r tsconfig-paths/register src/maintenance/backfill-article-directions.ts",
     "reset:local-business-data": "ts-node -r tsconfig-paths/register scripts/reset-local-business-data.ts"
   },
   "dependencies": {

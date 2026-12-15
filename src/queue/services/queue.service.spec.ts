@@ -176,6 +176,45 @@ describe('QueueService', () => {
     });
   });
 
+  it('filters by job type before calculating totals and slicing the page', async () => {
+    mockDigestQueue.getJobs.mockResolvedValue([
+      {
+        id: 'sweep',
+        name: 'digest-sweep',
+        data: {},
+        timestamp: 3,
+        attemptsMade: 0,
+        opts: {},
+        getState: jest.fn().mockResolvedValue('completed'),
+      },
+      {
+        id: 'send',
+        name: 'send-personal-digest',
+        data: { userId: 'user-1' },
+        timestamp: 2,
+        attemptsMade: 0,
+        opts: {},
+        getState: jest.fn().mockResolvedValue('completed'),
+      },
+    ]);
+
+    await expect(
+      service.listJobs(QUEUE_DIGEST, undefined, 1, 1, 'send-personal-digest'),
+    ).resolves.toMatchObject({
+      data: [expect.objectContaining({ id: 'send', type: 'send-personal-digest' })],
+      meta: { total: 1, totalPages: 1 },
+    });
+  });
+
+  it('uses a stable UTC week key for cleanup job IDs', async () => {
+    await service.addTechnicalHistoryCleanupJob('2026-W51');
+    expect(mockFeedFetchQueue.add).toHaveBeenCalledWith(
+      'cleanup-technical-history',
+      {},
+      { jobId: 'technical-cleanup-2026-W51' },
+    );
+  });
+
   it('returns a typed job detail and null for unknown queue or job', async () => {
     const job = {
       id: 'digest-1',
@@ -339,6 +378,54 @@ describe('QueueService', () => {
       failedReason: null,
       attemptsMade: 2,
       attemptErrors: ['first-attempt error'],
+    });
+  });
+
+  it('exposes only the allowlisted missing-source worker result', async () => {
+    mockFeedFetchQueue.getJob.mockResolvedValue({
+      id: 'source-missing',
+      name: 'fetch-source',
+      data: { sourceId: 'missing-source' },
+      returnvalue: {
+        outcome: 'skipped',
+        reason: 'source_missing',
+        sourceId: 'missing-source',
+        secret: 'must-not-leak',
+      },
+      timestamp: 2,
+      attemptsMade: 1,
+      opts: { attempts: 3 },
+      getState: jest.fn().mockResolvedValue('completed'),
+    });
+
+    await expect(service.getJob(QUEUE_FEED_FETCH, 'source-missing')).resolves.toMatchObject({
+      result: { outcome: 'skipped', reason: 'source_missing', sourceId: 'missing-source' },
+    });
+  });
+
+  it('normalizes and exposes cleanup counts while rejecting arbitrary return values', async () => {
+    mockFeedFetchQueue.getJob.mockResolvedValue({
+      id: 'cleanup',
+      name: 'cleanup-technical-history',
+      data: {},
+      returnvalue: {
+        outcome: 'completed',
+        cutoff: new Date('2026-12-01T00:00:00Z'),
+        removed: { ingestionAttempts: 2, discoveryQuotaRecords: 3, discoveryRequests: 4 },
+        extra: 'must-not-leak',
+      },
+      timestamp: 2,
+      attemptsMade: 1,
+      opts: { attempts: 1 },
+      getState: jest.fn().mockResolvedValue('completed'),
+    });
+
+    await expect(service.getJob(QUEUE_FEED_FETCH, 'cleanup')).resolves.toMatchObject({
+      result: {
+        outcome: 'completed',
+        cutoff: '2026-12-01T00:00:00.000Z',
+        removed: { ingestionAttempts: 2, discoveryQuotaRecords: 3, discoveryRequests: 4 },
+      },
     });
   });
 });

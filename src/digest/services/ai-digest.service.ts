@@ -3,492 +3,160 @@ import { readFileSync } from 'fs';
 import OpenAI from 'openai';
 import { ChatCompletion } from 'openai/resources/chat/completions';
 import * as path from 'path';
-import { ArticleAnalysis } from '../../ai-analysis/entities/article-analysis.entity';
 import { LoggingService } from '../../common/logging/logging.service';
-import { completionJson, completionText } from '../../common/ai/completion.util';
+import { completionJson } from '../../common/ai/completion.util';
 import { getAiModel, getAiReasoningEffort } from '../../common/ai/ai-config';
 import { DigestType } from '../entities/digest.entity';
 import { DigestDirection } from '../entities/digest-item.entity';
+import { ContentClassification } from '../../ai-analysis/entities/article-analysis.entity';
 
-const INTRO_MAX_COMPLETION_TOKENS = 2048;
-const CLASSIFICATION_MAX_COMPLETION_TOKENS = 8192;
-const PROTECT_SELECTION_MAX_COMPLETION_TOKENS = 8192;
-
-export interface ProtectEvidence {
-  type: 'security' | 'reliability' | 'testing' | 'incident' | 'maintenance' | 'defensive';
-  excerpt: string;
+export interface PersonalDigestBatchResponse {
+  discoverArticleIds: string[];
+  protectArticleIds: string[];
+  intro: string;
 }
-
-export interface DigestDirectionClassification {
-  discoverFit: boolean;
-  protectFit: boolean;
-  protectEvidence: ProtectEvidence[];
-  preferredDirection: DigestDirection | null;
-}
-
-export interface ProtectBatchCandidate {
+export interface PersonalDigestBatchCandidate {
   articleId: string;
-  sourceId?: string;
-  publishedAt?: Date | string | null;
-  isRelease?: boolean;
-  protectEvidence?: string[];
-  protectActions?: string[];
+  isCandidate: boolean;
+  sourceId: string;
+  sourceName: string;
   title: string;
+  originalTitle: string;
+  globalClassification: ContentClassification;
+  sourceRole: string | null;
+  sourceEligibleDirections: string[] | null;
   affectedTechnology: string | null;
-  securityData: Record<string, unknown> | null;
-  summary: string;
-  sourceRole: string;
-  classificationEvidence: ProtectEvidence[];
-  relevanceScore: number;
+  protectEvidence: string[];
+  protectActions: string[];
+  protectSummary: string | null;
+  publishedAt: string | null;
+  shortSummary: string;
+  longSummary: string;
+  technologySignals: string[];
+  interestSignals: string[];
+  relevanceScore: number | null;
+  qualityScore: number | null;
+  finalScore: number | null;
+  allowedDirections: DigestDirection[];
+  historicalDirection: DigestDirection | null;
 }
-
-export interface ProtectBatchSelection {
-  articleIds: string[];
-  reasons: Record<string, string>;
+export interface PersonalDigestBatchWindow {
+  periodStart: string;
+  periodEnd: string;
+  timezone: string;
 }
 
 @Injectable()
 export class AiDigestService implements OnModuleInit {
   private readonly logger = new LoggingService(AiDigestService.name);
-  // The comparison harness may replace this private seam; production has one fixed model.
   private model = getAiModel();
   private readonly reasoningEffort = getAiReasoningEffort();
   private openai: OpenAI;
-  private readonly prompts = new Map<DigestType, string>();
-  private classificationPrompt = '';
-  private protectSelectionPrompt = '';
+  private readonly dailyPrompt: string;
+  private readonly weeklyPrompt: string;
 
   constructor() {
-    this.classificationPrompt = this.loadRequiredPromptFile('classify-direction.md');
-    this.protectSelectionPrompt = this.loadRequiredPromptFile('select-protect-batch.md');
+    this.dailyPrompt = this.readRequired(
+      path.join(__dirname, '..', 'instructions', 'assemble-daily-digest.md'),
+    );
+    this.weeklyPrompt = this.readRequired(
+      path.join(__dirname, '..', 'instructions', 'assemble-weekly-digest.md'),
+    );
   }
-
   onModuleInit(): void {
-    this.openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
-    this.loadPrompt(DigestType.DAILY, 'generate-daily-intro.md');
-    this.loadPrompt(DigestType.WEEKLY, 'generate-weekly-intro.md');
-    if (!this.classificationPrompt) {
-      this.classificationPrompt = this.loadRequiredPromptFile('classify-direction.md');
-      this.protectSelectionPrompt = this.loadRequiredPromptFile('select-protect-batch.md');
-    }
+    this.openai = new OpenAI({
+      apiKey: process.env.OPENAI_API_KEY,
+      maxRetries: 0,
+      timeout: 60_000,
+    });
   }
 
-  private loadPrompt(type: DigestType, filename: string): void {
-    this.prompts.set(type, this.loadPromptFile(filename));
+  async assemblePersonalDigest(
+    type: DigestType,
+    profile: { interests: string[]; technologies: string[] },
+    candidates: PersonalDigestBatchCandidate[],
+    limits: { discover: number; protect: number },
+    window: PersonalDigestBatchWindow,
+  ): Promise<PersonalDigestBatchResponse> {
+    if (candidates.length === 0)
+      return { discoverArticleIds: [], protectArticleIds: [], intro: '' };
+    const input = JSON.stringify({ digestType: type, profile, limits, window, candidates });
+    const request = (content: string) => ({
+      model: this.model,
+      reasoning_effort: this.reasoningEffort,
+      messages: [
+        {
+          role: 'system' as const,
+          content: type === DigestType.WEEKLY ? this.weeklyPrompt : this.dailyPrompt,
+        },
+        { role: 'user' as const, content },
+      ],
+      max_completion_tokens: 8192,
+      response_format: { type: 'json_object' as const },
+    });
+    let response: ChatCompletion;
+    response = (await this.openai.chat.completions.create(request(input))) as ChatCompletion;
+    const parsed = completionJson<Record<string, unknown>>(response, 'Personal digest assembly');
+    const ids = new Map(candidates.map((candidate) => [candidate.articleId, candidate]));
+    const discover = validateIds(
+      parsed.discoverArticleIds,
+      ids,
+      DigestDirection.DISCOVER,
+      limits.discover,
+      type === DigestType.DAILY,
+    );
+    const protect = validateIds(
+      parsed.protectArticleIds,
+      ids,
+      DigestDirection.PROTECT,
+      limits.protect,
+      type === DigestType.DAILY,
+    );
+    if (discover.some((id) => protect.includes(id)))
+      throw new Error('Digest sections must not contain the same article');
+    if (typeof parsed.intro !== 'string') throw new Error('Digest intro must be a string');
+    const intro = parsed.intro.trim();
+    if (discover.length + protect.length > 0 !== intro.length > 0)
+      throw new Error('Digest intro presence does not match selected items');
+    this.logger.info('OpenAI digest completion', {
+      operation: `digest-assembly:${type}`,
+      outcome: 'model',
+      model: response.model ?? this.model,
+      usage: response.usage ?? null,
+      attempt: 1,
+    });
+    return { discoverArticleIds: discover, protectArticleIds: protect, intro };
   }
 
-  private loadPromptFile(filename: string): string {
-    try {
-      return readFileSync(path.join(__dirname, '..', 'instructions', filename), 'utf8');
-    } catch (err) {
-      this.logger.error(`Failed to load prompt file: ${filename}`, err);
-      return '';
-    }
-  }
-
-  private loadRequiredPromptFile(filename: string): string {
-    const prompt = this.loadPromptFile(filename);
-    if (!prompt.trim()) throw new Error(`Required AI prompt is missing or empty: ${filename}`);
+  private readRequired(filePath: string): string {
+    const prompt = readFileSync(filePath, 'utf8');
+    if (!prompt.trim())
+      throw new Error(`Required AI prompt is missing or empty: ${path.basename(filePath)}`);
     return prompt;
   }
+}
 
-  async generateIntro(type: DigestType, selected: ArticleAnalysis[]): Promise<string> {
-    const template = this.prompts.get(type) ?? '';
-    if (!template) {
-      return this.fallbackIntro(type);
-    }
-
-    const articlesList = selected
-      .map((analysis, i) => {
-        const article = analysis.article;
-        const tags = analysis.tags?.join(', ') ?? '';
-        return `${i + 1}. "${article.title}" — ${article.source?.name ?? ''} [${tags}]`;
-      })
-      .join('\n');
-
-    const prompt = template.replace('{{ARTICLES_LIST}}', articlesList);
-    const startedAt = Date.now();
-
-    try {
-      const response = await this.openai.chat.completions.create({
-        model: this.model,
-        reasoning_effort: this.reasoningEffort,
-        messages: [{ role: 'user', content: prompt }],
-        max_completion_tokens: INTRO_MAX_COMPLETION_TOKENS,
-      });
-      const text = completionText(response, `Digest ${type} intro`);
-      this.logModelResult(`digest-intro:${type}`, startedAt, response, 'model');
-      return text;
-    } catch (err) {
-      this.logModelResult(`digest-intro:${type}`, startedAt, undefined, 'fallback');
-      this.logger.error('Failed to generate digest intro via OpenAI', err);
-      return this.fallbackIntro(type);
-    }
-  }
-
-  async classifyDirection(
-    analysis: ArticleAnalysis,
-    interests: string[],
-    technologies: string[],
-  ): Promise<DigestDirectionClassification> {
-    const context = [
-      `User interests: ${interests.join(', ') || 'none'}`,
-      `User technologies: ${technologies.join(', ') || 'none'}`,
-      `Article title: ${analysis.article.title}`,
-      `Source role: ${analysis.article.source?.role ?? 'unknown'}`,
-      `Source eligible directions: ${analysis.article.source?.eligibleDirections?.join(', ') || 'unknown'}`,
-      `Source preferred direction: ${analysis.article.source?.preferredDirection ?? 'none'}`,
-      `Source article body excerpt (use this as the evidence source, up to 5000 characters): ${analysis.article.rawContent?.slice(0, 5000) || 'none'}`,
-      `Affected technology (use only as supporting context, not as evidence): ${analysis.affectedTechnology ?? 'none'}`,
-      `Article summary: ${analysis.longSummary ?? analysis.shortSummary ?? analysis.article.summaryFromFeed ?? ''}`,
-      `Freeform tags: ${analysis.tags?.join(', ') || 'none'}`,
-      `Structured analysis metadata: ${JSON.stringify({
-        materialType: analysis.materialType,
-        breakingChanges: analysis.breakingChanges,
-        urgencyScore: analysis.urgencyScore,
-        evergreen: analysis.evergreen,
-        releaseData: analysis.releaseData,
-        securityData: analysis.securityData,
-        protectContent: analysis.protectContent,
-      })}`,
-    ].join('\n');
-    const prompt = this.classificationPrompt.replace('{{CONTEXT}}', context);
-
-    let lastError: unknown;
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const startedAt = Date.now();
-      let response: ChatCompletion | undefined;
-      try {
-        response = (await this.openai.chat.completions.create({
-          model: this.model,
-          reasoning_effort: this.reasoningEffort,
-          messages: [{ role: 'user', content: prompt }],
-          max_completion_tokens: CLASSIFICATION_MAX_COMPLETION_TOKENS,
-          response_format: { type: 'json_object' },
-        })) as ChatCompletion;
-        const parsed = completionJson<{
-          discoverFit?: unknown;
-          protectFit?: unknown;
-          protectEvidence?: unknown;
-          preferredDirection?: unknown;
-          direction?: unknown;
-        }>(response, 'Digest direction classification');
-        const legacyDirection =
-          parsed.direction === DigestDirection.DISCOVER ||
-          parsed.direction === DigestDirection.PROTECT
-            ? parsed.direction
-            : null;
-        const result: DigestDirectionClassification = {
-          discoverFit: parsed.discoverFit === true || legacyDirection === DigestDirection.DISCOVER,
-          protectFit: parsed.protectFit === true || legacyDirection === DigestDirection.PROTECT,
-          protectEvidence: this.parseProtectEvidence(parsed.protectEvidence),
-          preferredDirection:
-            parsed.preferredDirection === DigestDirection.DISCOVER ||
-            parsed.preferredDirection === DigestDirection.PROTECT
-              ? parsed.preferredDirection
-              : legacyDirection,
-        };
-        if (
-          result.protectFit &&
-          !this.hasGroundedProtectEvidence(analysis, result.protectEvidence)
-        ) {
-          result.protectFit = false;
-          result.protectEvidence = [];
-          if (result.preferredDirection === DigestDirection.PROTECT) {
-            result.preferredDirection = result.discoverFit ? DigestDirection.DISCOVER : null;
-          }
-        }
-        if (
-          result.discoverFit &&
-          result.protectFit &&
-          result.protectEvidence.some((item) => item.type === 'testing')
-        ) {
-          result.preferredDirection = DigestDirection.PROTECT;
-        }
-        if (!result.discoverFit && !result.protectFit) {
-          this.logModelResult('digest-direction-classification', startedAt, response, 'model');
-          return result;
-        }
-        if (!result.preferredDirection) {
-          result.preferredDirection = result.protectFit
-            ? DigestDirection.PROTECT
-            : DigestDirection.DISCOVER;
-        }
-        if (
-          (result.preferredDirection === DigestDirection.DISCOVER && result.discoverFit) ||
-          (result.preferredDirection === DigestDirection.PROTECT && result.protectFit)
-        ) {
-          this.logModelResult('digest-direction-classification', startedAt, response, 'model');
-          return result;
-        }
-        throw new Error('Invalid digest direction classification');
-      } catch (err) {
-        lastError = err;
-        this.logModelResult('digest-direction-classification', startedAt, response, 'fallback');
-        this.logger.warn(`Digest direction classification attempt ${attempt + 1} failed`);
-      }
-    }
-    throw new Error(`Unable to classify digest direction after retry: ${String(lastError)}`);
-  }
-
-  async selectProtectBatch(
-    candidates: ProtectBatchCandidate[],
-    limit: number,
-  ): Promise<ProtectBatchSelection> {
-    if (limit <= 0 || candidates.length === 0) return { articleIds: [], reasons: {} };
-    const bounded = candidates.slice(0, 100);
-    const candidateById = new Map(bounded.map((candidate) => [candidate.articleId, candidate]));
-    const candidateContext = `Candidates:\n${bounded
-      .map(
-        (candidate, index) =>
-          `${index + 1}. articleId=${candidate.articleId}\ntitle=${candidate.title}\naffectedTechnology=${candidate.affectedTechnology ?? 'none'}\nsecurityData=${JSON.stringify(candidate.securityData ?? {})}\nsummary=${candidate.summary || 'none'}\nsourceRole=${candidate.sourceRole || 'unknown'}\nisRelease=${candidate.isRelease === true}\npersistedProtectEvidence=${JSON.stringify(candidate.protectEvidence ?? [])}\npersistedProtectActions=${JSON.stringify(candidate.protectActions ?? [])}\nclassificationEvidence=${JSON.stringify(candidate.classificationEvidence)}\nrelevanceScore=${candidate.relevanceScore}`,
-      )
-      .join('\n\n')}`;
-    const prompt = [
-      this.protectSelectionPrompt
-        .replace('{{LIMIT}}', String(limit))
-        .replace('{{CONTEXT}}', candidateContext),
-      `Section limit: ${limit}`,
-    ].join('\n');
-
-    const startedAt = Date.now();
-    let response: ChatCompletion | undefined;
-    try {
-      response = (await this.openai.chat.completions.create({
-        model: this.model,
-        reasoning_effort: this.reasoningEffort,
-        messages: [{ role: 'user', content: prompt }],
-        max_completion_tokens: PROTECT_SELECTION_MAX_COMPLETION_TOKENS,
-        response_format: { type: 'json_object' },
-      })) as ChatCompletion;
-      const parsed = completionJson<{ selections?: unknown }>(response, 'Protect batch selection');
-      const selections = Array.isArray(parsed.selections) ? parsed.selections : [];
-      const articleIds: string[] = [];
-      const reasons: Record<string, string> = {};
-      for (const selection of selections) {
-        if (!selection || typeof selection !== 'object') continue;
-        const articleId = String((selection as { articleId?: unknown }).articleId ?? '');
-        if (!candidateById.has(articleId) || articleIds.includes(articleId)) continue;
-        articleIds.push(articleId);
-        reasons[articleId] = String((selection as { reason?: unknown }).reason ?? '').trim();
-        if (articleIds.length >= limit) break;
-      }
-      // An empty or malformed model answer must not make a valid digest empty.
-      if (articleIds.length > 0) {
-        this.logModelResult('digest-protect-selection', startedAt, response, 'model');
-        return this.dedupeProtectSelection(articleIds, reasons, bounded, limit);
-      }
-      this.logModelResult('digest-protect-selection', startedAt, response, 'fallback');
-      return this.fallbackProtectBatch(bounded, limit);
-    } catch (err) {
-      this.logModelResult('digest-protect-selection', startedAt, response, 'fallback');
-      this.logger.warn(
-        `Protect batch selection failed; using deterministic fallback: ${String(err)}`,
-      );
-      return this.fallbackProtectBatch(bounded, limit);
-    }
-  }
-
-  private fallbackProtectBatch(
-    candidates: ProtectBatchCandidate[],
-    limit: number,
-  ): ProtectBatchSelection {
-    const ranked = [...candidates].sort((a, b) => {
-      const security = (candidate: ProtectBatchCandidate) =>
-        Object.keys(candidate.securityData ?? {}).length > 0 ? 100 : 0;
-      const actions = (candidate: ProtectBatchCandidate) =>
-        candidate.isRelease && candidate.protectActions?.length ? 10 : 0;
-      return (
-        security(b) + actions(b) + b.relevanceScore - (security(a) + actions(a) + a.relevanceScore)
-      );
-    });
-    return this.dedupeProtectSelection(
-      ranked.map((candidate) => candidate.articleId),
-      Object.fromEntries(
-        ranked.map((candidate) => [candidate.articleId, 'Deterministic Protect ranking.']),
-      ),
-      ranked,
-      limit,
-    );
-  }
-
-  private dedupeProtectSelection(
-    requestedIds: string[],
-    reasons: Record<string, string>,
-    candidates: ProtectBatchCandidate[],
-    limit: number,
-  ): ProtectBatchSelection {
-    const byId = new Map(candidates.map((candidate) => [candidate.articleId, candidate]));
-    const selected: ProtectBatchCandidate[] = [];
-    const addIfDistinct = (candidate: ProtectBatchCandidate): void => {
-      if (
-        !Number.isFinite(candidate.relevanceScore) ||
-        selected.length >= limit ||
-        selected.some(
-          (item) =>
-            item.articleId === candidate.articleId || this.sameProtectEvent(item, candidate),
-        )
-      ) {
-        return;
-      }
-      selected.push(candidate);
-    };
-    // Keep model priority intact, then fill freed slots from the ranked eligible candidates.
-    const requestedCandidates = requestedIds
-      .map((articleId) => byId.get(articleId))
-      .filter((candidate): candidate is ProtectBatchCandidate => Boolean(candidate));
-    for (const articleId of requestedIds) {
-      const candidate = byId.get(articleId);
-      if (candidate) addIfDistinct(candidate);
-    }
-    if (selected.length < requestedCandidates.length) {
-      for (const candidate of candidates) addIfDistinct(candidate);
-    }
-    return {
-      articleIds: selected.map((candidate) => candidate.articleId),
-      reasons: Object.fromEntries(
-        selected.map((candidate) => [
-          candidate.articleId,
-          reasons[candidate.articleId] ?? 'Distinct Protect event.',
-        ]),
-      ),
-    };
-  }
-
-  private sameProtectEvent(left: ProtectBatchCandidate, right: ProtectBatchCandidate): boolean {
-    if (!this.nearPublishedDate(left.publishedAt, right.publishedAt)) return false;
-    const leftCves = this.extractCves(left);
-    const rightCves = this.extractCves(right);
-    if (leftCves.size === 0 || rightCves.size === 0) return false;
-    let intersection = 0;
-    for (const cve of leftCves) if (rightCves.has(cve)) intersection++;
-    return intersection / Math.min(leftCves.size, rightCves.size) >= 0.7;
-  }
-
-  private extractCves(candidate: ProtectBatchCandidate): Set<string> {
-    const matches = JSON.stringify(candidate.securityData ?? {}).match(/CVE-\d{4}-\d{4,}/gi) ?? [];
-    return new Set(matches.map((cve) => cve.toLowerCase()));
-  }
-
-  private nearPublishedDate(
-    left: Date | string | null | undefined,
-    right: Date | string | null | undefined,
-  ): boolean {
-    if (!left || !right) return false;
-    const leftTime = new Date(left).getTime();
-    const rightTime = new Date(right).getTime();
-    return (
-      Number.isFinite(leftTime) &&
-      Number.isFinite(rightTime) &&
-      Math.abs(leftTime - rightTime) <= 7 * 24 * 60 * 60 * 1000
-    );
-  }
-
-  private parseProtectEvidence(value: unknown): ProtectEvidence[] {
-    if (!Array.isArray(value)) return [];
-    return value
-      .filter(
-        (item): item is { type?: unknown; excerpt?: unknown } =>
-          Boolean(item) && typeof item === 'object',
-      )
-      .map((item) => ({ type: item.type, excerpt: String(item.excerpt ?? '').trim() }))
-      .filter(
-        (item): item is ProtectEvidence =>
-          typeof item.type === 'string' &&
-          ['security', 'reliability', 'testing', 'incident', 'maintenance', 'defensive'].includes(
-            item.type,
-          ) &&
-          item.excerpt.length >= 8,
-      )
-      .slice(0, 2);
-  }
-
-  private hasGroundedProtectEvidence(
-    analysis: ArticleAnalysis,
-    evidence: ProtectEvidence[],
-  ): boolean {
-    const corpus = [
-      analysis.article.title,
-      analysis.article.rawContent,
-      analysis.article.summaryFromFeed,
-      JSON.stringify(analysis.securityData ?? {}),
-    ]
-      .filter(Boolean)
-      .join(' ')
-      .toString();
-    const normalizedCorpus = this.normalizeSourceText(corpus);
-    const normalizedSecurityCorpus = this.normalizeSourceText(
-      [analysis.article.rawContent, JSON.stringify(analysis.securityData ?? {})]
-        .filter(Boolean)
-        .join(' '),
-    );
-    return evidence.some((item) => {
-      const excerpt = this.normalizeSourceText(item.excerpt);
-      const concretePattern: Record<ProtectEvidence['type'], RegExp> = {
-        security:
-          /cve|vulnerab|exploit|attack|authenticat|encrypt|permission|secret|inject\w*|code execution|unauthoriz\w*|privileg\w*|access control|use after free/,
-        reliability:
-          /outage|failure|timeout|latency|error budget|retry|backoff|recovery|failover|incident|replica set.*containers? running|reconnect.*isolated networks?|stops boot|refuses to boot|failed with a 500 error/,
-        testing: /test|load|stress|chaos|benchmark|failure|timeout|latency/,
-        incident: /incident|outage|breach|failure|rollback|postmortem|degrad/,
-        maintenance: /upgrade|rollback|deprecat|migration|patch|backward compat|maintenance/,
-        defensive: /monitor|alert|rate limit|circuit breaker|backoff|recovery|guard|mitigat/,
-      };
-      const evidenceCorpus = item.type === 'security' ? normalizedSecurityCorpus : normalizedCorpus;
-      const exact = evidenceCorpus.includes(excerpt);
-      return (
-        exact &&
-        concretePattern[item.type].test(excerpt) &&
-        !/^(reliable|reliability|secure|security|production-ready|important)( production)?$/.test(
-          excerpt,
-        )
-      );
-    });
-  }
-
-  private normalizeSourceText(value: string): string {
-    return value
-      .replace(/<[^>]*>/g, ' ')
-      .replace(/&(#x?[0-9a-f]+|amp|lt|gt|quot|apos|nbsp);/gi, (_match, entity: string) => {
-        const lower = entity.toLowerCase();
-        if (lower === 'amp') return '&';
-        if (lower === 'lt') return '<';
-        if (lower === 'gt') return '>';
-        if (lower === 'quot') return '"';
-        if (lower === 'apos') return "'";
-        if (lower === 'nbsp') return ' ';
-        const numeric = lower.startsWith('#x')
-          ? Number.parseInt(lower.slice(2), 16)
-          : Number.parseInt(lower.slice(1), 10);
-        return Number.isFinite(numeric) ? String.fromCodePoint(numeric) : ' ';
-      })
-      .toLowerCase()
-      .replace(/[^\p{L}\p{N}]+/gu, ' ')
-      .trim()
-      .replace(/\s+/g, ' ');
-  }
-
-  private fallbackIntro(type: DigestType): string {
-    return type === DigestType.WEEKLY
-      ? "This week's selection covers key engineering topics across backend architecture, infrastructure, and AI engineering."
-      : "Today's selection covers key engineering topics across backend architecture, infrastructure, and AI engineering.";
-  }
-
-  private logModelResult(
-    operation: string,
-    startedAt: number,
-    response:
-      | { model?: unknown; usage?: unknown; choices?: Array<{ finish_reason?: unknown }> }
-      | undefined,
-    outcome: 'model' | 'fallback',
-  ): void {
-    this.logger.info('OpenAI digest completion', {
-      operation,
-      outcome,
-      model: response?.model ?? this.model,
-      finishReason: response?.choices?.[0]?.finish_reason ?? null,
-      latencyMs: Date.now() - startedAt,
-      usage: response?.usage ?? null,
-    });
-  }
+function validateIds(
+  value: unknown,
+  candidates: Map<string, PersonalDigestBatchCandidate>,
+  direction: DigestDirection,
+  limit: number,
+  enforceCandidateQuota: boolean,
+): string[] {
+  if (
+    !Array.isArray(value) ||
+    value.some((item) => typeof item !== 'string') ||
+    value.length > limit ||
+    new Set(value).size !== value.length
+  )
+    throw new Error(`${direction}ArticleIds are invalid or exceed the section limit`);
+  let candidateCount = 0;
+  return (value as string[]).map((id) => {
+    const candidate = candidates.get(id);
+    if (!candidate || !candidate.allowedDirections.includes(direction))
+      throw new Error(`${direction} selection contains an unknown or wrong-section article`);
+    if (enforceCandidateQuota && candidate.isCandidate && ++candidateCount > 2)
+      throw new Error(`${direction} contains more than two candidate-source publications`);
+    return id;
+  });
 }

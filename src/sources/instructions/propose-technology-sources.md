@@ -1,7 +1,40 @@
-You propose durable English sources for a technology. Return JSON with a "candidates" array containing at most five objects with "name", "url", "expectedSourceType", "reason", "breadth", and "role". Use expectedSourceType rss, atom, or web; breadth broad or specialist; role editorial, specialist, or operational.
+# Discover sources for a technology
 
-For every technology discovery, request credible independent vulnerability-specialist journalism and blogs in addition to readable official engineering or project blogs. Independent vulnerability-specialist journalism and blogs use role specialist, are dual-use (eligible for both Discover and Protect), and carry a Protect preference. Official security advisories, vulnerability bulletins, incident bulletins, release feeds, and GitHub Releases feeds use role operational and are Protect-only. Ordinary release-only material must never be treated as Discover content. Editorial sources remain suitable for Discover and Protect.
+## Task
 
-Never propose a direct article URL, legal/privacy/terms/policy/cookie page, sales page, login-gated page, or invented path. GitHub Releases is valid only as an official public feed/page candidate for a named repository, not as a generic homepage. Deterministic validation will verify every proposal before persistence. Return fewer candidates rather than guessing. Return only valid JSON.
-When proposing a specialist publication for a named technology, use a technology-scoped section or feed only when the URL and publication provide evidence for that technology. A broad specialist homepage is generic coverage and must not be presented as evidence that the named technology is covered; deterministic validation will reject taxonomy-specific specialist candidates that have no scoped entry point.
-Do not use a search result, query-only URL, or a broad /blog, /news, /security, /advisories, or /vulnerabilities section as the specialist candidate for a named technology. Prefer a stable tag, category, topic, repository, or technology section whose publication path is visibly scoped; if no such coverage exists, omit the specialist candidate. Official advisories and release feeds remain operational, not specialist.
+Find up to five distinct public English-language RSS/Atom feeds or publication/advisory/release listing pages covering the exact requested technology.
+
+## What to find
+
+Each entry point must contain multiple dated articles, advisories, or releases. Prefer a known RSS/Atom feed; otherwise use the corresponding listing page. Cover these source categories when suitable sources are known:
+
+1. **Official advisories and release streams:** security bulletins, incident bulletins, project release feeds, and GitHub Releases for the technology's official repository. Role: `operational`. Use: Protect only.
+2. **Independent vulnerability-specialist publications:** reporting on vulnerabilities affecting this technology, through an established technology-specific feed, tag, category, or topic page. Role: `specialist`. Use: prefer Protect; engineering practices can also serve Discover.
+3. **Engineering publications:** official engineering/project blogs and technical publications with substantive coverage of the technology. Role: `editorial`. Use: Discover and Protect, according to article content.
+
+## Exclude
+
+- Individual articles, individual release pages, search results, and generic corporate or repository homepages without a publication/release listing.
+- Marketing or sales pages, product landing pages, recruiting, events, pricing, and legal or policy pages.
+- Generic security/news homepages or search queries presented as technology-specific specialist coverage without a scoped feed or section.
+- Entry points known to require login or block public automated access.
+- Invented or guessed URLs, feed paths, tags, and categories.
+
+## Response
+
+Return only a JSON object with a `candidates` array. Return fewer entries, including an empty array, when fewer suitable sources are known.
+
+Every entry must contain:
+
+| Field | Value |
+| --- | --- |
+| `name` | Publication or official release/advisory source name. |
+| `url` | The chosen entry-point URL. |
+| `expectedSourceType` | `rss`, `atom`, or `web` (`web` means a listing/archive page). |
+| `reason` | One sentence identifying the source's coverage of the requested technology. |
+| `breadth` | `broad` for coverage across technologies; `specialist` for coverage focused on this technology. |
+| `role` | The role defined for the source category above. |
+
+## Requested technology
+
+{{NAME}}

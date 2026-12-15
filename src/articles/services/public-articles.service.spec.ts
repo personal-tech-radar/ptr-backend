@@ -61,3 +61,70 @@ describe('PublicArticlesService', () => {
     expect(result).not.toHaveProperty('status');
   });
 });
+
+function queryBuilder(result: unknown = null) {
+  const qb: Record<string, jest.Mock> = {};
+  for (const method of [
+    'innerJoinAndSelect',
+    'where',
+    'andWhere',
+    'orderBy',
+    'addOrderBy',
+    'skip',
+    'take',
+  ])
+    qb[method] = jest.fn().mockReturnValue(qb);
+  qb.getOne = jest.fn().mockResolvedValue(result);
+  qb.getManyAndCount = jest.fn().mockResolvedValue([[result].filter(Boolean), result ? 1 : 0]);
+  return qb;
+}
+
+describe('PublicArticlesService readiness predicates', () => {
+  it('serves a globally accepted article below quality 50 when analysis is ready and current', async () => {
+    const article = {
+      id: 'article-low-quality',
+      title: 'Accepted article',
+      url: 'https://publisher.example/article',
+      source: { id: 'source-1', name: 'Publisher', type: 'rss', deletedAt: null },
+      author: null,
+      publishedAt: new Date('2026-08-01T10:00:00Z'),
+      status: 'analyzed',
+      deletedAt: null,
+    };
+    const analysis = {
+      articleId: article.id,
+      article,
+      fullAnalysisAt: new Date('2026-08-01T11:00:00Z'),
+      invalidatedAt: null,
+      contentClassification: 'discover',
+      qualityScore: 40,
+      shortSummary: 'Accepted summary',
+    };
+    const qb = queryBuilder(analysis);
+    const repo = { createQueryBuilder: jest.fn().mockReturnValue(qb) };
+    const taxonomyLinks = { find: jest.fn().mockResolvedValue([]) };
+    const service = new PublicArticlesService(repo as never, taxonomyLinks as never);
+
+    await expect(service.findOne(article.id)).resolves.toEqual(
+      expect.objectContaining({ id: article.id }),
+    );
+    expect(
+      qb.andWhere.mock.calls.some(([sql]: [string]) => String(sql).includes('qualityScore')),
+    ).toBe(false);
+  });
+
+  it('requires completed, non-invalidated analysis while retaining article and source guards', async () => {
+    const qb = queryBuilder(null);
+    const repo = { createQueryBuilder: jest.fn().mockReturnValue(qb) };
+    const service = new PublicArticlesService(repo as never, { find: jest.fn() } as never);
+
+    await expect(service.findOne('article-1')).rejects.toThrow(
+      'Public article article-1 not found',
+    );
+    expect(qb.where).toHaveBeenCalledWith('analysis.fullAnalysisAt IS NOT NULL');
+    expect(qb.andWhere).toHaveBeenCalledWith('analysis.invalidatedAt IS NULL');
+    expect(qb.andWhere).toHaveBeenCalledWith('a.status = :status', { status: 'analyzed' });
+    expect(qb.andWhere).toHaveBeenCalledWith('a.deletedAt IS NULL');
+    expect(qb.andWhere).toHaveBeenCalledWith('source.deletedAt IS NULL');
+  });
+});

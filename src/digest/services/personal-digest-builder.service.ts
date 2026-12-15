@@ -1,10 +1,13 @@
-import { Injectable, Optional } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { And, Between, In, LessThan, MoreThanOrEqual, Repository } from 'typeorm';
+import { And, Between, In, IsNull, LessThan, MoreThanOrEqual, Not, Repository } from 'typeorm';
 import { ArticleAnalysis } from '../../ai-analysis/entities/article-analysis.entity';
 import { ArticleTechnologyInterest } from '../../ai-analysis/entities/article-technology-interest.entity';
 import { Article, ArticleStatus } from '../../articles/entities/article.entity';
-import { ArticleMaterialType } from '../../ai-analysis/entities/article-analysis.entity';
+import {
+  ArticleMaterialType,
+  ContentClassification,
+} from '../../ai-analysis/entities/article-analysis.entity';
 import { LoggingService } from '../../common/logging/logging.service';
 import { MetricsService } from '../../common/metrics/metrics.service';
 import {
@@ -45,14 +48,8 @@ import {
 import { DigestDirection, DigestItem } from '../entities/digest-item.entity';
 import { Digest, DigestDeliveryMode, DigestStatus, DigestType } from '../entities/digest.entity';
 import { DigestDeliveryFact } from '../entities/digest-delivery-fact.entity';
-import { UserArticleDirection } from '../entities/user-article-direction.entity';
-import {
-  AiDigestService,
-  DigestDirectionClassification,
-  ProtectBatchCandidate,
-} from './ai-digest.service';
+import { AiDigestService, PersonalDigestBatchCandidate } from './ai-digest.service';
 import { DigestEmailItem, EmailTemplateService } from './email-template.service';
-import { isRoutineRelease } from '../../ai-analysis/utils/is-routine-release.util';
 import { getDigestCandidateThresholds } from '../digest-config';
 
 const CONFIG: Record<DigestType, PersonalDigestConfig> = {
@@ -90,9 +87,6 @@ export class PersonalDigestBuilderService {
     private readonly technologyInterestQueryService: TechnologyInterestQueryService,
     @InjectRepository(DigestDeliveryFact)
     private readonly deliveryFactRepo: Repository<DigestDeliveryFact>,
-    @Optional()
-    @InjectRepository(UserArticleDirection)
-    private readonly directionRepo?: Repository<UserArticleDirection>,
   ) {}
 
   async buildForUser(
@@ -133,7 +127,7 @@ export class PersonalDigestBuilderService {
               status: DigestStatus.SENT,
               deliveryMode: DigestDeliveryMode.SCHEDULED,
             },
-            order: { sentAt: 'DESC' },
+            order: { periodEnd: 'DESC' },
           })
         : null;
     const isMondayWindow =
@@ -141,9 +135,10 @@ export class PersonalDigestBuilderService {
     const dailyStart =
       !delivery.windowOverride &&
       !isMondayWindow &&
-      previous?.sentAt &&
-      previous.sentAt > periodStart
-        ? previous.sentAt
+      previous?.periodEnd &&
+      previous.periodEnd > periodStart &&
+      previous.periodEnd <= periodEnd
+        ? previous.periodEnd
         : periodStart;
     const history =
       type === DigestType.WEEKLY
@@ -165,19 +160,68 @@ export class PersonalDigestBuilderService {
     const weeklyDirections = new Map(
       (history ?? []).map((item) => [item.analysis.articleId, item.direction]),
     );
-    const ranked = (
-      await this.scoreForUser(
-        user.id,
-        candidates,
-        type === DigestType.WEEKLY ? weeklyDirections : undefined,
-      )
-    )
-      .filter((item) => item.result.eligible)
+    const scored = await this.scoreForUser(
+      user.id,
+      candidates,
+      type === DigestType.WEEKLY ? weeklyDirections : undefined,
+    );
+    const ranked = scored
+      .filter((item) => type === DigestType.DAILY || item.result.eligible)
       .sort((a, b) => b.result.score - a.result.score);
-    const selected =
+    const deterministicSelected =
       type === DigestType.DAILY
         ? await this.selectDaily(ranked, config.articlesPerDirection, user.id)
-        : this.selectWeekly(ranked, weeklyDirections, config.articlesPerDirection);
+        : this.selectWeekly(ranked, weeklyDirections);
+    let batchSelection: Awaited<ReturnType<typeof this.assembleDigestBatch>>;
+    try {
+      batchSelection = await this.assembleDigestBatch(
+        user,
+        type,
+        deterministicSelected,
+        config.articlesPerDirection,
+        periodStart,
+        periodEnd,
+        weeklyDirections,
+      );
+    } catch (error) {
+      const statistics = await this.buildStatistics(periodStart, periodEnd, 0);
+      const failed = await this.digestRepo.save(
+        this.digestRepo.create({
+          userId: user.id,
+          type,
+          periodKey,
+          periodStart,
+          periodEnd,
+          subject: '',
+          intro: '',
+          htmlBody: '',
+          textBody: '',
+          status: DigestStatus.FAILED,
+          deliveryMode,
+          triggeringAdministratorId: delivery.triggeringAdministratorId ?? null,
+          actualRecipientEmail: delivery.actualRecipientEmail ?? null,
+          sentAt: null,
+          buildDebug: {
+            requestedItemCount: config.articlesPerDirection * 2,
+            fallbackUsed: false,
+            attempts: [],
+            finalWindowHours: config.periodHours,
+            finalSelectedCount: 0,
+            error: this.safeDigestError(error),
+          },
+          statisticsSnapshot: statistics,
+        }),
+      );
+      this.logger.error('Personal digest assembly failed', error, {
+        digestId: failed.id,
+        userId: user.id,
+        type,
+        periodKey,
+      });
+      await this.metricsService.increment('digests_total', { outcome: 'failed', type });
+      throw error;
+    }
+    const selected = batchSelection.items;
     const statistics = await this.buildStatistics(periodStart, periodEnd, selected.length);
 
     if (
@@ -256,10 +300,7 @@ export class PersonalDigestBuilderService {
       this.personalArticleLinkService.findOrCreateLinksBatch(user.id, articleIds, context),
       this.permanentActionService.findOrCreateBatch(user.id, articleIds),
     ]);
-    const intro = await this.aiDigestService.generateIntro(
-      type,
-      selected.map((item) => item.candidate.analysis),
-    );
+    const intro = batchSelection.intro;
     const subject = this.subjectFor(type, periodEnd, user.timezone!, intro, delivery.subjectDate);
     const emailItems: DigestEmailItem[] = selected.map((item) => {
       const analysis = item.candidate.analysis;
@@ -363,6 +404,13 @@ export class PersonalDigestBuilderService {
     return digest;
   }
 
+  private safeDigestError(error: unknown): string {
+    return String(error)
+      .replace(/(?:sk|rk)-[A-Za-z0-9_.*-]+/g, '[redacted-token]')
+      .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, 'Bearer [redacted-token]')
+      .slice(0, 500);
+  }
+
   private subjectFor(
     type: DigestType,
     periodEnd: Date,
@@ -392,10 +440,6 @@ export class PersonalDigestBuilderService {
       .innerJoinAndSelect('article.source', 'source')
       .where('analysis.fullAnalysisAt IS NOT NULL')
       .andWhere('analysis.invalidatedAt IS NULL')
-      .andWhere(
-        `NOT ((COALESCE(article."contentExtractionConfig"->>'method', '') IN ('opengraph', 'json_ld')) AND COALESCE(length(article."rawContent"), 0) < 240)`,
-      )
-      .andWhere('analysis.preScreenIsRelevant = true')
       .andWhere('article.status = :status', { status: ArticleStatus.ANALYZED })
       .andWhere('article.publishedAt >= :periodStart AND article.publishedAt < :periodEnd', {
         periodStart,
@@ -425,8 +469,12 @@ export class PersonalDigestBuilderService {
         analyses.map((analysis) => analysis.article.sourceId),
       ),
     ]);
+    const linksByArticle = new Map<string, typeof links>();
+    for (const link of links) {
+      linksByArticle.set(link.articleId, [...(linksByArticle.get(link.articleId) ?? []), link]);
+    }
     return analyses.map((analysis) => {
-      const articleLinks = links.filter((link) => link.articleId === analysis.articleId);
+      const articleLinks = linksByArticle.get(analysis.articleId) ?? [];
       const candidate: PersonalDigestCandidate = {
         analysis,
         technologyInterestIds: articleLinks.map((link) => link.technologyInterestId),
@@ -456,12 +504,9 @@ export class PersonalDigestBuilderService {
     Array<PersonalDigestScoredCandidate & { direction: DigestDirection; isCandidate: boolean }>
   > {
     const selections = await this.technologyInterestQueryService.findSelectedByUser(userId);
-    const interests = selections
-      .filter((item) => item.kind === TechnologyInterestKind.INTEREST)
-      .map((item) => item.name);
     const technologies = selections
       .filter((item) => item.kind === TechnologyInterestKind.TECHNOLOGY)
-      .map((item) => item.name);
+      .map((item) => item.name.trim().toLocaleLowerCase());
     const sourceIds = [...new Set(scored.map((item) => item.candidate.analysis.article.sourceId))];
     const scoringProfile = await this.userScoringProfileService.buildProfile(userId, sourceIds);
     const verifiedCandidates = await this.candidateRepo.find({
@@ -480,245 +525,58 @@ export class PersonalDigestBuilderService {
       PersonalDigestScoredCandidate & {
         direction: DigestDirection;
         isCandidate: boolean;
-        classification: DigestDirectionClassification;
+        allowedDirections: DigestDirection[];
       }
     > = [];
+
     for (const item of scored) {
-      const existing = this.directionRepo
-        ? await this.directionRepo.findOne({
-            where: { userId, articleId: item.candidate.analysis.articleId },
-          })
-        : null;
-      const rawClassification = await this.aiDigestService.classifyDirection(
-        item.candidate.analysis,
-        interests,
-        technologies,
-      );
-      if (!rawClassification) continue;
-      const classification = this.normalizeClassification(rawClassification);
-      const isReleaseArticle =
-        item.candidate.analysis.materialType === ArticleMaterialType.RELEASE_NOTES ||
-        item.candidate.analysis.releaseData != null;
-      // Release Protect entries must use the persisted, source-grounded Protect analysis. A
-      // classifier excerpt alone must not admit a generic changelog into the section.
+      const analysis = item.candidate.analysis;
+      const allowedDirections = this.allowedDirections(analysis, technologies);
       if (
-        isReleaseArticle &&
-        classification.protectFit &&
-        (!item.candidate.analysis.protectContent?.evidence?.length ||
-          item.candidate.analysis.protectContent.evidence.some((excerpt) => !excerpt.trim()))
-      ) {
-        classification.protectFit = false;
-        classification.protectEvidence = [];
-        if (classification.preferredDirection === DigestDirection.PROTECT) {
-          classification.preferredDirection = classification.discoverFit
-            ? DigestDirection.DISCOVER
-            : null;
-        }
-      }
-      // Let the classifier inspect releases inside the window. Routine releases remain excluded
-      // unless classification supplies grounded Protect evidence for a consequential change.
-      if (
-        isRoutineRelease(item.candidate.analysis) &&
-        !(classification.protectFit && classification.protectEvidence.length > 0)
-      ) {
-        continue;
-      }
-      const source = item.candidate.analysis.article.source;
-      const eligible = (direction: DigestDirection): boolean => {
-        // Operational sources and release-only material are Protect-only, regardless of any
-        // stale or permissive eligibleDirections value persisted on the source row.
-        if (
-          direction === DigestDirection.DISCOVER &&
-          (source?.role === SourceRole.OPERATIONAL ||
-            item.candidate.analysis.materialType === ArticleMaterialType.RELEASE_NOTES ||
-            item.candidate.analysis.releaseData != null)
-        ) {
-          return false;
-        }
-        const configured = source?.eligibleDirections;
-        if (Array.isArray(configured) && configured.length > 0) {
-          return configured.includes(direction as unknown as SourceDirection);
-        }
-        if (source?.role === SourceRole.OPERATIONAL) return direction === DigestDirection.PROTECT;
-        return true;
-      };
-      const sourcePreferred = source?.preferredDirection
-        ? (source.preferredDirection as unknown as DigestDirection)
-        : null;
-      // Only a tech-specific Protect result is subject to the exact selected-technology gate.
-      // Null means the article is interest-scoped or generic; it must not be forced through a
-      // technology comparison and remains eligible when the classifier supplies grounded evidence.
-      const selectedTechnology =
-        item.candidate.analysis.affectedTechnology == null ||
-        technologies.some(
-          (technology) =>
-            technology.trim().toLocaleLowerCase() ===
-            item.candidate.analysis.affectedTechnology!.trim().toLocaleLowerCase(),
-        );
-      const protectAllowed =
-        (sourcePreferred !== DigestDirection.PROTECT ||
-          classification.protectEvidence.length > 0) &&
-        selectedTechnology;
-      if (
-        (!classification.discoverFit || !eligible(DigestDirection.DISCOVER)) &&
-        (!classification.protectFit || !eligible(DigestDirection.PROTECT) || !protectAllowed)
+        allowedDirections.length === 0 ||
+        analysis.contentClassification === ContentClassification.REJECTED
       )
         continue;
-      const preferred = sourcePreferred ?? classification.preferredDirection;
+      const groundedProtect = Boolean(analysis.protectContent?.evidence?.length);
+      const sourcePreferred = analysis.article.source?.preferredDirection as DigestDirection | null;
       const direction =
-        preferred &&
-        this.fitsDirection(classification, preferred) &&
-        eligible(preferred) &&
-        !(
-          sourcePreferred === DigestDirection.PROTECT && classification.protectEvidence.length === 0
-        )
-          ? preferred
-          : existing?.direction &&
-              this.fitsDirection(classification, existing.direction) &&
-              eligible(existing.direction)
-            ? existing.direction
-            : classification.protectFit && eligible(DigestDirection.PROTECT) && protectAllowed
+        sourcePreferred && allowedDirections.includes(sourcePreferred)
+          ? sourcePreferred
+          : analysis.contentClassification === ContentClassification.PROTECT
+            ? DigestDirection.PROTECT
+            : analysis.contentClassification === ContentClassification.BOTH && groundedProtect
               ? DigestDirection.PROTECT
-              : classification.discoverFit && eligible(DigestDirection.DISCOVER)
-                ? DigestDirection.DISCOVER
-                : null;
-      if (!direction) continue;
-      if (this.directionRepo && (!existing || existing.direction !== direction)) {
-        await this.directionRepo.save(
-          existing
-            ? { ...existing, direction }
-            : this.directionRepo.create({
-                userId,
-                articleId: item.candidate.analysis.articleId,
-                direction,
-              }),
-        );
-      }
-      const sourceIsCandidate = candidateSourceIds.has(item.candidate.analysis.article.sourceId);
+              : DigestDirection.DISCOVER;
+      if (!allowedDirections.includes(direction)) continue;
+      const sourceIsCandidate = candidateSourceIds.has(analysis.article.sourceId);
       if (
         sourceIsCandidate &&
-        !this.isCandidateQualityFit(
-          item,
-          direction === DigestDirection.PROTECT &&
-            classification.protectFit &&
-            classification.protectEvidence.length > 0,
-        )
+        !this.isCandidateQualityFit(item, direction === DigestDirection.PROTECT && groundedProtect)
       )
         continue;
       classified.push({
         ...item,
         direction,
+        isCandidate: sourceIsCandidate,
+        allowedDirections,
         result: this.relevanceScoringService.computeScore(
           item.candidate,
           scoringProfile,
           direction,
         ),
-        isCandidate: sourceIsCandidate,
-        classification,
       });
     }
-    const protectCandidates = classified
-      .filter(
-        (item) =>
-          item.classification.protectFit &&
-          item.classification.protectEvidence.length > 0 &&
-          item.direction === DigestDirection.PROTECT,
-      )
-      .map<ProtectBatchCandidate>((item) => ({
-        articleId: item.candidate.analysis.articleId,
-        sourceId: item.candidate.analysis.article.sourceId,
-        publishedAt: item.candidate.analysis.article.publishedAt,
-        title: item.candidate.analysis.article.title,
-        affectedTechnology: item.candidate.analysis.affectedTechnology,
-        securityData: item.candidate.analysis.securityData,
-        isRelease:
-          item.candidate.analysis.materialType === ArticleMaterialType.RELEASE_NOTES ||
-          item.candidate.analysis.releaseData != null,
-        protectEvidence: item.candidate.analysis.protectContent?.evidence ?? [],
-        protectActions: item.candidate.analysis.protectContent?.actions ?? [],
-        summary:
-          item.candidate.analysis.longSummary ??
-          item.candidate.analysis.shortSummary ??
-          item.candidate.analysis.article.summaryFromFeed ??
-          '',
-        sourceRole: item.candidate.analysis.article.source?.role ?? 'unknown',
-        classificationEvidence: item.classification.protectEvidence,
-        relevanceScore: item.result.score,
-      }));
-    const protectSelection = this.aiDigestService.selectProtectBatch
-      ? await this.aiDigestService.selectProtectBatch(protectCandidates, perDirection)
-      : { articleIds: protectCandidates.map((candidate) => candidate.articleId), reasons: {} };
-    const selectedProtectIds = new Set(protectSelection.articleIds);
-    const selected: Array<
-      PersonalDigestScoredCandidate & {
-        direction: DigestDirection;
-        isCandidate: boolean;
-        classification: DigestDirectionClassification;
-      }
-    > = [];
-    const counts = new Map<DigestDirection, number>();
-    const used = new Set<string>();
-    const add = (item: (typeof classified)[number]) => {
-      const count = counts.get(item.direction) ?? 0;
-      const directionLimit = perDirection;
-      if (
-        used.has(item.candidate.analysis.articleId) ||
-        count >= directionLimit ||
-        selected.length >= perDirection * 2
-      ) {
-        return false;
-      }
-      used.add(item.candidate.analysis.articleId);
-      counts.set(item.direction, count + 1);
-      selected.push(item);
-      return true;
-    };
-    const ranked = [...classified].sort(
-      (a, b) =>
-        b.result.score +
-        Number(b.candidate.analysis.qualityScore ?? 0) * 0.1 -
-        (a.result.score + Number(a.candidate.analysis.qualityScore ?? 0) * 0.1),
-    );
+
     const rankOf = (item: (typeof classified)[number]) =>
       item.result.score + Number(item.candidate.analysis.qualityScore ?? 0) * 0.1;
-    const reserved = new Map<DigestDirection, number>();
-    const allocateSection = (direction: DigestDirection) => {
-      for (const item of ranked) {
-        if (item.direction !== direction) continue;
-        if (
-          direction === DigestDirection.PROTECT &&
-          protectCandidates.length > 0 &&
-          !selectedProtectIds.has(item.candidate.analysis.articleId)
-        ) {
-          continue;
-        }
-        if (!item.isCandidate) {
-          add(item);
-          continue;
-        }
-        if ((reserved.get(direction) ?? 0) >= 2) continue;
-        if (add(item)) {
-          reserved.set(direction, (reserved.get(direction) ?? 0) + 1);
-          continue;
-        }
-        // A candidate may replace a similarly ranked item in its own section, but never a
-        // materially stronger fit. Protect is allocated first so Discover cannot crowd it out.
-        const replaceIndex = selected.reduce<number | null>((weakestIndex, selectedItem, index) => {
-          if (selectedItem.direction !== item.direction) return weakestIndex;
-          if (weakestIndex === null) return index;
-          return rankOf(selectedItem) < rankOf(selected[weakestIndex]) ? index : weakestIndex;
-        }, null);
-        if (replaceIndex !== null && rankOf(item) + 5 >= rankOf(selected[replaceIndex])) {
-          const replaced = selected[replaceIndex];
-          used.delete(replaced.candidate.analysis.articleId);
-          selected[replaceIndex] = item;
-          used.add(item.candidate.analysis.articleId);
-          reserved.set(direction, (reserved.get(direction) ?? 0) + 1);
-        }
-      }
-    };
-    allocateSection(DigestDirection.PROTECT);
-    allocateSection(DigestDirection.DISCOVER);
+    const ranked = [...classified].sort((a, b) => rankOf(b) - rankOf(a));
+    const selected = [DigestDirection.PROTECT, DigestDirection.DISCOVER].flatMap((direction) => {
+      const section = ranked.filter((item) => item.direction === direction);
+      const candidates = section.filter((item) => item.isCandidate);
+      const regular = section.filter((item) => !item.isCandidate);
+      // Keep every eligible input visible to the single batch model; final candidate quota is validated on the response.
+      return [...regular, ...candidates];
+    });
     return selected.sort(
       (a, b) =>
         (a.direction === DigestDirection.DISCOVER ? 0 : 1) -
@@ -726,44 +584,171 @@ export class PersonalDigestBuilderService {
     );
   }
 
-  private normalizeClassification(
-    value: DigestDirectionClassification | DigestDirection,
-  ): DigestDirectionClassification {
-    if (value === DigestDirection.DISCOVER) {
-      return {
-        discoverFit: true,
-        protectFit: false,
-        protectEvidence: [],
-        preferredDirection: value,
-      };
+  private async assembleDigestBatch(
+    user: User,
+    type: DigestType,
+    deterministicSelected: Array<
+      PersonalDigestScoredCandidate & {
+        direction: DigestDirection;
+        isCandidate?: boolean;
+        allowedDirections?: DigestDirection[];
+      }
+    >,
+    perDirection: number,
+    periodStart: Date,
+    periodEnd: Date,
+    historicalDirections: Map<string, DigestDirection>,
+  ): Promise<{
+    items: Array<
+      PersonalDigestScoredCandidate & { direction: DigestDirection; isCandidate?: boolean }
+    >;
+    intro: string;
+  }> {
+    if (deterministicSelected.length === 0) return { items: [], intro: '' };
+    const selections = await this.technologyInterestQueryService.findSelectedByUser(user.id);
+    const technologies = selections
+      .filter((item) => item.kind === TechnologyInterestKind.TECHNOLOGY)
+      .map((item) => item.name.trim().toLocaleLowerCase());
+    const articleIds = deterministicSelected.map((item) => item.candidate.analysis.articleId);
+    const links = await this.articleTechnologyInterestRepo.find({
+      where: { articleId: In(articleIds) },
+      relations: { technologyInterest: true },
+    });
+    const linksByArticle = new Map<string, typeof links>();
+    for (const link of links) {
+      linksByArticle.set(link.articleId, [...(linksByArticle.get(link.articleId) ?? []), link]);
     }
-    if (value === DigestDirection.PROTECT) {
-      return {
-        discoverFit: false,
-        protectFit: true,
-        protectEvidence: [],
-        preferredDirection: value,
-      };
-    }
+    const candidates: PersonalDigestBatchCandidate[] = deterministicSelected.flatMap((item) => {
+      const analysis = item.candidate.analysis;
+      if (!analysis.contentClassification) return [];
+      const historicalDirection = historicalDirections.get(analysis.articleId) ?? null;
+      const allowed =
+        type === DigestType.WEEKLY
+          ? historicalDirection &&
+            this.allowedDirections(analysis, technologies).includes(historicalDirection)
+            ? [historicalDirection]
+            : []
+          : this.allowedDirections(analysis, technologies);
+      if (allowed.length === 0) return [];
+      const articleLinks = linksByArticle.get(analysis.articleId) ?? [];
+      return [
+        {
+          articleId: analysis.articleId,
+          isCandidate: item.isCandidate ?? false,
+          sourceId: analysis.article.sourceId,
+          sourceName: analysis.article.source?.name ?? '',
+          title: analysis.displayHeadline ?? analysis.article.title,
+          originalTitle: analysis.article.title,
+          globalClassification: analysis.contentClassification,
+          sourceRole: analysis.article.source?.role ?? null,
+          sourceEligibleDirections: analysis.article.source?.eligibleDirections ?? null,
+          affectedTechnology: analysis.affectedTechnology,
+          protectSummary: analysis.protectContent?.summary ?? null,
+          protectEvidence: analysis.protectContent?.evidence ?? [],
+          protectActions: analysis.protectContent?.actions ?? [],
+          publishedAt: analysis.article.publishedAt?.toISOString?.() ?? null,
+          shortSummary: analysis.shortSummary ?? '',
+          longSummary: analysis.longSummary ?? '',
+          technologySignals: articleLinks
+            .filter((link) => link.technologyInterest.kind === TechnologyInterestKind.TECHNOLOGY)
+            .map((link) => link.technologyInterest.name),
+          interestSignals: articleLinks
+            .filter((link) => link.technologyInterest.kind === TechnologyInterestKind.INTEREST)
+            .map((link) => link.technologyInterest.name),
+          relevanceScore: analysis.relevanceScore,
+          qualityScore: analysis.qualityScore,
+          finalScore: analysis.finalScore,
+          allowedDirections: allowed,
+          historicalDirection,
+        },
+      ];
+    });
+    if (candidates.length === 0) return { items: [], intro: '' };
+    const batch = await this.aiDigestService.assemblePersonalDigest(
+      type,
+      {
+        interests: selections
+          .filter((item) => item.kind === TechnologyInterestKind.INTEREST)
+          .map((item) => item.name),
+        technologies: selections
+          .filter((item) => item.kind === TechnologyInterestKind.TECHNOLOGY)
+          .map((item) => item.name),
+      },
+      candidates,
+      { discover: perDirection, protect: perDirection },
+      {
+        periodStart: periodStart.toISOString(),
+        periodEnd: periodEnd.toISOString(),
+        timezone: user.timezone!,
+      },
+    );
+    const selectedDirections = new Map<string, DigestDirection>();
+    for (const articleId of batch.discoverArticleIds)
+      selectedDirections.set(articleId, DigestDirection.DISCOVER);
+    for (const articleId of batch.protectArticleIds)
+      selectedDirections.set(articleId, DigestDirection.PROTECT);
+    const finalProfile = await this.userScoringProfileService.buildProfile(user.id, [
+      ...new Set(deterministicSelected.map((item) => item.candidate.analysis.article.sourceId)),
+    ]);
+    const candidatesById = new Map(
+      deterministicSelected.map((item) => [item.candidate.analysis.articleId, item]),
+    );
     return {
-      discoverFit: value.discoverFit === true,
-      protectFit: value.protectFit === true,
-      protectEvidence: Array.isArray(value.protectEvidence) ? value.protectEvidence : [],
-      preferredDirection:
-        value.preferredDirection === DigestDirection.DISCOVER ||
-        value.preferredDirection === DigestDirection.PROTECT
-          ? value.preferredDirection
-          : null,
+      items: [...selectedDirections.entries()].map(([articleId, direction]) => {
+        const item = candidatesById.get(articleId)!;
+        return {
+          ...item,
+          direction,
+          result: this.relevanceScoringService.computeScore(
+            item.candidate,
+            finalProfile,
+            direction,
+          ),
+        };
+      }),
+      intro: batch.intro,
     };
   }
 
-  private fitsDirection(
-    classification: DigestDirectionClassification,
-    direction: DigestDirection,
-  ): boolean {
-    return direction === DigestDirection.DISCOVER
-      ? classification.discoverFit
-      : classification.protectFit;
+  private allowedDirections(
+    analysis: ArticleAnalysis,
+    selectedTechnologies: string[],
+  ): DigestDirection[] {
+    if (
+      !analysis.contentClassification ||
+      analysis.contentClassification === ContentClassification.REJECTED
+    )
+      return [];
+    let directions =
+      analysis.contentClassification === ContentClassification.PROTECT
+        ? [DigestDirection.PROTECT]
+        : analysis.contentClassification === ContentClassification.DISCOVER
+          ? [DigestDirection.DISCOVER]
+          : [DigestDirection.DISCOVER, DigestDirection.PROTECT];
+    const source = analysis.article.source;
+    if (
+      source?.role === SourceRole.OPERATIONAL ||
+      analysis.materialType === ArticleMaterialType.RELEASE_NOTES ||
+      analysis.releaseData !== null
+    ) {
+      directions = directions.filter((direction) => direction !== DigestDirection.DISCOVER);
+    }
+    if (Array.isArray(source?.eligibleDirections)) {
+      directions = directions.filter((direction) =>
+        source.eligibleDirections!.includes(direction as unknown as SourceDirection),
+      );
+    }
+    if (directions.includes(DigestDirection.PROTECT)) {
+      const exactTechnology = analysis.affectedTechnology?.trim().toLocaleLowerCase();
+      if (
+        !exactTechnology ||
+        !selectedTechnologies.includes(exactTechnology) ||
+        !analysis.protectContent?.evidence?.length
+      ) {
+        directions = directions.filter((direction) => direction !== DigestDirection.PROTECT);
+      }
+    }
+    return directions;
   }
 
   private isCandidateQualityFit(
@@ -775,10 +760,8 @@ export class PersonalDigestBuilderService {
       (analysis.qualityScore !== null && analysis.qualityScore !== undefined) ||
       (analysis.relevanceScore !== null && analysis.relevanceScore !== undefined) ||
       (analysis.materialType !== null && analysis.materialType !== undefined) ||
-      analysis.shouldIncludeInDailyDigest !== undefined;
+      analysis.fullAnalysisAt !== null;
     if (!hasQualityMetadata) return true;
-    if (analysis.materialType === ArticleMaterialType.OPINION) return false;
-    if (analysis.shouldIncludeInDailyDigest === false && !hasGroundedProtect) return false;
     const qualityScore = Number(analysis.qualityScore);
     const relevanceScore = Number(analysis.relevanceScore);
     if (!Number.isFinite(qualityScore) || qualityScore < this.candidateThresholds.minQualityScore)
@@ -794,17 +777,21 @@ export class PersonalDigestBuilderService {
   private selectWeekly(
     scored: PersonalDigestScoredCandidate[],
     directions: Map<string, DigestDirection>,
-    limit: number,
   ): Array<PersonalDigestScoredCandidate & { direction: DigestDirection }> {
-    const counts = new Map<DigestDirection, number>();
     const used = new Set<string>();
     const selected: Array<PersonalDigestScoredCandidate & { direction: DigestDirection }> = [];
     for (const item of scored) {
       const articleId = item.candidate.analysis.articleId;
       const direction = directions.get(articleId);
-      if (!direction || used.has(articleId) || (counts.get(direction) ?? 0) >= limit) continue;
+      if (
+        !direction ||
+        used.has(articleId) ||
+        !item.candidate.analysis.fullAnalysisAt ||
+        item.candidate.analysis.invalidatedAt !== null ||
+        item.candidate.analysis.contentClassification === ContentClassification.REJECTED
+      )
+        continue;
       used.add(articleId);
-      counts.set(direction, (counts.get(direction) ?? 0) + 1);
       selected.push({ ...item, direction });
     }
     return selected;
@@ -921,7 +908,7 @@ export class PersonalDigestBuilderService {
         direction: directionByArticle.get(articleId),
       }))
       .filter((item): item is { analysis: ArticleAnalysis; direction: DigestDirection } =>
-        Boolean(item.analysis && item.direction),
+        Boolean(item.analysis && item.direction && this.isLiveAnalysis(item.analysis)),
       );
   }
 
@@ -960,8 +947,19 @@ export class PersonalDigestBuilderService {
         direction: directionByArticle.get(articleId),
       }))
       .filter((item): item is { analysis: ArticleAnalysis; direction: DigestDirection } =>
-        Boolean(item.analysis && item.direction),
+        Boolean(item.analysis && item.direction && this.isLiveAnalysis(item.analysis)),
       );
+  }
+
+  private isLiveAnalysis(analysis: ArticleAnalysis): boolean {
+    return (
+      Boolean(analysis.fullAnalysisAt) &&
+      analysis.invalidatedAt === null &&
+      analysis.contentClassification !== ContentClassification.REJECTED &&
+      analysis.article?.status === ArticleStatus.ANALYZED &&
+      analysis.article.deletedAt === null &&
+      analysis.article.source?.deletedAt === null
+    );
   }
 
   private async buildStatistics(
@@ -976,7 +974,7 @@ export class PersonalDigestBuilderService {
     const [
       sourceCount,
       publicationsProcessed,
-      preAnalyzed,
+      analyzedInWindow,
       fullyAnalyzed,
       totalArticlesInDb,
       feedSourcesActive,
@@ -988,7 +986,7 @@ export class PersonalDigestBuilderService {
     ] = await Promise.all([
       sourceCountQuery.getRawOne<{ sources: string }>(),
       this.articleRepo.count({ where: { contentFetchedAt: Between(periodStart, periodEnd) } }),
-      this.analysisRepo.count({ where: { preScreenAt: Between(periodStart, periodEnd) } }),
+      this.analysisRepo.count({ where: { fullAnalysisAt: Between(periodStart, periodEnd) } }),
       this.analysisRepo.count({ where: { fullAnalysisAt: Between(periodStart, periodEnd) } }),
       this.articleRepo.count(),
       this.sourceRepo.count({
@@ -1006,7 +1004,7 @@ export class PersonalDigestBuilderService {
     return {
       windowHours: Math.round((periodEnd.getTime() - periodStart.getTime()) / 3_600_000),
       articlesIngested: publicationsProcessed,
-      articlesPassedPreanalysis: preAnalyzed,
+      articlesPassedPreanalysis: analyzedInWindow,
       articlesAnalyzed: fullyAnalyzed,
       totalArticlesInDb,
       totalSourcesActive: feedSourcesActive + webSourcesActive,

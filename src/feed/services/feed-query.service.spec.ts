@@ -3,10 +3,38 @@ import { ArticleStatus } from '../../articles/entities/article.entity';
 import { DigestDirection } from '../../digest/entities/digest-item.entity';
 import { ArticleMaterialType } from '../../ai-analysis/entities/article-analysis.entity';
 import { SourceDirection, SourceRole } from '../../sources/entities/source.entity';
+import { resolveDirection } from '../../scoring/scoring.types';
 
 describe('FeedQueryService', () => {
-  it('infers Protect for operational or Protect-only sources even without security keywords', () => {
-    const service = Object.create(FeedQueryService.prototype) as FeedQueryService;
+  it('skips analyses with no allowed direction instead of dereferencing an undefined score', async () => {
+    const computeScore = jest.fn();
+    const service = new FeedQueryService(
+      {} as any,
+      { find: jest.fn().mockResolvedValue([]) } as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      { buildProfile: jest.fn().mockResolvedValue({}) } as any,
+      { computeScore } as any,
+      {} as any,
+    );
+
+    const result = await (service as any).scoreCandidates(
+      'user-1',
+      [{
+        articleId: 'rejected',
+        contentClassification: 'rejected',
+        article: { sourceId: 'source-1' },
+      }],
+      false,
+    );
+
+    expect(result).toEqual([]);
+    expect(computeScore).not.toHaveBeenCalled();
+  });
+
+  it('resolves direction through the shared feed resolver before scoring and capping', () => {
     const base = {
       article: {
         title: 'Release notes for the platform',
@@ -22,9 +50,9 @@ describe('FeedQueryService', () => {
       releaseData: null,
     } as any;
 
-    expect((service as any).inferDirection(base)).toBe(DigestDirection.PROTECT);
+    expect(resolveDirection(base)).toBe(DigestDirection.PROTECT);
     expect(
-      (service as any).inferDirection({
+      resolveDirection({
         ...base,
         article: {
           ...base.article,
@@ -33,7 +61,7 @@ describe('FeedQueryService', () => {
       }),
     ).toBe(DigestDirection.PROTECT);
     expect(
-      (service as any).inferDirection({
+      resolveDirection({
         ...base,
         article: {
           ...base.article,
@@ -41,7 +69,7 @@ describe('FeedQueryService', () => {
         },
         materialType: ArticleMaterialType.RELEASE_NOTES,
       }),
-    ).toBe(DigestDirection.PROTECT);
+    ).toBe(DigestDirection.DISCOVER);
   });
 
   it('builds a taxonomy-scored flat feed without legacy stream repositories', async () => {
@@ -93,12 +121,8 @@ describe('FeedQueryService', () => {
       status: ArticleStatus.ANALYZED,
     });
     expect(
-      analysisQb.andWhere.mock.calls.some(([sql]: [string]) =>
-        sql.includes(
-          `NOT ((COALESCE(a."contentExtractionConfig"->>'method', '') IN ('opengraph', 'json_ld')) AND COALESCE(length(a."rawContent"), 0) < 240)`,
-        ),
-      ),
-    ).toBe(true);
+      analysisQb.andWhere.mock.calls.some(([sql]: [string]) => sql.includes('preScreenIsRelevant')),
+    ).toBe(false);
   });
 
   it('scores and renders an ordinary Protect-only source as Protect', async () => {

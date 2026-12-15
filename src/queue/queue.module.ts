@@ -31,7 +31,7 @@ import { AdminJobsController } from './controllers/admin-jobs.controller';
       {
         name: QUEUE_ARTICLE_ANALYSIS,
         defaultJobOptions: {
-          attempts: 3,
+          attempts: 1,
           removeOnComplete: { age: 2592000 },
           removeOnFail: { age: 2592000 },
         },
@@ -39,7 +39,7 @@ import { AdminJobsController } from './controllers/admin-jobs.controller';
       {
         name: QUEUE_DIGEST,
         defaultJobOptions: {
-          attempts: 3,
+          attempts: 1,
           removeOnComplete: { age: 2592000 },
           removeOnFail: { age: 2592000 },
         },

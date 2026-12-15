@@ -10,6 +10,8 @@ import {
   AdminJobsResponseDto,
   AdminJobsSummaryDto,
   AdminQueueName,
+  AdminJobType,
+  AdminJobResult,
 } from '../dto/admin-jobs.dto';
 import {
   TaxonomySourceDiscoveryRequest,
@@ -46,6 +48,14 @@ export type PreparedTaxonomyDiscoveryRetry = PreparedArticleAnalysisRetry;
 
 // Bound digest fan-out across persistence, scoring, and mail delivery.
 export const DIGEST_QUEUE_CONCURRENCY = parseInt(process.env.DIGEST_QUEUE_CONCURRENCY || '5', 10);
+
+export function getUtcWeekKey(date = new Date()): string {
+  const thursday = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+  thursday.setUTCDate(thursday.getUTCDate() + 4 - (thursday.getUTCDay() || 7));
+  const yearStart = new Date(Date.UTC(thursday.getUTCFullYear(), 0, 1));
+  const week = Math.ceil(((thursday.getTime() - yearStart.getTime()) / 86_400_000 + 1) / 7);
+  return `${thursday.getUTCFullYear()}-W${String(week).padStart(2, '0')}`;
+}
 
 @Injectable()
 export class QueueService {
@@ -207,11 +217,11 @@ export class QueueService {
     );
   }
 
-  async addTechnicalHistoryCleanupJob(bucket = Math.floor(Date.now() / 300_000)): Promise<void> {
+  async addTechnicalHistoryCleanupJob(weekKey = getUtcWeekKey()): Promise<void> {
     await this.feedFetchQueue.add(
       'cleanup-technical-history',
       {},
-      { jobId: `technical-cleanup-${bucket}` },
+      { jobId: `technical-cleanup-${weekKey}` },
     );
   }
 
@@ -252,6 +262,7 @@ export class QueueService {
     state?: (typeof ADMIN_JOB_STATES)[number],
     page = 1,
     limit = 20,
+    jobType?: AdminJobType,
   ): Promise<AdminJobsResponseDto> {
     const safePage = Math.max(1, page);
     const safeLimit = Math.min(100, Math.max(1, limit));
@@ -261,7 +272,11 @@ export class QueueService {
       await Promise.all(
         entries.map(async ([queue, bullQueue]) => {
           const records = await bullQueue.getJobs(states as JobType[], 0, -1);
-          return Promise.all(records.map((job) => this.toAdminJob(queue, job)));
+          return Promise.all(
+            records
+              .filter((job) => !jobType || job.name === jobType)
+              .map((job) => this.toAdminJob(queue, job)),
+          );
         }),
       )
     )
@@ -360,8 +375,8 @@ export class QueueService {
     return {
       queue: queue as AdminQueueName,
       id: String(job.id),
-      type: job.name,
-      name: job.name,
+      type: job.name as AdminJobType,
+      name: job.name as AdminJobType,
       state: state as AdminJobDto['state'],
       timestamp: job.timestamp,
       processedOn: job.processedOn ?? null,
@@ -371,6 +386,7 @@ export class QueueService {
       // A retry that eventually completes is a success; stacktrace remains available as diagnostics.
       failedReason: state === 'completed' ? null : (job.failedReason ?? null),
       attemptErrors,
+      result: this.toAdminJobResult(job.name, job.returnvalue),
       reference: reference
         ? {
             type: reference[0] as NonNullable<AdminJobDto['reference']>['type'],
@@ -378,6 +394,49 @@ export class QueueService {
           }
         : null,
     };
+  }
+
+  private toAdminJobResult(jobName: string, value: unknown): AdminJobResult | null {
+    if (!value || typeof value !== 'object') return null;
+    const result = value as Record<string, unknown>;
+    if (
+      jobName === 'fetch-source' &&
+      result.outcome === 'skipped' &&
+      result.reason === 'source_missing' &&
+      typeof result.sourceId === 'string'
+    ) {
+      return {
+        outcome: 'skipped',
+        reason: 'source_missing',
+        sourceId: result.sourceId,
+      };
+    }
+    if (
+      jobName === 'cleanup-technical-history' &&
+      result.outcome === 'completed' &&
+      (typeof result.cutoff === 'string' || result.cutoff instanceof Date) &&
+      result.removed &&
+      typeof result.removed === 'object'
+    ) {
+      const removed = result.removed as Record<string, unknown>;
+      const counts = [
+        removed.ingestionAttempts,
+        removed.discoveryQuotaRecords,
+        removed.discoveryRequests,
+      ];
+      if (counts.every((count) => Number.isInteger(count) && (count as number) >= 0)) {
+        return {
+          outcome: 'completed',
+          cutoff: new Date(result.cutoff as string | Date).toISOString(),
+          removed: {
+            ingestionAttempts: removed.ingestionAttempts as number,
+            discoveryQuotaRecords: removed.discoveryQuotaRecords as number,
+            discoveryRequests: removed.discoveryRequests as number,
+          },
+        };
+      }
+    }
+    return null;
   }
 
   private queueEntries(): Array<[string, Queue]> {

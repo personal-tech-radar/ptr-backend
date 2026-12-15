@@ -95,6 +95,7 @@ export class TaxonomySourceDiscoveryProcessor extends WorkerHost {
             taxonomy.name,
             taxonomy.kind,
             firstRound.rejectedProposals,
+            { followUp: true },
           ),
           firstRound.seenUrls,
         );

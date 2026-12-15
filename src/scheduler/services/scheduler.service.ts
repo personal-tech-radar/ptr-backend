@@ -5,6 +5,7 @@ import { LoggingService } from '../../common/logging/logging.service';
 import { QueueService } from '../../queue/services/queue.service';
 import { IngestionScheduleService } from './ingestion-schedule.service';
 import { TaxonomySourceDiscoverySweepService } from '../../taxonomy/services/taxonomy-source-discovery-sweep.service';
+import { getUtcWeekKey } from '../../queue/services/queue.service';
 
 @Injectable()
 export class SchedulerService implements OnModuleInit {
@@ -28,7 +29,7 @@ export class SchedulerService implements OnModuleInit {
         ),
       );
       await this.queueService.addDigestSweepJob(bucket);
-      await this.queueService.addTechnicalHistoryCleanupJob(bucket);
+      await this.queueService.addTechnicalHistoryCleanupJob(getUtcWeekKey());
       await this.taxonomyDiscoverySweepService.run();
       this.logger.info('Scheduler orchestrator dispatched due work', {
         bucket,
