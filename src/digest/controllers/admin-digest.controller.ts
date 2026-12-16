@@ -27,6 +27,7 @@ import {
 } from '../dto/admin-send-daily-digest.dto';
 import { AdminDigestDeliveryService } from '../services/admin-digest-delivery.service';
 import { AdminDigestReplayService } from '../services/admin-digest-replay.service';
+import type { AdminDatedTriggerResult } from '../services/admin-digest-replay.service';
 import { AdminReplayDailyDigestDto, AdminReplayDigestDto } from '../dto/admin-replay-digest.dto';
 
 @ApiTags('Admin - Digests')
@@ -140,7 +141,16 @@ export class AdminDigestController {
   async trigger(
     @Body() dto: TriggerDigestDto,
     @CurrentAdmin() administrator: CurrentAdministrator,
-  ): Promise<{ accepted: true; digestId: string }> {
+  ): Promise<{ accepted: true; digestId: string } | AdminDatedTriggerResult> {
+    if (dto.date) {
+      return this.adminDigestReplayService.triggerDated(
+        dto.userId,
+        dto.type,
+        dto.date,
+        administrator.id,
+        administrator.email,
+      );
+    }
     const digest = await this.digestBootstrapService.buildAdministratorPreview(
       dto.userId,
       dto.type,

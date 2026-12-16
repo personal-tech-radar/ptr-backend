@@ -7,6 +7,7 @@ import {
   addDaysToDateString,
   getLocalDateString,
   getLocalTimeParts,
+  zonedDateTimeUTC,
   zonedEndOfDayExclusiveUTC,
   zonedStartOfDayUTC,
 } from '../../common/util/timezone.util';
@@ -26,6 +27,14 @@ export interface AdminReplayDailyResult {
   digestId: string;
 }
 
+export interface AdminDatedTriggerResult {
+  accepted: boolean;
+  digestId: string;
+  status: DigestStatus;
+  queued: boolean;
+  reused: boolean;
+}
+
 @Injectable()
 export class AdminDigestReplayService {
   constructor(
@@ -36,6 +45,55 @@ export class AdminDigestReplayService {
     private readonly dataSource: DataSource,
   ) {}
 
+  async triggerDated(
+    userId: string,
+    type: DigestType,
+    date: string,
+    administratorId: string,
+    administratorEmail: string,
+  ): Promise<AdminDatedTriggerResult> {
+    return this.withReplayLock(`${administratorId}:${userId}:trigger:${type}:${date}`, async () => {
+      const user = await this.users.findById(userId);
+      const timezone = this.validateTimezone(user.timezone);
+      this.validateDate(date, timezone, 'date');
+      if (date >= getLocalDateString(new Date(), timezone)) {
+        throw new BadRequestException('date must be a completed day in the target user timezone');
+      }
+      if (type === DigestType.WEEKLY) this.validateFridayInTimezone(date, timezone);
+
+      const periodKey = `admin-trigger:${administratorId}:${type}:${date}`;
+      const existing = await this.digestRepo.findOne({ where: { userId, type, periodKey } });
+      const digest =
+        existing ??
+        (await this.bootstrap.buildAdministratorDatedPreview(
+          userId,
+          type,
+          periodKey,
+          administratorId,
+          administratorEmail,
+          type === DigestType.DAILY
+            ? {
+                periodStart: zonedDateTimeUTC(date, 0, 0, timezone),
+                periodEnd: zonedDateTimeUTC(addDaysToDateString(date, 1), 0, 0, timezone),
+              }
+            : this.weeklyPreviewWindow(date, timezone),
+          date,
+        ));
+      // A dated trigger never retries a persisted FAILED snapshot, even when it contains
+      // renderable bodies from a previous stage; old replay/resend paths retain their retry rules.
+      const failed = digest.status === DigestStatus.FAILED;
+      const queued = !failed && this.shouldQueue(digest);
+      if (queued) await this.queue.addResendDigestJob(digest.id);
+      return {
+        accepted: !failed,
+        digestId: digest.id,
+        status: digest.status,
+        queued,
+        reused: Boolean(existing),
+      };
+    });
+  }
+
   async replayDaily(
     userId: string,
     date: string,
@@ -44,8 +102,9 @@ export class AdminDigestReplayService {
   ): Promise<AdminReplayDailyResult> {
     return this.withReplayLock(`${administratorId}:${userId}:daily:${date}`, async () => {
       const user = await this.users.findById(userId);
-      this.validateDate(date, user.timezone!, 'date');
-      if (date >= getLocalDateString(new Date(), user.timezone!)) {
+      const timezone = this.validateTimezone(user.timezone);
+      this.validateDate(date, timezone, 'date');
+      if (date >= getLocalDateString(new Date(), timezone)) {
         throw new BadRequestException('date must be a completed day in the target user timezone');
       }
       const periodKey = `admin-replay:${administratorId}:daily:${date}`;
@@ -66,7 +125,7 @@ export class AdminDigestReplayService {
           },
           date,
         ));
-      if (digest.status !== DigestStatus.SENT) await this.queue.addResendDigestJob(digest.id);
+      if (this.shouldQueue(digest)) await this.queue.addResendDigestJob(digest.id);
       return { accepted: true, date, digestId: digest.id };
     });
   }
@@ -80,7 +139,8 @@ export class AdminDigestReplayService {
     return this.withReplayLock(`${administratorId}:${userId}:workweek:${friday}`, async () => {
       this.validateFriday(friday);
       const user = await this.users.findById(userId);
-      if (friday >= getLocalDateString(new Date(), user.timezone!)) {
+      const timezone = this.validateTimezone(user.timezone);
+      if (friday >= getLocalDateString(new Date(), timezone)) {
         throw new BadRequestException(
           'friday must be a completed date in the target user timezone',
         );
@@ -109,7 +169,7 @@ export class AdminDigestReplayService {
             date,
           ));
         dailyDigestIds.push(digest.id);
-        if (digest.status !== DigestStatus.SENT) await this.queue.addResendDigestJob(digest.id);
+        if (this.shouldQueue(digest)) await this.queue.addResendDigestJob(digest.id);
       }
 
       const weeklyPeriodKey = `admin-replay:${administratorId}:weekly:${friday}`;
@@ -131,7 +191,7 @@ export class AdminDigestReplayService {
           friday,
           dailyDigestIds,
         ));
-      if (weekly.status !== DigestStatus.SENT) await this.queue.addResendDigestJob(weekly.id);
+      if (this.shouldQueue(weekly)) await this.queue.addResendDigestJob(weekly.id);
       return { accepted: true, friday, dailyDigestIds, weeklyDigestId: weekly.id };
     });
   }
@@ -161,6 +221,25 @@ export class AdminDigestReplayService {
     }
   }
 
+  private validateFridayInTimezone(date: string, timezone: string): void {
+    if (getLocalTimeParts(zonedDateTimeUTC(date, 0, 0, timezone), timezone).weekday !== 'Fri') {
+      throw new BadRequestException('date must be a Friday for a Weekly digest');
+    }
+  }
+
+  private weeklyPreviewWindow(
+    date: string,
+    timezone: string,
+  ): {
+    periodStart: Date;
+    periodEnd: Date;
+  } {
+    const periodEnd = zonedDateTimeUTC(date, 14, 0, timezone);
+    const periodStartDate = addDaysToDateString(date, -7);
+    const periodStart = zonedDateTimeUTC(periodStartDate, 14, 0, timezone);
+    return { periodStart, periodEnd };
+  }
+
   private validateDate(date: string, timezone: string, field: string): void {
     const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
     if (!match) throw new BadRequestException(`${field} must be YYYY-MM-DD`);
@@ -177,5 +256,35 @@ export class AdminDigestReplayService {
     ) {
       throw new BadRequestException('friday must be a Friday');
     }
+  }
+
+  private validateTimezone(timezone: string | null | undefined): string {
+    if (!timezone || !timezone.trim()) {
+      throw new BadRequestException('target user timezone must be a valid IANA timezone');
+    }
+    try {
+      new Intl.DateTimeFormat('en-US', { timeZone: timezone }).format();
+    } catch {
+      throw new BadRequestException('target user timezone must be a valid IANA timezone');
+    }
+    return timezone;
+  }
+
+  private shouldQueue(
+    digest: Pick<Digest, 'status' | 'htmlBody' | 'textBody' | 'buildDebug'>,
+  ): boolean {
+    if (digest.status === DigestStatus.SENT || digest.status === DigestStatus.SKIPPED_EMPTY) {
+      return false;
+    }
+    return !this.isFailedBuild(digest);
+  }
+
+  private isFailedBuild(
+    digest: Pick<Digest, 'status' | 'htmlBody' | 'textBody' | 'buildDebug'>,
+  ): boolean {
+    return (
+      digest.status === DigestStatus.FAILED &&
+      (!digest.htmlBody || !digest.textBody || Boolean(digest.buildDebug?.error))
+    );
   }
 }

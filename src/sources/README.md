@@ -61,6 +61,26 @@ loop exists.
 
 ## Health and coverage
 
+Administrators can use `POST /admin/sources/ingest` with `{ "selection": "all" }` or
+`{ "selection": "selected", "ids": ["<uuid>"] }`. Selected requests accept at most 500 unique
+UUIDs. `all` walks enabled, nondeleted RSS/Atom/Web sources in candidate, active, or degraded
+operational states using UUID keyset pages of 100. Each request captures one five-minute ingestion
+bucket and reuses the existing deterministic feed-fetch job identity. The response returns accepted,
+already-queued, skipped/ineligible, and enqueue-failed counts plus at most 100 sanitized details and
+a truncation flag; it reports enqueue acceptance, not worker completion. Fetching, extraction,
+publication-date handling, and article analysis remain in their existing worker chain.
+
+For each accepted source, the request performs one eligibility lookup, one deterministic queue-job
+existence check, and one feed-fetch enqueue; it makes no provider calls. The feed queue has three
+attempts and each logical ingestion attempt uses the existing HTTP client's three retries (four
+transport attempts), for a maximum of twelve feed transport attempts per failing source before
+terminal source-health handling. A web fetch may additionally use the existing isolated browser
+queue, and newly persisted articles may enter the existing one-attempt global analysis queue; those
+downstream calls are bounded by their worker contracts and are not performed by this endpoint. The
+five-minute scheduler continues its normal due-source scan. Manual `all` intentionally scales with
+the full eligible source dataset and can outlive an HTTP deadline, so a lost response must not be
+automatically replayed.
+
 One exhausted ingestion job is one logical attempt. Failures 1–2 remain active, failure 3 becomes
 degraded, and failure 6 becomes disabled. Success restores active with zero failures. Disabled
 sources are never scheduled automatically and can be recovered through admin validation/activation.

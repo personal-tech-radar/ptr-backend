@@ -21,6 +21,7 @@ import { SourceResponseDto } from '../dto/source-response.dto';
 import { SourceDetailResponseDto } from '../dto/source-detail-response.dto';
 import { UpdateSourceDto } from '../dto/update-source.dto';
 import { SourcesService } from '../services/sources.service';
+import { AdminBulkIngestDto, AdminBulkIngestResponseDto } from '../dto/admin-bulk-ingest.dto';
 
 @ApiTags('Admin - Sources')
 @ApiBearerAuth('administrator-bearer')
@@ -116,6 +117,23 @@ export class SourcesController {
   async retryIngestion(@Param('id') id: string): Promise<{ accepted: true }> {
     await this.sourcesService.retryIngestion(id);
     return { accepted: true };
+  }
+
+  @Post('ingest')
+  @ApiOperation({
+    summary: 'Enqueue bounded ingestion retries for multiple sources',
+    description:
+      'Accepts selection all or selected with 1–500 unique source UUIDs. The all selection walks the full eligible source dataset; selected IDs are enqueued through the existing feed-fetch queue. Invalid, missing, or Redis-failed items are returned individually; no fetching runs in the request.',
+  })
+  @ApiResponse({ status: 201, type: AdminBulkIngestResponseDto })
+  @ApiResponse({
+    status: 400,
+    description: 'Selected requests require at least one and no more than 500 unique UUIDs',
+  })
+  @ApiResponse({ status: 401, type: ErrorResponseDto })
+  @ApiResponse({ status: 403, type: ErrorResponseDto })
+  bulkRetryIngestion(@Body() dto: AdminBulkIngestDto): Promise<AdminBulkIngestResponseDto> {
+    return this.sourcesService.bulkRetryIngestion(dto);
   }
 
   @Post(':id/activate')

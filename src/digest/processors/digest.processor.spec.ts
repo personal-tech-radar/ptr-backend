@@ -92,6 +92,27 @@ describe('DigestProcessor', () => {
     expect(mockDigestQueryService.markSent).not.toHaveBeenCalled();
   });
 
+  it('does not mail a failed snapshot when its build debug records an error', async () => {
+    mockDigestBootstrapService.buildDailyDigest.mockResolvedValue({
+      id: 'digest-failed-debug',
+      status: 'failed',
+      periodKey: 'daily:2026-12-15',
+      htmlBody: '<p>stale</p>',
+      textBody: 'stale',
+      buildDebug: { error: 'provider failure' },
+    });
+
+    await expect(
+      processor.process({
+        name: 'send-personal-digest',
+        data: { userId: 'user-1', type: DigestType.DAILY },
+      } as any),
+    ).rejects.toThrow('Digest build failed for daily:daily:2026-12-15');
+
+    expect(mockMailService.sendDigest).not.toHaveBeenCalled();
+    expect(mockDigestQueryService.markSent).not.toHaveBeenCalled();
+  });
+
   it('sends nothing and marks nothing for a persisted skipped-empty digest', async () => {
     mockDigestBootstrapService.buildDailyDigest.mockResolvedValue({
       id: 'digest-empty',

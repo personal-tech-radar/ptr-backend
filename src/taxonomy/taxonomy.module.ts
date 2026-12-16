@@ -14,6 +14,7 @@ import { TechnologyInterestResolverService } from './services/technology-interes
 import { TaxonomySourceDiscoveryRetryService } from './services/taxonomy-source-discovery-retry.service';
 import { TaxonomySourceDiscoverySchedulerService } from './services/taxonomy-source-discovery-scheduler.service';
 import { TaxonomySourceDiscoverySweepService } from './services/taxonomy-source-discovery-sweep.service';
+import { TaxonomySourceBulkDiscoveryService } from './services/taxonomy-source-bulk-discovery.service';
 
 // Owns taxonomy selection and serialized, cooldown-aware source discovery scheduling.
 @Module({
@@ -39,6 +40,7 @@ import { TaxonomySourceDiscoverySweepService } from './services/taxonomy-source-
     TaxonomySourceDiscoveryRetryService,
     TaxonomySourceDiscoverySchedulerService,
     TaxonomySourceDiscoverySweepService,
+    TaxonomySourceBulkDiscoveryService,
   ],
   exports: [
     TechnologyInterestResolverService,
@@ -46,6 +48,7 @@ import { TaxonomySourceDiscoverySweepService } from './services/taxonomy-source-
     TechnologyInterestQueryService,
     TaxonomySourceDiscoverySchedulerService,
     TaxonomySourceDiscoverySweepService,
+    TaxonomySourceBulkDiscoveryService,
   ],
 })
 export class TaxonomyModule {}

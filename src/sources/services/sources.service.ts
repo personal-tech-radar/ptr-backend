@@ -5,7 +5,16 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
-import { DataSource, In, LessThan, Not, Repository } from 'typeorm';
+import {
+  DataSource,
+  In,
+  IsNull,
+  LessThan,
+  LessThanOrEqual,
+  MoreThan,
+  Not,
+  Repository,
+} from 'typeorm';
 import { LoggingService } from '../../common/logging/logging.service';
 import { fetchAndValidateFeed } from '../../common/util/feed-validator.util';
 import {
@@ -37,6 +46,12 @@ import { SourceStructureAiService } from './source-structure-ai.service';
 import { SourceIdentityService } from './source-identity.service';
 import { SourcePromotionEvidence } from '../entities/source-promotion-evidence.entity';
 import { getLatestSourceFetchAt } from './source-fetch-timing.util';
+import {
+  AdminBulkEnqueueDetail,
+  AdminBulkEnqueueResponseDto,
+  AdminBulkSelection,
+} from '../../common/dto/admin-bulk-enqueue.dto';
+import { AdminBulkIngestDto } from '../dto/admin-bulk-ingest.dto';
 
 type SourceWithWebConfig = Source & {
   webConfig?: WebSourceConfig;
@@ -535,6 +550,99 @@ export class SourcesService {
   async retryIngestion(id: string): Promise<void> {
     await this.getSourceOrFail(id);
     await this.queueService.addFetchSourceJob(id);
+  }
+
+  async bulkRetryIngestion(dto: AdminBulkIngestDto): Promise<AdminBulkEnqueueResponseDto> {
+    if (dto.selection === AdminBulkSelection.ALL && dto.ids !== undefined) {
+      throw new BadRequestException('ids is only allowed when selection is selected');
+    }
+    const bucket = Math.floor(Date.now() / 300_000);
+    const startedAt = new Date();
+    const details: AdminBulkEnqueueDetail[] = [];
+    let matched = 0;
+    let accepted = 0;
+    let alreadyQueued = 0;
+    let skipped = 0;
+    let failed = 0;
+    const addDetail = (detail: AdminBulkEnqueueDetail) => {
+      if (details.length < 100) details.push(detail);
+    };
+    const process = async (source: Source) => {
+      matched++;
+      try {
+        const prepared = await this.queueService.prepareFetchSourceRetry(source.id, bucket);
+        if (!prepared.created) {
+          alreadyQueued++;
+          return;
+        }
+        accepted++;
+      } catch {
+        failed++;
+        addDetail({ id: source.id, outcome: 'failed', reason: 'enqueue_failed' });
+      }
+    };
+
+    if (dto.selection === AdminBulkSelection.SELECTED) {
+      const ids = [...new Set(dto.ids ?? [])];
+      const sources = await this.sourceRepo.find({
+        where: {
+          id: In(ids),
+          deletedAt: IsNull(),
+          enabled: true,
+          status: In([SourceStatus.CANDIDATE, SourceStatus.ACTIVE, SourceStatus.DEGRADED]),
+          type: In([SourceType.RSS, SourceType.ATOM, SourceType.WEB]),
+          createdAt: LessThanOrEqual(startedAt),
+        },
+      });
+      const found = new Set(sources.map((source) => source.id));
+      for (const id of ids) {
+        if (!found.has(id)) {
+          skipped++;
+          addDetail({ id, outcome: 'skipped', reason: 'not_found_or_ineligible' });
+        }
+      }
+      await this.runBulkEnqueueBounded(sources, process);
+    } else {
+      let cursor: string | undefined;
+      while (true) {
+        const page = await this.sourceRepo.find({
+          where: {
+            id: cursor ? MoreThan(cursor) : undefined,
+            deletedAt: IsNull(),
+            enabled: true,
+            status: In([SourceStatus.CANDIDATE, SourceStatus.ACTIVE, SourceStatus.DEGRADED]),
+            type: In([SourceType.RSS, SourceType.ATOM, SourceType.WEB]),
+            createdAt: LessThanOrEqual(startedAt),
+          },
+          order: { id: 'ASC' },
+          take: 100,
+        });
+        if (!page.length) break;
+        await this.runBulkEnqueueBounded(page, process);
+        cursor = page[page.length - 1].id;
+        if (page.length < 100) break;
+      }
+    }
+    return {
+      selection: dto.selection,
+      matched,
+      accepted,
+      alreadyQueued,
+      skipped,
+      failed,
+      details,
+      detailsTruncated: skipped + failed > details.length,
+    };
+  }
+
+  private async runBulkEnqueueBounded(
+    sources: Source[],
+    worker: (source: Source) => Promise<void>,
+  ): Promise<void> {
+    const concurrency = 10;
+    for (let index = 0; index < sources.length; index += concurrency) {
+      await Promise.all(sources.slice(index, index + concurrency).map(worker));
+    }
   }
 
   async cleanupTechnicalHistory(): Promise<{
