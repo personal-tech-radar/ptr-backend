@@ -7,6 +7,7 @@ describe('TaxonomySourceDiscoveryRetryService', () => {
     technologyInterestId: 'taxonomy-1',
     status: TaxonomySourceDiscoveryStatus.FAILED,
     retryCount: 0,
+    completedAt: new Date('2026-01-01T00:00:00.000Z'),
     failedAt: new Date(),
     lastError: 'safe failure',
   };
@@ -25,6 +26,7 @@ describe('TaxonomySourceDiscoveryRetryService', () => {
     Object.assign(request, {
       status: TaxonomySourceDiscoveryStatus.FAILED,
       retryCount: 0,
+      completedAt: new Date('2026-01-01T00:00:00.000Z'),
       failedAt: new Date(),
       lastError: 'safe failure',
     });
@@ -49,6 +51,7 @@ describe('TaxonomySourceDiscoveryRetryService', () => {
     await service.retry('taxonomy-1');
     expect(request.status).toBe(TaxonomySourceDiscoveryStatus.QUEUED);
     expect(request.retryCount).toBe(1);
+    expect(request.completedAt).toBeNull();
     expect(queue.activatePreparedTaxonomySourceDiscoveryRetry).toHaveBeenCalled();
   });
 
@@ -68,6 +71,9 @@ describe('TaxonomySourceDiscoveryRetryService', () => {
   });
 
   it('reuses existing executable work without creating a duplicate execution', async () => {
+    request.status = TaxonomySourceDiscoveryStatus.RUNNING;
+    request.retryCount = 7;
+    request.completedAt = new Date('2026-01-01T00:00:00.000Z');
     queue.prepareTaxonomySourceDiscoveryRetry.mockResolvedValue({
       jobId: 'taxonomy-taxonomy-1',
       created: false,
@@ -75,6 +81,10 @@ describe('TaxonomySourceDiscoveryRetryService', () => {
     });
     await service.retry('taxonomy-1');
     expect(queue.compensatePreparedTaxonomySourceDiscoveryRetry).not.toHaveBeenCalled();
+    expect(request.status).toBe(TaxonomySourceDiscoveryStatus.RUNNING);
+    expect(request.retryCount).toBe(7);
+    expect(request.completedAt).toEqual(new Date('2026-01-01T00:00:00.000Z'));
+    expect(manager.save).not.toHaveBeenCalled();
   });
 
   it('restores the previous state if prepared work disappears', async () => {

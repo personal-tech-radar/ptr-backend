@@ -59,6 +59,8 @@ export function getUtcWeekKey(date = new Date()): string {
 
 @Injectable()
 export class QueueService {
+  private readonly fetchSourceRetryLocks = new Map<string, Promise<PreparedArticleAnalysisRetry>>();
+
   constructor(
     @InjectQueue(QUEUE_FEED_FETCH) private readonly feedFetchQueue: Queue,
     @InjectQueue(QUEUE_ARTICLE_ANALYSIS)
@@ -81,6 +83,45 @@ export class QueueService {
       { sourceId },
       { jobId: `source-${sourceId}-${bucket}`, priority },
     );
+  }
+
+  async prepareFetchSourceRetry(
+    sourceId: string,
+    bucket = Math.floor(Date.now() / 300_000),
+  ): Promise<PreparedArticleAnalysisRetry> {
+    const jobId = `source-${sourceId}-${bucket}`;
+    const inFlight = this.fetchSourceRetryLocks.get(jobId);
+    if (inFlight) {
+      const result = await inFlight;
+      return { ...result, created: false };
+    }
+    const operation = this.prepareFetchSourceRetryLocked(sourceId, bucket);
+    this.fetchSourceRetryLocks.set(jobId, operation);
+    try {
+      return await operation;
+    } finally {
+      if (this.fetchSourceRetryLocks.get(jobId) === operation) {
+        this.fetchSourceRetryLocks.delete(jobId);
+      }
+    }
+  }
+
+  private async prepareFetchSourceRetryLocked(
+    sourceId: string,
+    bucket: number,
+  ): Promise<PreparedArticleAnalysisRetry> {
+    const jobId = `source-${sourceId}-${bucket}`;
+    const retained = await this.feedFetchQueue.getJob(jobId);
+    if (retained) {
+      const state = await retained.getState();
+      if (['completed', 'failed'].includes(state)) {
+        await retained.remove();
+      } else {
+        return { jobId, created: false, state };
+      }
+    }
+    const job = await this.feedFetchQueue.add('fetch-source', { sourceId }, { jobId, priority: 4 });
+    return { jobId: String(job.id), created: true, state: 'waiting' };
   }
 
   async addAnalyzeArticleJob(articleId: string): Promise<void> {
@@ -427,7 +468,7 @@ export class QueueService {
       if (counts.every((count) => Number.isInteger(count) && (count as number) >= 0)) {
         return {
           outcome: 'completed',
-          cutoff: new Date(result.cutoff as string | Date).toISOString(),
+          cutoff: new Date(result.cutoff).toISOString(),
           removed: {
             ingestionAttempts: removed.ingestionAttempts as number,
             discoveryQuotaRecords: removed.discoveryQuotaRecords as number,

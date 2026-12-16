@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsEnum, IsUUID } from 'class-validator';
+import { IsEnum, IsOptional, IsUUID, Matches } from 'class-validator';
 import { ArticleResponseDto } from '../../articles/dto/article-response.dto';
 import { ScoringResultBreakdown } from '../../scoring/scoring.types';
 import { Digest, DigestDeliveryMode, DigestStatus, DigestType } from '../entities/digest.entity';
@@ -143,7 +143,7 @@ export function toDigestDetailResponseDto(digest: Digest): DigestDetailResponseD
 }
 
 export class TriggerDigestDto {
-  @ApiProperty({ description: 'Recipient user id — a single-recipient personal digest trigger' })
+  @ApiProperty({ description: 'Profile user id used to build the administrator preview' })
   @IsUUID()
   userId: string;
 
@@ -154,6 +154,15 @@ export class TriggerDigestDto {
   })
   @IsEnum(DigestType)
   type: DigestType;
+
+  @ApiPropertyOptional({
+    example: '2026-12-11',
+    description:
+      'Optional completed local calendar date. Daily builds that local day; Weekly requires a completed Friday and uses sent Daily history.',
+  })
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  date?: string;
 }
 
 export class ResendDigestResponseDto {

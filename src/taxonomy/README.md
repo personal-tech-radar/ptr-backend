@@ -44,3 +44,23 @@ Discovery requests are business records, not one row per retry. Their lifecycle 
 
 Add matching rules in the resolver, proposal changes in the processor/prompt, and validation changes
 in `src/sources`. Keep candidate persistence and onboarding centralized in the sources module.
+
+## Manual discovery
+
+Administrators can `POST /admin/technology-interests/discover-sources` with `{ "selection": "all" }`
+or `{ "selection": "selected", "ids": ["<uuid>"] }`. Selected requests accept at most 500 unique
+UUIDs; `all` walks nondeleted, nonmerged taxonomy rows in UUID keyset pages of 100. The endpoint
+reuses the single-entry manual retry path, so completed/failed discovery can be deliberately rerun
+and an existing pending job is reported as already queued. It returns bounded (100-item) details,
+counts, and a truncation flag; it reports enqueue acceptance, not worker completion.
+
+Each accepted row makes one database-locked retry preparation and one existing BullMQ enqueue. One
+discovery job has three BullMQ attempts; each execution makes one proposal call and makes one further
+proposal call only when its first round verifies no editorial source, so the ceiling is six **proposal**
+calls per job (SDK retries remain zero). This count excludes onboarding and source-structure calls and
+is not a lifetime cap for a taxonomy entry. Candidate verification then uses its existing bounded
+HTTP/extraction and candidate-queue rules. The five-minute recovery sweep still runs
+for user-selected rows and may revisit stale or zero-coverage rows only after the seven-day scheduler
+cooldown; it does not create a second per-row retry loop. A manual `all` request intentionally scales
+with the full eligible catalog and can outlive an HTTP deadline; partial acceptance is reported only
+in the response that reaches the caller.

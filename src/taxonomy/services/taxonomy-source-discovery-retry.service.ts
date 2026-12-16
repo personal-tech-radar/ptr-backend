@@ -15,10 +15,14 @@ export class TaxonomySourceDiscoveryRetryService {
     private readonly queueService: QueueService,
   ) {}
 
-  async retry(technologyInterestId: string): Promise<void> {
+  async retry(technologyInterestId: string): Promise<{ created: boolean }> {
     let preparedJobId: string | null = null;
     let created = false;
     let previousStatus: TaxonomySourceDiscoveryStatus | null = null;
+    let previousRetryCount: number | null = null;
+    let previousCompletedAt: Date | null = null;
+    let previousFailedAt: Date | null = null;
+    let previousLastError: string | null = null;
 
     try {
       await this.dataSource.transaction(async (manager) => {
@@ -37,12 +41,18 @@ export class TaxonomySourceDiscoveryRetryService {
           request = manager.create(TaxonomySourceDiscoveryRequest, { technologyInterestId });
         }
         previousStatus = request.status;
+        previousRetryCount = request.retryCount;
+        previousCompletedAt = request.completedAt;
+        previousFailedAt = request.failedAt;
+        previousLastError = request.lastError;
         const prepared =
           await this.queueService.prepareTaxonomySourceDiscoveryRetry(technologyInterestId);
         preparedJobId = prepared.jobId;
         created = prepared.created;
+        if (!created) return;
         request.status = TaxonomySourceDiscoveryStatus.QUEUED;
         request.retryCount = (request.retryCount ?? 0) + 1;
+        request.completedAt = null;
         request.failedAt = null;
         request.lastError = null;
         await manager.save(TaxonomySourceDiscoveryRequest, request);
@@ -70,11 +80,16 @@ export class TaxonomySourceDiscoveryRetryService {
             previousStatus
           ) {
             request.status = previousStatus;
+            request.retryCount = previousRetryCount ?? request.retryCount;
+            request.completedAt = previousCompletedAt;
+            request.failedAt = previousFailedAt;
+            request.lastError = previousLastError;
             await manager.save(TaxonomySourceDiscoveryRequest, request);
           }
         });
       }
       throw error;
     }
+    return { created };
   }
 }

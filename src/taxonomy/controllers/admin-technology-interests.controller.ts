@@ -32,6 +32,9 @@ import { MergeTechnologyInterestDto } from '../dto/merge-technology-interest.dto
 import { TechnologyInterestCommandService } from '../services/technology-interest-command.service';
 import { TechnologyInterestQueryService } from '../services/technology-interest-query.service';
 import { TaxonomySourceDiscoveryRetryService } from '../services/taxonomy-source-discovery-retry.service';
+import { TaxonomySourceBulkDiscoveryService } from '../services/taxonomy-source-bulk-discovery.service';
+import { AdminBulkDiscoveryDto } from '../dto/admin-bulk-discovery.dto';
+import { AdminBulkEnqueueResponseDto } from '../../common/dto/admin-bulk-enqueue.dto';
 
 @ApiTags('Admin - Taxonomy')
 @ApiBearerAuth('administrator-bearer')
@@ -43,6 +46,7 @@ export class AdminTechnologyInterestsController {
     private readonly technologyInterestQueryService: TechnologyInterestQueryService,
     private readonly technologyInterestCommandService: TechnologyInterestCommandService,
     private readonly discoveryRetryService: TaxonomySourceDiscoveryRetryService,
+    private readonly bulkDiscoveryService: TaxonomySourceBulkDiscoveryService,
   ) {}
 
   @Post()
@@ -69,6 +73,19 @@ export class AdminTechnologyInterestsController {
         : 'Technology/interest already exists; source discovery was not queued',
       taxonomy: toTechnologyInterestResponseDto(entity),
     };
+  }
+
+  @Post('discover-sources')
+  @ApiOperation({
+    summary: 'Enqueue bounded source discovery for taxonomy entries',
+    description:
+      'Accepts selection all or selected with 1–500 unique taxonomy UUIDs. The all selection walks the full nondeleted, nonmerged taxonomy dataset; selected IDs are queued through the existing discovery retry path.',
+  })
+  @ApiResponse({ status: HttpStatus.CREATED, type: AdminBulkEnqueueResponseDto })
+  async discoverSourcesBulk(
+    @Body() dto: AdminBulkDiscoveryDto,
+  ): Promise<AdminBulkEnqueueResponseDto> {
+    return this.bulkDiscoveryService.enqueue(dto);
   }
 
   @Get()

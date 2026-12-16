@@ -300,6 +300,12 @@ the authenticated administrator. The replay is idempotent and does not create sc
 facts.
 For a single arbitrary completed day, administrators can use `POST /admin/digests/replay-daily`
 with a real, non-future local date; the Friday workweek route remains the six-email replay path.
+The existing `POST /admin/digests/trigger` also accepts an optional `date`: dated Daily previews
+use the selected user's completed local day, while dated Weekly previews require a completed
+Friday and use the normal Friday 14:00 local window plus actually sent Daily history. The Weekly
+path creates one preview and does not replay Daily issues. The authenticated administrator is
+always the recipient. Repeated dated requests reuse the snapshot; `queued:false` identifies a
+reused SENT snapshot, while `status` preserves empty, failed, and provider-error outcomes.
 Users never receive a global source-list endpoint. Users, sources, and articles are soft-deleted;
 reference catalogs and business history are retained.
 

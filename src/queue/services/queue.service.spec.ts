@@ -51,6 +51,70 @@ describe('QueueService', () => {
     manager.findOne.mockResolvedValue(request);
   });
 
+  it('enqueues source ingestion into the feed-fetch queue with a deterministic bucket job id', async () => {
+    await service.addFetchSourceJob('source-1', 2, 123);
+
+    expect(mockFeedFetchQueue.add).toHaveBeenCalledWith(
+      'fetch-source',
+      { sourceId: 'source-1' },
+      { jobId: 'source-source-1-123', priority: 2 },
+    );
+  });
+
+  it.each(['waiting', 'active', 'delayed', 'paused'])(
+    'reuses retained %s source work',
+    async (state) => {
+      mockFeedFetchQueue.getJob.mockResolvedValue({ getState: jest.fn().mockResolvedValue(state) });
+
+      await expect(service.prepareFetchSourceRetry('source-1', 123)).resolves.toEqual({
+        jobId: 'source-source-1-123',
+        created: false,
+        state,
+      });
+      expect(mockFeedFetchQueue.add).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['completed', 'failed'])('replaces retained %s source work', async (state) => {
+    const remove = jest.fn();
+    mockFeedFetchQueue.getJob.mockResolvedValue({
+      getState: jest.fn().mockResolvedValue(state),
+      remove,
+    });
+    mockFeedFetchQueue.add.mockResolvedValue({ id: 'source-source-1-123' });
+
+    await expect(service.prepareFetchSourceRetry('source-1', 123)).resolves.toEqual({
+      jobId: 'source-source-1-123',
+      created: true,
+      state: 'waiting',
+    });
+    expect(remove).toHaveBeenCalledTimes(1);
+    expect(mockFeedFetchQueue.add).toHaveBeenCalledWith(
+      'fetch-source',
+      { sourceId: 'source-1' },
+      { jobId: 'source-source-1-123', priority: 4 },
+    );
+  });
+
+  it('serializes concurrent manual retries for the same source and bucket', async () => {
+    let resolveLookup!: (job: null) => void;
+    mockFeedFetchQueue.getJob.mockReturnValue(
+      new Promise((resolve) => {
+        resolveLookup = resolve;
+      }),
+    );
+    mockFeedFetchQueue.add.mockResolvedValue({ id: 'source-source-1-123' });
+
+    const first = service.prepareFetchSourceRetry('source-1', 123);
+    const second = service.prepareFetchSourceRetry('source-1', 123);
+    resolveLookup(null);
+
+    await expect(first).resolves.toMatchObject({ created: true });
+    await expect(second).resolves.toMatchObject({ created: false });
+    expect(mockFeedFetchQueue.getJob).toHaveBeenCalledTimes(1);
+    expect(mockFeedFetchQueue.add).toHaveBeenCalledTimes(1);
+  });
+
   it.each(['completed', 'failed'])(
     'removes a retained %s analysis job before retrying',
     async (state) => {

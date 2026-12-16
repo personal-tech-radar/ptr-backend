@@ -62,6 +62,20 @@ returns the stored HTML/text bodies and archived item payload without rebuilding
 
 ## Administrator workweek replay
 
+`POST /admin/digests/trigger` keeps its original behavior when `date` is omitted. When the
+optional `date` (`YYYY-MM-DD`) is supplied, the authenticated administrator remains the only
+recipient; `userId` supplies the profile, taxonomy, and timezone used for selection. A dated
+Daily requires a completed local calendar day and uses exact local-midnight boundaries. A dated
+Weekly requires a completed Friday and uses the normal Friday 14:00 local window, including DST
+offset changes; it reads only actually sent Daily delivery history and never replays Daily issues.
+The response remains `{ accepted, digestId }` compatible and adds `status`, `queued`, and `reused`:
+`queued:false` is returned when an existing SENT, skipped-empty, or FAILED snapshot is reused, so a
+response does not falsely imply a new queue job. A reused FAILED snapshot always returns
+`accepted:false, queued:false`, including when rendered bodies are present. Dated requests are
+idempotent and serialized per administrator, user, type, and date. Empty, failed, and
+malformed/provider outcomes remain distinct in the stored digest status; this endpoint adds no
+model retry.
+
 `POST /admin/digests/replay-workweek` accepts a target `userId` and a Friday date. It creates
 idempotent administrator-preview snapshots for the preceding Monday through Friday using exact
 local-midnight-to-next-midnight windows in that user's timezone, then creates the Friday Weekly

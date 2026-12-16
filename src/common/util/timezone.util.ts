@@ -49,6 +49,52 @@ export function zonedStartOfDayUTC(dateStr: string, timeZone: string): Date {
   return new Date(utcMidnightGuess.getTime() - offsetMinutes * 60 * 1000);
 }
 
+// Converts a local civil date/time to its UTC instant. Re-checking the offset after the first
+// conversion keeps fixed wall-clock times correct across DST transitions.
+export function zonedDateTimeUTC(
+  dateStr: string,
+  hour: number,
+  minute: number,
+  timeZone: string,
+): Date {
+  const localClockAsUTC = new Date(
+    `${dateStr}T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:00Z`,
+  );
+  const offsets = new Set<number>();
+  for (const deltaHours of [-48, -24, 0, 24, 48]) {
+    offsets.add(
+      getTimeZoneOffsetMinutes(
+        new Date(localClockAsUTC.getTime() + deltaHours * 3_600_000),
+        timeZone,
+      ),
+    );
+  }
+  for (const offsetMinutes of offsets) {
+    const candidate = new Date(localClockAsUTC.getTime() - offsetMinutes * 60_000);
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).formatToParts(candidate);
+    const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+    if (
+      `${values.year}-${values.month}-${values.day}` === dateStr &&
+      Number(values.hour) % 24 === hour &&
+      Number(values.minute) === minute
+    ) {
+      return candidate;
+    }
+  }
+  // A nonexistent civil time (rarely midnight) has no exact instant; retain the nearest
+  // post-transition interpretation rather than silently applying a stale fixed offset.
+  const offsetMinutes = getTimeZoneOffsetMinutes(localClockAsUTC, timeZone);
+  return new Date(localClockAsUTC.getTime() - offsetMinutes * 60_000);
+}
+
 // Exclusive upper bound for `dateStr`'s calendar day in `timeZone` — i.e. the start of the next
 // local day, expressed as a UTC instant.
 export function zonedEndOfDayExclusiveUTC(dateStr: string, timeZone: string): Date {
