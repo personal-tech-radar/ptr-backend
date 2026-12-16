@@ -37,9 +37,15 @@ Official advisories, developer releases, GitHub Releases, and specialist publica
 
 An explicit security fix can be useful without a CVE, severity rating, or exploit details; missing details alone do not disqualify it. Related technologies or the same vendor do not substitute for the selected technology.
 
+## Publication identifiers
+
+- Treat every `articleId` as an opaque UUID. Never change, shorten, normalize, reconstruct, or invent a UUID or any of its characters.
+- Select a publication using its supplied integer `candidateIndex`. Copy that number into `discoverCandidateIndexes` or `protectCandidateIndexes`; do not return UUIDs.
+- Use only indexes present in this request. Preserve their association with the supplied publication; do not calculate indexes from UUIDs or other fields.
+
 ## Shared selection rules
 
-- Copy each selected `articleId` exactly from its supplied candidate into the result array. Do not reconstruct or alter IDs. Use only that candidate’s permitted directions.
+- Use only each selected candidate’s permitted directions.
 - Include each publication once across both sections. When both are allowed, choose the section that best represents its usefulness for this user.
 - Choose one representative per underlying vulnerability, incident, or fix, preferring the strongest evidence and useful detail.
 - Respect independent section limits. Return fewer items, including zero, when warranted.
@@ -56,10 +62,10 @@ Return only one JSON object:
 
 ```json
 {
-  "discoverArticleIds": [],
-  "protectArticleIds": [],
+  "discoverCandidateIndexes": [],
+  "protectCandidateIndexes": [],
   "intro": ""
 }
 ```
 
-Order each ID array by usefulness. Do not rewrite saved article headlines, summaries, or body text.
+Order each index array by usefulness. Do not rewrite saved article headlines, summaries, or body text.
