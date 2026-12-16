@@ -1,5 +1,5 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { IsArray, IsDateString, IsOptional, IsUUID, Matches } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsDateString, IsOptional, IsUUID, Matches } from 'class-validator';
 
 export class PreviewFeedDto {
   @ApiPropertyOptional({
@@ -11,6 +11,7 @@ export class PreviewFeedDto {
   })
   @IsOptional()
   @IsArray()
+  @ArrayMaxSize(500)
   @IsUUID('4', { each: true })
   technologyInterestIds?: string[];
 

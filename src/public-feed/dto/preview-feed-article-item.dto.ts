@@ -2,6 +2,7 @@ import { ApiProperty } from '@nestjs/swagger';
 import {
   ArticleMaterialType,
   ContentClassification,
+  ProtectContent,
 } from '../../ai-analysis/entities/article-analysis.entity';
 import { DigestDirection } from '../../digest/entities/digest-item.entity';
 
@@ -11,6 +12,12 @@ export class PreviewFeedArticleItemDto {
 
   @ApiProperty({ description: 'Article title', example: 'Understanding NestJS Modules' })
   title: string;
+
+  @ApiProperty({ description: 'Grounded reader-facing headline.' })
+  displayHeadline: string;
+
+  @ApiProperty({ nullable: true })
+  affectedTechnology: string | null;
 
   @ApiProperty({
     description:
@@ -31,6 +38,9 @@ export class PreviewFeedArticleItemDto {
 
   @ApiProperty({ nullable: true, description: 'Why this article matters to the reader.' })
   whyItMatters: string | null;
+
+  @ApiProperty({ type: Object, nullable: true })
+  protectContent: ProtectContent | null;
 
   @ApiProperty({
     description: 'Material type',
