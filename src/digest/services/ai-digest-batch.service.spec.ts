@@ -57,7 +57,11 @@ describe('AiDigestService personal batch contract', () => {
     const create = jest
       .fn()
       .mockResolvedValue(
-        response({ discoverArticleIds: ['a1'], protectArticleIds: [], intro: 'One sentence.' }),
+        response({
+          discoverCandidateIndexes: [0],
+          protectCandidateIndexes: [],
+          intro: 'One sentence.',
+        }),
       );
     const service = serviceWith(create);
     await expect(
@@ -77,6 +81,7 @@ describe('AiDigestService personal batch contract', () => {
     expect(payload.profile).toEqual({ interests: ['databases'], technologies: ['Postgres'] });
     expect(payload.candidates[0]).toEqual(
       expect.objectContaining({
+        candidateIndex: 0,
         longSummary: 'long summary a1',
         technologySignals: [],
         interestSignals: ['databases'],
@@ -84,12 +89,29 @@ describe('AiDigestService personal batch contract', () => {
     );
     expect(payload.limits).toEqual({ discover: 3, protect: 3 });
     expect(payload.window).toEqual(window);
+    expect(create.mock.calls[0][0].response_format).toEqual({
+      type: 'json_schema',
+      json_schema: expect.objectContaining({
+        strict: true,
+        schema: expect.objectContaining({
+          properties: expect.objectContaining({
+            discoverCandidateIndexes: expect.objectContaining({
+              minItems: 0,
+              maxItems: 3,
+              items: { type: 'integer', minimum: 0, maximum: 0 },
+            }),
+          }),
+        }),
+      }),
+    });
   });
 
   it('uses separate Daily and Weekly instruction files while supplying both profile arrays', async () => {
     const create = jest
       .fn()
-      .mockResolvedValue(response({ discoverArticleIds: [], protectArticleIds: [], intro: '' }));
+      .mockResolvedValue(
+        response({ discoverCandidateIndexes: [], protectCandidateIndexes: [], intro: '' }),
+      );
     const service = serviceWith(create);
     await service.assemblePersonalDigest(
       DigestType.DAILY,
@@ -118,7 +140,9 @@ describe('AiDigestService personal batch contract', () => {
   it('passes a full array of 61 candidates without reducing the input or truncating long summaries', async () => {
     const create = jest
       .fn()
-      .mockResolvedValue(response({ discoverArticleIds: [], protectArticleIds: [], intro: '' }));
+      .mockResolvedValue(
+        response({ discoverCandidateIndexes: [], protectCandidateIndexes: [], intro: '' }),
+      );
     const service = serviceWith(create);
     const candidates = Array.from({ length: 61 }, (_, i) => ({
       ...candidate(`a${i}`, DigestDirection.DISCOVER, i),
@@ -140,7 +164,7 @@ describe('AiDigestService personal batch contract', () => {
     const create = jest
       .fn()
       .mockResolvedValue(
-        response({ discoverArticleIds: ['unknown'], protectArticleIds: [], intro: 'Invalid.' }),
+        response({ discoverCandidateIndexes: [9], protectCandidateIndexes: [], intro: 'Invalid.' }),
       );
     const service = serviceWith(create);
     await expect(
@@ -151,7 +175,7 @@ describe('AiDigestService personal batch contract', () => {
         { discover: 3, protect: 3 },
         window,
       ),
-    ).rejects.toThrow('unknown or wrong-section');
+    ).rejects.toThrow('invalid or exceed');
     expect(create).toHaveBeenCalledTimes(1);
   });
 
@@ -159,7 +183,7 @@ describe('AiDigestService personal batch contract', () => {
     const create = jest
       .fn()
       .mockResolvedValue(
-        response({ discoverArticleIds: ['a', 'b', 'c'], protectArticleIds: [], intro: 'x' }),
+        response({ discoverCandidateIndexes: [0, 1, 2], protectCandidateIndexes: [], intro: 'x' }),
       );
     const service = serviceWith(create);
     const candidates = ['a', 'b', 'c'].map((id, i) => ({
@@ -192,5 +216,126 @@ describe('AiDigestService personal batch contract', () => {
       ),
     ).resolves.toEqual({ discoverArticleIds: [], protectArticleIds: [], intro: '' });
     expect(create).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['duplicate indexes', [0, 0], 'invalid or exceed'],
+    ['negative index', [-1], 'invalid or exceed'],
+    ['float index', [0.5], 'invalid or exceed'],
+    ['out of range index', [2], 'invalid or exceed'],
+  ])('rejects %s without repairing the provider response', async (_name, indexes, message) => {
+    const create = jest
+      .fn()
+      .mockResolvedValue(
+        response({ discoverCandidateIndexes: indexes, protectCandidateIndexes: [], intro: 'x' }),
+      );
+    const service = serviceWith(create);
+    await expect(
+      service.assemblePersonalDigest(
+        DigestType.DAILY,
+        { interests: [], technologies: [] },
+        [candidate('near-uuid-0')],
+        { discover: 3, protect: 3 },
+        window,
+      ),
+    ).rejects.toThrow(message);
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it('maps Daily and Weekly indexes to the exact supplied UUIDs, including visually similar IDs', async () => {
+    const firstId = '00000000-0000-4000-8000-000000000001';
+    const transposedId = '00000000-0000-4000-8000-000000000010';
+    const create = jest
+      .fn()
+      .mockResolvedValueOnce(
+        response({ discoverCandidateIndexes: [1], protectCandidateIndexes: [], intro: 'Daily.' }),
+      )
+      .mockResolvedValueOnce(
+        response({ discoverCandidateIndexes: [], protectCandidateIndexes: [0], intro: 'Weekly.' }),
+      );
+    const service = serviceWith(create);
+    const candidates = [candidate(firstId), candidate(transposedId)].map((item) => ({
+      ...item,
+      allowedDirections: [DigestDirection.DISCOVER, DigestDirection.PROTECT],
+    }));
+    await expect(
+      service.assemblePersonalDigest(
+        DigestType.DAILY,
+        { interests: [], technologies: [] },
+        candidates,
+        { discover: 3, protect: 3 },
+        window,
+      ),
+    ).resolves.toMatchObject({ discoverArticleIds: [transposedId] });
+    await expect(
+      service.assemblePersonalDigest(
+        DigestType.WEEKLY,
+        { interests: [], technologies: [] },
+        candidates,
+        { discover: 6, protect: 6 },
+        window,
+      ),
+    ).resolves.toMatchObject({ protectArticleIds: [firstId] });
+  });
+
+  it('keeps a single candidate and allows an empty section', async () => {
+    const create = jest
+      .fn()
+      .mockResolvedValue(
+        response({ discoverCandidateIndexes: [], protectCandidateIndexes: [], intro: '' }),
+      );
+    const service = serviceWith(create);
+    await expect(
+      service.assemblePersonalDigest(
+        DigestType.DAILY,
+        { interests: [], technologies: [] },
+        [candidate('single')],
+        { discover: 3, protect: 3 },
+        window,
+      ),
+    ).resolves.toEqual({ discoverArticleIds: [], protectArticleIds: [], intro: '' });
+  });
+
+  it('fails malformed output without a second request', async () => {
+    const create = jest.fn().mockResolvedValue(response({ discoverCandidateIndexes: [] }));
+    const service = serviceWith(create);
+    await expect(
+      service.assemblePersonalDigest(
+        DigestType.DAILY,
+        { interests: [], technologies: [] },
+        [candidate('malformed')],
+        { discover: 3, protect: 3 },
+        window,
+      ),
+    ).rejects.toThrow('protectCandidateIndexes are invalid');
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends more than 1000 candidates without truncation and bounds indexes to the request array', async () => {
+    const create = jest
+      .fn()
+      .mockResolvedValue(
+        response({ discoverCandidateIndexes: [], protectCandidateIndexes: [], intro: '' }),
+      );
+    const service = serviceWith(create);
+    const candidates = Array.from({ length: 1001 }, (_, i) =>
+      candidate(`article-${i}`, DigestDirection.DISCOVER, i),
+    );
+    await service.assemblePersonalDigest(
+      DigestType.DAILY,
+      { interests: [], technologies: [] },
+      candidates,
+      { discover: 3, protect: 3 },
+      window,
+    );
+    const request = create.mock.calls[0][0];
+    const payload = JSON.parse(request.messages[1].content);
+    expect(payload.candidates).toHaveLength(1001);
+    expect(payload.candidates[1000]).toEqual(
+      expect.objectContaining({ articleId: 'article-1000', candidateIndex: 1000 }),
+    );
+    expect(
+      request.response_format.json_schema.schema.properties.discoverCandidateIndexes.items.maximum,
+    ).toBe(1000);
   });
 });

@@ -33,9 +33,15 @@ Compare the supported consequences and usefulness for action. Use the supplied e
 
 Official advisories, developer releases, and GitHub Releases qualify when they establish a consequential issue or fix; an ordinary version update alone is insufficient. An interest match is unnecessary. Related technologies do not substitute for exact selected technologies.
 
+## Publication identifiers
+
+- Treat every `articleId` as an opaque UUID. Never change, shorten, normalize, reconstruct, or invent a UUID or any of its characters.
+- Select a publication using its supplied integer `candidateIndex`. Copy that number into `discoverCandidateIndexes` or `protectCandidateIndexes`; do not return UUIDs.
+- Use only indexes present in this request. Preserve their association with the supplied publication; do not calculate indexes from UUIDs or other fields.
+
 ## Shared selection rules
 
-- Use only supplied items from this user's successfully delivered Daily history. Copy each selected `articleId` exactly from its candidate; do not reconstruct or alter IDs.
+- Use only supplied items from this user's successfully delivered Daily history.
 - Preserve `historicalDirection`; do not move publications between sections.
 - Respect current `allowedDirections`. Omit an item if its historical direction is no longer permitted.
 - Use the supplied issue period and history. Do not exclude an item merely because its publication date lies outside a daily window.
@@ -53,10 +59,10 @@ Return only one JSON object:
 
 ```json
 {
-  "discoverArticleIds": [],
-  "protectArticleIds": [],
+  "discoverCandidateIndexes": [],
+  "protectCandidateIndexes": [],
   "intro": ""
 }
 ```
 
-Order each ID array by usefulness. Do not rewrite saved article headlines or summaries.
+Order each index array by usefulness. Do not rewrite saved article headlines or summaries.

@@ -31,13 +31,22 @@ paraphrases; the application does not require quotations or source-string matche
 Personalization uses one batch model request per user and issue, with no per-user article classifier.
 The batch receives every deterministic eligible publication after feed/digest filtering, together
 with the stored global analysis, profile, source provenance, issue window, and historical Weekly
-direction. It does not truncate article summaries, pre-drop candidates, or silently rebalance input.
+direction. It does not truncate article summaries, cap the input, pre-drop candidates, or silently
+rebalance input. An empty pool makes zero provider requests.
 
-Returned IDs are validated against the supplied set, the independent section limits, exact source and
-technology rules, and the maximum two candidate-source publications per Daily section. Weekly keeps
-its historical direction and has no extra candidate quota. A malformed provider response is a
-terminal failure; there is no semantic repair request. SDK retries are disabled and the BullMQ job
-has one attempt. Empty pools complete without a provider call.
+For the provider request only, each candidate is copied with a zero-based `candidateIndex`. The
+selection response uses a strict structured-output schema containing bounded integer index arrays,
+with the existing independent section limits. The service maps those indexes back to the original
+opaque article UUIDs from the same request snapshot; the canonical UUID response, builder, storage,
+and public contracts remain unchanged. This prevents UUID copying or transposition errors without
+fuzzy matching or UUID mutation. See the provider's [structured outputs documentation](https://developers.openai.com/api/docs/guides/structured-outputs).
+
+Mapped selections are validated against the supplied set, independent section limits, exact source
+and technology rules, and the maximum two candidate-source publications per Daily section. Weekly
+keeps its historical direction and has no extra candidate quota. A provider/API error or malformed
+response is an explicit terminal failure, not a synthetic successful empty result; there is no
+repair request, extra retry, or input cap. SDK retries are disabled and the BullMQ job has one
+attempt.
 
 ## Immutable sent archive
 

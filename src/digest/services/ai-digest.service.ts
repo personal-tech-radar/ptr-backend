@@ -80,7 +80,17 @@ export class AiDigestService implements OnModuleInit {
   ): Promise<PersonalDigestBatchResponse> {
     if (candidates.length === 0)
       return { discoverArticleIds: [], protectArticleIds: [], intro: '' };
-    const input = JSON.stringify({ digestType: type, profile, limits, window, candidates });
+    const requestCandidates = candidates.map((candidate, candidateIndex) => ({
+      ...candidate,
+      candidateIndex,
+    }));
+    const input = JSON.stringify({
+      digestType: type,
+      profile,
+      limits,
+      window,
+      candidates: requestCandidates,
+    });
     const request = (content: string) => ({
       model: this.model,
       reasoning_effort: this.reasoningEffort,
@@ -92,22 +102,37 @@ export class AiDigestService implements OnModuleInit {
         { role: 'user' as const, content },
       ],
       max_completion_tokens: 8192,
-      response_format: { type: 'json_object' as const },
+      response_format: {
+        type: 'json_schema' as const,
+        json_schema: {
+          name: 'personal_digest_selection',
+          strict: true,
+          schema: {
+            type: 'object',
+            properties: {
+              discoverCandidateIndexes: indexArraySchema(candidates.length, limits.discover),
+              protectCandidateIndexes: indexArraySchema(candidates.length, limits.protect),
+              intro: { type: 'string' },
+            },
+            required: ['discoverCandidateIndexes', 'protectCandidateIndexes', 'intro'],
+            additionalProperties: false,
+          },
+        },
+      },
     });
     let response: ChatCompletion;
     response = (await this.openai.chat.completions.create(request(input))) as ChatCompletion;
     const parsed = completionJson<Record<string, unknown>>(response, 'Personal digest assembly');
-    const ids = new Map(candidates.map((candidate) => [candidate.articleId, candidate]));
-    const discover = validateIds(
-      parsed.discoverArticleIds,
-      ids,
+    const discover = validateIndexes(
+      parsed.discoverCandidateIndexes,
+      requestCandidates,
       DigestDirection.DISCOVER,
       limits.discover,
       type === DigestType.DAILY,
     );
-    const protect = validateIds(
-      parsed.protectArticleIds,
-      ids,
+    const protect = validateIndexes(
+      parsed.protectCandidateIndexes,
+      requestCandidates,
       DigestDirection.PROTECT,
       limits.protect,
       type === DigestType.DAILY,
@@ -136,27 +161,45 @@ export class AiDigestService implements OnModuleInit {
   }
 }
 
-function validateIds(
+function indexArraySchema(candidateCount: number, limit: number): Record<string, unknown> {
+  return {
+    type: 'array',
+    minItems: 0,
+    maxItems: limit,
+    items: {
+      type: 'integer',
+      minimum: 0,
+      maximum: candidateCount - 1,
+    },
+  };
+}
+
+function validateIndexes(
   value: unknown,
-  candidates: Map<string, PersonalDigestBatchCandidate>,
+  candidates: PersonalDigestBatchCandidate[],
   direction: DigestDirection,
   limit: number,
   enforceCandidateQuota: boolean,
 ): string[] {
   if (
     !Array.isArray(value) ||
-    value.some((item) => typeof item !== 'string') ||
+    value.some(
+      (item) =>
+        !Number.isInteger(item) || (item as number) < 0 || (item as number) >= candidates.length,
+    ) ||
     value.length > limit ||
     new Set(value).size !== value.length
   )
-    throw new Error(`${direction}ArticleIds are invalid or exceed the section limit`);
+    throw new Error(`${direction}CandidateIndexes are invalid or exceed the section limit`);
   let candidateCount = 0;
-  return (value as string[]).map((id) => {
-    const candidate = candidates.get(id);
+  return (value as number[]).map((candidateIndex) => {
+    const candidate = candidates[candidateIndex];
     if (!candidate || !candidate.allowedDirections.includes(direction))
-      throw new Error(`${direction} selection contains an unknown or wrong-section article`);
+      throw new Error(
+        `${direction} selection contains an unknown, invalid, or wrong-section candidate index`,
+      );
     if (enforceCandidateQuota && candidate.isCandidate && ++candidateCount > 2)
       throw new Error(`${direction} contains more than two candidate-source publications`);
-    return id;
+    return candidate.articleId;
   });
 }
