@@ -126,7 +126,7 @@ export class QueryFeedDto {
   @ApiPropertyOptional({
     description:
       "When true, returns only the user's saved articles instead of the topical feed. Exempt " +
-      'from the 30-day floor and cannot be combined with technology/interest/source filters.',
+      'from date/day limits and ignores technology/interest/source filters.',
     example: false,
     default: false,
   })

@@ -10,9 +10,16 @@ service is also used by digests.
 
 Direction, technology/interest taxonomy, quality, freshness, and the bounded personal source
 adjustment form the deterministic score documented in the main README. Direction is resolved before
-sorting and the daily cap; saved directions and Protect-only operational/release exclusions take
-precedence. Redis keys combine the user profile version;
+sorting and the normal feed applies a per-day cap. Redis keys combine the user profile version;
 TTL removes unreachable entries after invalidation.
+
+`GET /feed?saved=true` is the unbounded saved-only view. It loads every non-deleted saved article
+for the authenticated user across all publication dates, ignores date/day/taxonomy/source filters,
+does not apply the normal per-day cap, and returns only non-empty publication-date groups. The
+saved relationship remains authoritative when profile or global classification data changes; the
+ordinary deleted-article, deleted-analysis, analyzed-status, and deleted-source rules still apply.
+Saving and unsaving increment the user's feed-cache version so the next request observes the
+relationship change.
 
 ## Invariants and extension
 

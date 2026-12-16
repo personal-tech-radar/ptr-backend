@@ -55,6 +55,7 @@ export class SavedArticleService {
       if (winner) return winner;
       throw error;
     }
+    await this.feedCacheInvalidationService.invalidateForUser(userId);
     this.logger.info('Article saved', { userId, articleId });
     return result;
   }
