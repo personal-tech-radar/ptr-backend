@@ -128,14 +128,12 @@ export class AiDigestService implements OnModuleInit {
       requestCandidates,
       DigestDirection.DISCOVER,
       limits.discover,
-      type === DigestType.DAILY,
     );
     const protect = validateIndexes(
       parsed.protectCandidateIndexes,
       requestCandidates,
       DigestDirection.PROTECT,
       limits.protect,
-      type === DigestType.DAILY,
     );
     if (discover.some((id) => protect.includes(id)))
       throw new Error('Digest sections must not contain the same article');
@@ -179,7 +177,6 @@ function validateIndexes(
   candidates: PersonalDigestBatchCandidate[],
   direction: DigestDirection,
   limit: number,
-  enforceCandidateQuota: boolean,
 ): string[] {
   if (
     !Array.isArray(value) ||
@@ -191,15 +188,12 @@ function validateIndexes(
     new Set(value).size !== value.length
   )
     throw new Error(`${direction}CandidateIndexes are invalid or exceed the section limit`);
-  let candidateCount = 0;
   return (value as number[]).map((candidateIndex) => {
     const candidate = candidates[candidateIndex];
     if (!candidate || !candidate.allowedDirections.includes(direction))
       throw new Error(
         `${direction} selection contains an unknown, invalid, or wrong-section candidate index`,
       );
-    if (enforceCandidateQuota && candidate.isCandidate && ++candidateCount > 2)
-      throw new Error(`${direction} contains more than two candidate-source publications`);
     return candidate.articleId;
   });
 }

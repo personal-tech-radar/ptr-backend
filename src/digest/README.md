@@ -41,9 +41,10 @@ opaque article UUIDs from the same request snapshot; the canonical UUID response
 and public contracts remain unchanged. This prevents UUID copying or transposition errors without
 fuzzy matching or UUID mutation. See the provider's [structured outputs documentation](https://developers.openai.com/api/docs/guides/structured-outputs).
 
-Mapped selections are validated against the supplied set, independent section limits, exact source
-and technology rules, and the maximum two candidate-source publications per Daily section. Weekly
-keeps its historical direction and has no extra candidate quota. A provider/API error or malformed
+Mapped selections are validated against the supplied set, independent section limits, and exact
+source and technology rules. Daily model guidance prefers at most two candidate-source publications
+per section, but runtime validation applies no hard candidate quota. Weekly keeps its historical
+direction and has no extra candidate quota. A provider/API error or malformed
 response is an explicit terminal failure, not a synthetic successful empty result; there is no
 repair request, extra retry, or input cap. SDK retries are disabled and the BullMQ job has one
 attempt.

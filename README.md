@@ -141,6 +141,9 @@ evidence tied to one exact technology selected by the user; interest-only or rel
 evidence is insufficient. Protect explanations can faithfully paraphrase the article; selection uses the saved analysis
 without requiring quotations or matching its wording against the source.
 
+Daily model guidance prefers at most two candidate-source publications per section, but the runtime
+keeps the response contract as a ranked array and does not hard-fail a valid three-item selection.
+
 For enrichment, the model receives the current taxonomy catalog and article content where available.
 Signals resolve to existing canonical technology/interest entries or exact aliases. No new taxonomy entry is silently created by article analysis.
 Valid publication dates are preserved; malformed or missing dates remain null and old or undated web
@@ -261,9 +264,10 @@ generation idempotent. Delivery retries resend the stored digest and permanent a
 
 Daily selection sends every eligible publication to one personal batch request and selects up to
 the configured limit in each section. There is no arbitrary input-record or byte cap and no silent
-candidate dropping or summary truncation. The final Daily result permits at most two suitable
-Candidate-source publications per section; this does not restrict the input pool. Weekly has its
-own instruction, reads sent Daily history, and preserves each article's historical direction.
+candidate dropping or summary truncation. Daily model guidance prefers at most two suitable
+Candidate-source publications per section, but runtime validation applies no hard candidate quota;
+this does not restrict the input pool. Weekly has its own instruction, reads sent Daily history, and
+preserves each article's historical direction.
 The batch receives source eligibility, canonical taxonomy names, global classification, full saved
 summaries, Protect evidence/actions, publication time, separate profile interests/technologies,
 and the exact issue window. Assembly failures persist a terminal `failed` issue and cannot send an

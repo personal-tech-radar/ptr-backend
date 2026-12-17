@@ -6,12 +6,13 @@
 - Added digest email unsubscribe/profile-footer links and consolidated active/candidate source ratios in HTML and plain text.
 - Added bounded anonymous public-preview latest-day selection with `selectedDate`, preserving explicit-date compatibility.
 - Diagnosed promotion and delivery deduplication against PostgreSQL fixtures; no promotion runtime fix was required.
+- Removed the runtime hard failure for three candidate-source items in a valid Daily selection; the model guideline remains a preference of at most two.
 
 ## 2026-12-16
 
 - Added bounded administrator bulk actions for source ingestion and taxonomy source discovery, with per-item outcomes and existing queue idempotency preserved.
 - Added dated administrator Daily and Weekly test-digest previews that reuse completed snapshots, validate local calendar windows, and never send to a user other than the signed-in administrator.
-- Added pull-request CI checks for dependencies, Jest, lint, formatting, and the NestJS build.
+- Added pull-request CI checks for dependency installation, Jest, and the NestJS build.
 
 ## 2026-10-09
 

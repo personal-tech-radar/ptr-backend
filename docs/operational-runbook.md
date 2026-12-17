@@ -41,16 +41,17 @@ npm run migration:show:prod
 npm run start:prod
 ```
 
-Production deploy is manual `workflow_dispatch` in `.github/workflows/deploy-prod.yml`: GitHub Actions
-runs `npm ci`/tests, builds and pushes immutable `sha-${GITHUB_SHA}` plus `prod`, then calls the
-migration webhook and backend deployment webhook. Required secrets are `DOCKERHUB_USERNAME`,
-`DOCKERHUB_TOKEN`, `IMAGE_NAME`, `DOKPLOY_BACKEND_MIGRATE_WEBHOOK_URL`, and
-`DOKPLOY_BACKEND_WEBHOOK_URL`; values stay in GitHub Secrets.
+Production deploy runs automatically on a push to `main` in `.github/workflows/deploy-prod.yml`.
+The required pull-request test/build gate runs before merge; the production workflow then runs its
+own test job, builds and pushes the commit-addressed `sha-${GITHUB_SHA}` tag plus `prod`, and calls
+the migration webhook before the backend deployment webhook. Production runs share one non-canceling concurrency
+group, so a later `main` push waits rather than canceling an in-progress deployment. Required secrets
+are `DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN`, `IMAGE_NAME`, `DOKPLOY_BACKEND_MIGRATE_WEBHOOK_URL`,
+and `DOKPLOY_BACKEND_WEBHOOK_URL`; values stay in GitHub Secrets.
 
 Developer workflow is: work on a feature branch → push branch → open PR to the requested base → review
-and merge → verify production health and migration state → dispatch the production workflow from the
-merged `main` commit. The workflow is not a substitute for checking the deployed `/health`, migration
-state, queue health and mailbox/provider behavior.
+and merge → verify production health and migration state. The workflow is not a substitute for
+checking the deployed `/health`, migration state, queue health and mailbox/provider behavior.
 
 ## Playwright handoff and reports
 
