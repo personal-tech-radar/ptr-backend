@@ -59,6 +59,7 @@ export class UserCommandService {
       (dto.displayName !== undefined && dto.displayName !== user.displayName) ||
       (dto.timezone !== undefined && dto.timezone !== user.timezone) ||
       (dto.githubUrl !== undefined && dto.githubUrl !== user.githubUrl) ||
+      (dto.digestSubscribed !== undefined && dto.digestSubscribed !== user.digestSubscribed) ||
       false;
 
     if (!profileChanged) {
@@ -68,6 +69,7 @@ export class UserCommandService {
     if (dto.displayName !== undefined) user.displayName = dto.displayName;
     if (dto.timezone !== undefined) user.timezone = dto.timezone;
     if (dto.githubUrl !== undefined) user.githubUrl = dto.githubUrl;
+    if (dto.digestSubscribed !== undefined) user.digestSubscribed = dto.digestSubscribed;
 
     const saved = await this.userRepo.save(user);
     this.logger.info('User profile updated', { id: saved.id });

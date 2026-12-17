@@ -1,5 +1,13 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { ArrayMaxSize, IsArray, IsDateString, IsOptional, IsUUID, Matches } from 'class-validator';
+import {
+  ArrayMaxSize,
+  IsArray,
+  IsBoolean,
+  IsDateString,
+  IsOptional,
+  IsUUID,
+  Matches,
+} from 'class-validator';
 
 export class PreviewFeedDto {
   @ApiPropertyOptional({
@@ -32,4 +40,12 @@ export class PreviewFeedDto {
   @Matches(/^\d{4}-\d{2}-\d{2}$/)
   @IsDateString({ strict: true, strictSeparator: true })
   dateTo?: string;
+
+  @ApiPropertyOptional({
+    description: 'Select the newest eligible UTC publication day before applying direction caps.',
+    default: false,
+  })
+  @IsOptional()
+  @IsBoolean()
+  latestAvailableDay?: boolean;
 }

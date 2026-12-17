@@ -8,9 +8,20 @@ import { PublicFeedPreviewService } from './public-feed-preview.service';
 
 function buildQb(result: unknown[]) {
   const qb: Record<string, jest.Mock> = {};
-  for (const method of ['select', 'innerJoin', 'where', 'andWhere', 'take'])
+  for (const method of [
+    'select',
+    'innerJoin',
+    'where',
+    'andWhere',
+    'take',
+    'orderBy',
+    'addOrderBy',
+    'groupBy',
+    'limit',
+  ])
     qb[method] = jest.fn().mockReturnValue(qb);
   qb.getMany = jest.fn().mockResolvedValue(result);
+  qb.getRawOne = jest.fn().mockResolvedValue(undefined);
   return qb;
 }
 
@@ -22,6 +33,11 @@ const technology = { id: technologyId, kind: TechnologyInterestKind.TECHNOLOGY, 
 const interest = { id: interestId, kind: TechnologyInterestKind.INTEREST, name: 'Operations' };
 const interest2 = { id: interestId2, kind: TechnologyInterestKind.INTEREST, name: 'Reliability' };
 const interest3 = { id: interestId3, kind: TechnologyInterestKind.INTEREST, name: 'Databases' };
+
+type PreviewAnalysisFixture = {
+  articleId: string;
+  article: { publishedAt: Date };
+};
 
 function analysis(id: string, overrides: Record<string, unknown> = {}) {
   return {
@@ -152,14 +168,20 @@ describe('PublicFeedPreviewService', () => {
         technologyInterestId: interestId,
         technologyInterest: interest,
       })),
-      { articleId: protectRow.articleId, technologyInterestId: technologyId, technologyInterest: technology },
+      {
+        articleId: protectRow.articleId,
+        technologyInterestId: technologyId,
+        technologyInterest: technology,
+      },
     ]);
 
     const result = await service.preview({ technologyInterestIds: [technologyId, interestId] });
     expect(result.data).toHaveLength(31);
     expect(result.data.filter((item) => item.direction === 'discover')).toHaveLength(30);
     expect(result.data.filter((item) => item.direction === 'protect')).toHaveLength(1);
-    expect(result.data.find((item) => item.articleId === protectRow.articleId)?.direction).toBe('protect');
+    expect(result.data.find((item) => item.articleId === protectRow.articleId)?.direction).toBe(
+      'protect',
+    );
   });
 
   it('allows an interest-only Discover result without Protect evidence or technology', async () => {
@@ -178,7 +200,11 @@ describe('PublicFeedPreviewService', () => {
   });
 
   it('rejects Protect when selected Redis and Postgres link Postgres but affectedTechnology is Redis', async () => {
-    const redis = { id: '00000000-0000-4000-8000-000000000005', kind: TechnologyInterestKind.TECHNOLOGY, name: 'Redis' };
+    const redis = {
+      id: '00000000-0000-4000-8000-000000000005',
+      kind: TechnologyInterestKind.TECHNOLOGY,
+      name: 'Redis',
+    };
     taxonomy.findByIds.mockResolvedValue([redis, technology]);
     const row = analysis('wrong-selected-technology', {
       contentClassification: ContentClassification.PROTECT,
@@ -186,7 +212,11 @@ describe('PublicFeedPreviewService', () => {
     });
     analysisRepo.createQueryBuilder.mockReturnValue(buildQb([row]));
     linkRepo.find.mockResolvedValue([
-      { articleId: row.articleId, technologyInterestId: technologyId, technologyInterest: technology },
+      {
+        articleId: row.articleId,
+        technologyInterestId: technologyId,
+        technologyInterest: technology,
+      },
     ]);
 
     const result = await service.preview({ technologyInterestIds: [redis.id, technologyId] });
@@ -204,6 +234,75 @@ describe('PublicFeedPreviewService', () => {
         service.preview({ ...dto, technologyInterestIds: [technologyId] } as PreviewFeedDto),
       ).rejects.toThrow(BadRequestException);
     }
+  });
+
+  it('selects the newest eligible UTC day before applying direction caps', async () => {
+    const newer = analysis('newer') as PreviewAnalysisFixture;
+    newer.article.publishedAt = new Date('2026-07-24T10:00:00.000Z');
+    const older = analysis('older') as PreviewAnalysisFixture;
+    older.article.publishedAt = new Date('2026-07-23T10:00:00.000Z');
+    const latestDayQuery = buildQb([]);
+    latestDayQuery.getRawOne.mockResolvedValue({ publishedAt: '2026-07-24T10:00:00.000Z' });
+    analysisRepo.createQueryBuilder
+      .mockImplementationOnce(() => latestDayQuery)
+      .mockReturnValueOnce(buildQb([newer, older]));
+    linkRepo.find.mockResolvedValue([
+      {
+        articleId: newer.articleId,
+        technologyInterestId: technologyId,
+        technologyInterest: technology,
+      },
+      {
+        articleId: older.articleId,
+        technologyInterestId: technologyId,
+        technologyInterest: technology,
+      },
+    ]);
+
+    const result = await service.preview({
+      technologyInterestIds: [technologyId],
+      latestAvailableDay: true,
+    });
+
+    expect(result.selectedDate).toBe('2026-07-24');
+    expect(result.data.map((item) => item.articleId)).toEqual(['newer']);
+  });
+
+  it('returns null selectedDate when latest mode has no eligible publications', async () => {
+    const latestDayQuery = buildQb([]);
+    latestDayQuery.getRawOne.mockResolvedValue(undefined);
+    analysisRepo.createQueryBuilder.mockReturnValue(latestDayQuery);
+    await expect(
+      service.preview({ technologyInterestIds: [technologyId], latestAvailableDay: true }),
+    ).resolves.toMatchObject({ data: [], selectedDate: null });
+  });
+
+  it('rejects latest mode combined with explicit dates', async () => {
+    await expect(
+      service.preview({
+        technologyInterestIds: [technologyId],
+        latestAvailableDay: true,
+        dateTo: '2026-07-25',
+      }),
+    ).rejects.toThrow(BadRequestException);
+  });
+
+  it('allows an explicit historical single-day request but keeps older ranges bounded', async () => {
+    analysisRepo.createQueryBuilder.mockReturnValue(buildQb([]));
+    await expect(
+      service.preview({
+        technologyInterestIds: [technologyId],
+        dateFrom: '2025-01-01',
+        dateTo: '2025-01-01',
+      }),
+    ).resolves.toMatchObject({ data: [], selectedDate: null });
+    await expect(
+      service.preview({
+        technologyInterestIds: [technologyId],
+        dateFrom: '2025-01-01',
+        dateTo: '2025-01-02',
+      }),
+    ).rejects.toThrow(BadRequestException);
   });
 
   it('bounds taxonomy input and candidate overflow before scoring', async () => {

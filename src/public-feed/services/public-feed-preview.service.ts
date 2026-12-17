@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
+import { In, Repository, SelectQueryBuilder } from 'typeorm';
 import { ArticleAnalysis } from '../../ai-analysis/entities/article-analysis.entity';
 import { ArticleTechnologyInterest } from '../../ai-analysis/entities/article-technology-interest.entity';
 import { ArticleStatus } from '../../articles/entities/article.entity';
@@ -41,17 +41,42 @@ export class PublicFeedPreviewService {
   ) {}
 
   async preview(dto: PreviewFeedDto): Promise<PreviewFeedResponseDto> {
+    const latestAvailableDay = dto.latestAvailableDay === true;
+    if (latestAvailableDay && (dto.dateFrom || dto.dateTo)) {
+      throw new BadRequestException('latestAvailableDay cannot be combined with explicit dates');
+    }
     const technologyInterestIds = [...new Set(dto.technologyInterestIds ?? [])];
     if (technologyInterestIds.length > MAX_TAXONOMY_IDS) {
       throw new BadRequestException(`At most ${MAX_TAXONOMY_IDS} taxonomy ids are allowed`);
     }
     const selected = await this.validateTaxonomyIds(technologyInterestIds);
-    const dates = this.validateDateWindow(dto);
-    const candidates = await this.fetchCandidates(technologyInterestIds, dates.from, dates.to);
-    const data = await this.scoreCandidates(candidates, technologyInterestIds, selected);
+    if (technologyInterestIds.length === 0) {
+      return {
+        data: [],
+        meta: await this.publicFeedStatisticsService.get(0),
+        selectedDate: null,
+      };
+    }
+    const latestDate = latestAvailableDay
+      ? await this.findLatestEligibleDay(technologyInterestIds)
+      : null;
+    const dates = latestDate
+      ? {
+          from: zonedStartOfDayUTC(latestDate, 'UTC'),
+          to: zonedStartOfDayUTC(addDaysToDateString(latestDate, 1), 'UTC'),
+        }
+      : this.validateDateWindow(dto, latestAvailableDay);
+    const candidates =
+      latestAvailableDay && !latestDate
+        ? []
+        : await this.fetchCandidates(technologyInterestIds, dates?.from, dates?.to);
+    const scored = await this.scoreCandidatesUnbounded(candidates, technologyInterestIds, selected);
+    const selectedDate = latestDate;
+    const data = this.limitScored(scored, selectedDate);
     const result: PreviewFeedResponseDto = {
       data,
       meta: await this.publicFeedStatisticsService.get(data.length),
+      selectedDate,
     };
 
     this.logger.info('Public feed preview computed', {
@@ -62,7 +87,11 @@ export class PublicFeedPreviewService {
     return result;
   }
 
-  private validateDateWindow(dto: PreviewFeedDto): { from: Date; to: Date } {
+  private validateDateWindow(
+    dto: PreviewFeedDto,
+    latestAvailableDay: boolean,
+  ): { from: Date; to: Date } | null {
+    if (latestAvailableDay) return null;
     const today = getLocalDateString(new Date(), 'UTC');
     const floor = addDaysToDateString(today, -(DEFAULT_MAX_DAYS - 1));
     const validDate = (value: string): boolean => {
@@ -74,7 +103,9 @@ export class PublicFeedPreviewService {
     if (dto.dateTo && !validDate(dto.dateTo)) throw new BadRequestException('Invalid dateTo');
     const fromDate = dto.dateFrom ?? floor;
     const toDate = dto.dateTo ?? today;
-    if (fromDate < floor || toDate > today || fromDate > toDate) {
+    const historicalSingleDay =
+      Boolean(dto.dateFrom && dto.dateTo && dto.dateFrom === dto.dateTo) && fromDate <= today;
+    if ((fromDate < floor && !historicalSingleDay) || toDate > today || fromDate > toDate) {
       throw new BadRequestException(`Preview dates must be within ${floor} and ${today}`);
     }
     return {
@@ -110,16 +141,15 @@ export class PublicFeedPreviewService {
   // RelevanceScoringService.computeScore's formula.
   private async fetchCandidates(
     technologyInterestIds: string[],
-    fromDate: Date,
-    toDate: Date,
+    fromDate: Date | undefined,
+    toDate: Date | undefined,
   ): Promise<ArticleAnalysis[]> {
     // A preview without a selected taxonomy is intentionally empty. The public feed itself has
     // no such gate; this only prevents an anonymous preview from presenting an unpersonalized
     // global list as if it matched the submitted profile.
     if (technologyInterestIds.length === 0) return [];
 
-    const candidates = await this.analysisRepo
-      .createQueryBuilder('aa')
+    const query = this.applyCommonEligibility(this.analysisRepo.createQueryBuilder('aa'))
       .select([
         'aa.id',
         'aa.articleId',
@@ -146,6 +176,68 @@ export class PublicFeedPreviewService {
         's.role',
         's.eligibleDirections',
       ])
+      .andWhere(
+        `EXISTS (SELECT 1 FROM article_technology_interests ati ` +
+          `WHERE ati."articleId" = aa."articleId" ` +
+          `AND ati."technologyInterestId" IN (:...technologyInterestIds))`,
+        { technologyInterestIds },
+      );
+    query.andWhere('a.publishedAt >= :fromDate', { fromDate });
+    query.andWhere('a.publishedAt < :toDate', { toDate });
+    const candidates = await query.take(MAX_CANDIDATES + 1).getMany();
+    if (candidates.length > MAX_CANDIDATES) {
+      throw new ServiceUnavailableException(
+        'Preview candidate set is too large; narrow the date window',
+      );
+    }
+    return candidates;
+  }
+
+  // Bounded latest-day design: ask PostgreSQL for one eligible calendar day using indexed
+  // publication ordering and deterministic taxonomy/direction predicates, then fetch and score
+  // only that day. Exact Protect matching is mirrored by affectedTechnology and evidence checks;
+  // the existing TypeScript scorer remains the final authority. This never loads or scores all
+  // history and excludes future/null publication timestamps.
+  private async findLatestEligibleDay(technologyInterestIds: string[]): Promise<string | null> {
+    const today = getLocalDateString(new Date(), 'UTC');
+    const tomorrow = addDaysToDateString(today, 1);
+    const qb = this.applyCommonEligibility(this.analysisRepo.createQueryBuilder('aa'))
+      .select('a."publishedAt"', 'publishedAt')
+      .andWhere('a.publishedAt IS NOT NULL')
+      .andWhere('a.publishedAt < :tomorrow', { tomorrow: zonedStartOfDayUTC(tomorrow, 'UTC') })
+      .andWhere(
+        `EXISTS (SELECT 1 FROM article_technology_interests ati WHERE ati."articleId" = aa."articleId" AND ati."technologyInterestId" IN (:...technologyInterestIds))`,
+        { technologyInterestIds },
+      )
+      .andWhere(
+        `((aa."contentClassification" IN ('discover', 'both')
+            AND s."role" <> 'operational'
+            AND aa."materialType" IS DISTINCT FROM 'release_notes'
+            AND aa."releaseData" IS NULL
+            AND (s."eligibleDirections" IS NULL OR jsonb_typeof(s."eligibleDirections") <> 'array' OR s."eligibleDirections" @> '["discover"]'::jsonb))
+          OR (aa."contentClassification" IN ('protect', 'both')
+            AND (s."eligibleDirections" IS NULL OR jsonb_typeof(s."eligibleDirections") <> 'array' OR s."eligibleDirections" @> '["protect"]'::jsonb)
+            AND EXISTS (SELECT 1 FROM article_technology_interests atiProtect
+              INNER JOIN technology_interests tiProtect ON tiProtect."id" = atiProtect."technologyInterestId"
+              WHERE atiProtect."articleId" = aa."articleId"
+                AND atiProtect."technologyInterestId" IN (:...technologyInterestIds)
+                AND tiProtect."kind" = 'technology'
+                AND lower(trim(tiProtect."name")) = lower(trim(aa."affectedTechnology")))
+            AND jsonb_typeof(aa."protectContent"->'evidence') = 'array'
+            AND EXISTS (SELECT 1 FROM jsonb_array_elements(aa."protectContent"->'evidence') evidence
+              WHERE jsonb_typeof(evidence) = 'string' AND btrim(evidence #>> '{}') <> '')))`,
+        { technologyInterestIds },
+      )
+      .orderBy('a."publishedAt"', 'DESC')
+      .limit(1);
+    const row = await qb.getRawOne<{ publishedAt?: string | Date }>();
+    return row?.publishedAt ? new Date(row.publishedAt).toISOString().slice(0, 10) : null;
+  }
+
+  private applyCommonEligibility(
+    query: SelectQueryBuilder<ArticleAnalysis>,
+  ): SelectQueryBuilder<ArticleAnalysis> {
+    return query
       .innerJoin('aa.article', 'a')
       .innerJoin('a.source', 's')
       .where('aa.deletedAt IS NULL')
@@ -154,25 +246,7 @@ export class PublicFeedPreviewService {
       .andWhere('aa.invalidatedAt IS NULL')
       .andWhere('a.deletedAt IS NULL')
       .andWhere('s.deletedAt IS NULL')
-      .andWhere('a.status = :status', { status: ArticleStatus.ANALYZED })
-      .andWhere(
-        `EXISTS (SELECT 1 FROM article_technology_interests ati ` +
-          `WHERE ati."articleId" = aa."articleId" ` +
-          `AND ati."technologyInterestId" IN (:...technologyInterestIds))`,
-        { technologyInterestIds },
-      )
-      .andWhere('a.publishedAt >= :fromDate', {
-        fromDate,
-      })
-      .andWhere('a.publishedAt < :toDate', { toDate })
-      .take(MAX_CANDIDATES + 1)
-      .getMany();
-    if (candidates.length > MAX_CANDIDATES) {
-      throw new ServiceUnavailableException(
-        'Preview candidate set is too large; narrow the date window',
-      );
-    }
-    return candidates;
+      .andWhere('a.status = :status', { status: ArticleStatus.ANALYZED });
   }
 
   // Flat, independently capped top-30-by-score lists for each direction — deliberately not
@@ -182,6 +256,22 @@ export class PublicFeedPreviewService {
     technologyInterestIds: string[],
     selected: Array<{ id: string; kind: TechnologyInterestKind; name: string }>,
   ): Promise<PreviewFeedArticleItemDto[]> {
+    return this.limitScored(
+      await this.scoreCandidatesUnbounded(analyses, technologyInterestIds, selected),
+      null,
+    );
+  }
+
+  private async scoreCandidatesUnbounded(
+    analyses: ArticleAnalysis[],
+    technologyInterestIds: string[],
+    selected: Array<{ id: string; kind: TechnologyInterestKind; name: string }>,
+  ): Promise<
+    Array<{
+      analysis: ArticleAnalysis;
+      result: { score: number; breakdown: { direction: DigestDirection } };
+    }>
+  > {
     if (analyses.length === 0) return [];
 
     const articleIds = analyses.map((a) => a.articleId);
@@ -241,8 +331,26 @@ export class PublicFeedPreviewService {
         );
       })
       .filter((item): item is NonNullable<typeof item> => Boolean(item));
+    return scored;
+  }
+
+  private limitScored(
+    scored: Array<{
+      analysis: ArticleAnalysis;
+      result: { score: number; breakdown: { direction: DigestDirection } };
+    }>,
+    selectedDate: string | null,
+  ): PreviewFeedArticleItemDto[] {
+    const selected = selectedDate
+      ? scored.filter((item) => {
+          const publishedAt = item.analysis.article.publishedAt;
+          return (
+            publishedAt != null && new Date(publishedAt).toISOString().slice(0, 10) === selectedDate
+          );
+        })
+      : scored;
     const byDirection = (direction: DigestDirection) =>
-      scored
+      selected
         .filter((item) => item.result.breakdown.direction === direction)
         .sort((a, b) => b.result.score - a.result.score)
         .slice(0, PREVIEW_RESULT_LIMIT);

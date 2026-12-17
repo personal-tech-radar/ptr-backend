@@ -14,7 +14,7 @@ export interface AdminDailyDigestDeliveryResult {
   accepted: true;
   sent: boolean;
   digestId: string;
-  skipped?: 'empty';
+  skipped?: 'empty' | 'unsubscribed';
 }
 
 export interface AdminDailyRevisionDeliveryResult extends AdminDailyDigestDeliveryResult {
@@ -45,6 +45,9 @@ export class AdminDigestDeliveryService {
     if (!user.emailVerifiedAt || !user.onboardingCompletedAt) {
       throw new BadRequestException('User is not eligible for scheduled digest delivery');
     }
+    if (user.digestSubscribed === false) {
+      return { accepted: true, sent: false, digestId: '', skipped: 'unsubscribed' };
+    }
 
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
@@ -69,11 +72,19 @@ export class AdminDigestDeliveryService {
       if (this.isBuildFailedDigest(digest)) {
         throw new ConflictException(`Daily digest build failed for period ${periodKey}`);
       }
+      const currentUser = await this.userQueryService.findById(userId);
+      if (currentUser.digestSubscribed === false) {
+        return { accepted: true, sent: false, digestId: digest.id, skipped: 'unsubscribed' };
+      }
 
       try {
         // The recipient is always the selected user's persisted address; admins cannot override it.
-        await this.mailService.sendDigest(digest, user.email, `ptr-daily-${userId}-${periodKey}`);
-        await this.digestQueryService.markSent(digest.id, user.email);
+        await this.mailService.sendDigest(
+          digest,
+          currentUser.email,
+          `ptr-daily-${userId}-${periodKey}`,
+        );
+        await this.digestQueryService.markSent(digest.id, currentUser.email);
         return { accepted: true, sent: true, digestId: digest.id };
       } catch (error) {
         await this.digestQueryService.markFailed(digest.id);

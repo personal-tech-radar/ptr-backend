@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-17
+
+- Added persisted digest subscription preferences with strict profile API validation and delivery-time opt-out gates.
+- Added digest email unsubscribe/profile-footer links and consolidated active/candidate source ratios in HTML and plain text.
+- Added bounded anonymous public-preview latest-day selection with `selectedDate`, preserving explicit-date compatibility.
+- Diagnosed promotion and delivery deduplication against PostgreSQL fixtures; no promotion runtime fix was required.
+
 ## 2026-12-16
 
 - Added bounded administrator bulk actions for source ingestion and taxonomy source discovery, with per-item outcomes and existing queue idempotency preserved.

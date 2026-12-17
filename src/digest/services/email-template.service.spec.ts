@@ -128,7 +128,7 @@ describe('EmailTemplateService', () => {
     it('renders the feed/web/candidate counts in the plain-text variant alongside the existing pipeline stats', () => {
       const text = service.renderText('Subject', 'Intro text', [item], stats);
 
-      expect(text).toContain('23 active sources');
+      expect(text).toContain('Sources: 23/14 active/candidate');
       expect(text).toContain('12 articles collected');
       expect(text).toContain('4 articles analyzed');
       expect(text).toContain('4 selected for your radar');

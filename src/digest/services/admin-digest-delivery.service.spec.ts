@@ -152,6 +152,18 @@ describe('AdminDigestDeliveryService', () => {
     expect(mail.sendDigest).toHaveBeenCalledTimes(1);
   });
 
+  it('finalizes direct scheduled delivery without building when the user is unsubscribed', async () => {
+    users.findById.mockResolvedValue({ ...user, digestSubscribed: false });
+
+    await expect(service.sendDaily('user-1', 'daily:2026-12-10')).resolves.toMatchObject({
+      accepted: true,
+      sent: false,
+      skipped: 'unsubscribed',
+    });
+    expect(bootstrap.buildDailyDigest).not.toHaveBeenCalled();
+    expect(mail.sendDigest).not.toHaveBeenCalled();
+  });
+
   it('rejects an existing digest or delivery fact before rebuilding or sending', async () => {
     digests.findOne.mockResolvedValue({ id: 'existing' });
 

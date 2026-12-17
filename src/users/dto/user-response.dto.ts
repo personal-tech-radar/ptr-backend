@@ -21,6 +21,9 @@ export class UserResponseDto {
   @ApiPropertyOptional({ example: 'https://github.com/janedoe', nullable: true })
   githubUrl: string | null;
 
+  @ApiProperty({ description: 'Whether scheduled digest emails are enabled.' })
+  digestSubscribed: boolean;
+
   @ApiPropertyOptional({ nullable: true, description: 'When the email was verified' })
   emailVerifiedAt: Date | null;
 
@@ -42,6 +45,7 @@ export function toUserResponseDto(user: User): UserResponseDto {
     displayName: user.displayName,
     timezone: user.timezone,
     githubUrl: user.githubUrl,
+    digestSubscribed: user.digestSubscribed ?? true,
     emailVerifiedAt: user.emailVerifiedAt,
     onboardingCompletedAt: user.onboardingCompletedAt,
     createdAt: user.createdAt,
