@@ -60,66 +60,71 @@ export class FeedQueryService {
 
   async getFeed(userId: string, query: QueryFeedDto): Promise<FeedResponseDto> {
     const isSaved = query.saved === true;
-    this.validateFilterCombination(query, isSaved);
+    this.validateFilterCombination(query);
 
     const user = await this.userQueryService.findById(userId);
 
-    const [technologyInterestIds, sourceIds] = await Promise.all([
-      this.resolveTechnologyInterestFilter(query.technology, query.interest),
-      this.resolveSourceFilter(query.source),
-    ]);
+    const [technologyInterestIds, sourceIds] = isSaved
+      ? [[], []]
+      : await Promise.all([
+          this.resolveTechnologyInterestFilter(query.technology, query.interest),
+          this.resolveSourceFilter(query.source),
+        ]);
     const filters: ResolvedFeedFilters = { technologyInterestIds, sourceIds };
 
-    const maxDays = Number(process.env.FEED_MAX_DAYS) || DEFAULT_MAX_DAYS;
-    const days = Math.min(query.days ?? DEFAULT_DAYS, maxDays);
     const timezone = user.timezone!;
-    const todayStr = getLocalDateString(new Date(), timezone);
-    const beforeDateStr = query.dateTo ?? query.beforeDate ?? todayStr;
-    const rangeStartStr = query.dateFrom ?? addDaysToDateString(beforeDateStr, -(days - 1));
-    const requestedDays = this.calendarDaysBetween(rangeStartStr, beforeDateStr);
-    if (requestedDays < 1) {
-      throw new BadRequestException('dateFrom must be on or before dateTo');
-    }
-    if (requestedDays > maxDays) {
-      throw new BadRequestException(`Date range cannot exceed ${maxDays} days`);
-    }
-    const effectiveDays = query.dateFrom || query.dateTo ? requestedDays : days;
-
-    const toDateExclusive = zonedEndOfDayExclusiveUTC(beforeDateStr, timezone);
-    let fromDateInclusive = zonedStartOfDayUTC(rangeStartStr, timezone);
-
-    // Permanent 30-day floor (FEED_MAX_DAYS-configurable) — unconditional for every path except
-    // saved=true, which must always be able to surface a user's own saved articles regardless of
-    // age (see coder.md decision #2).
-    if (!isSaved) {
+    let effectiveDays: number;
+    let beforeDateStr: string;
+    let fromDateInclusive: Date | undefined;
+    let toDateExclusive: Date | undefined;
+    if (isSaved) {
+      effectiveDays = 0;
+      beforeDateStr = '';
+    } else {
+      const maxDays = Number(process.env.FEED_MAX_DAYS) || DEFAULT_MAX_DAYS;
+      const days = Math.min(query.days ?? DEFAULT_DAYS, maxDays);
+      const todayStr = getLocalDateString(new Date(), timezone);
+      beforeDateStr = query.dateTo ?? query.beforeDate ?? todayStr;
+      const rangeStartStr = query.dateFrom ?? addDaysToDateString(beforeDateStr, -(days - 1));
+      const requestedDays = this.calendarDaysBetween(rangeStartStr, beforeDateStr);
+      if (requestedDays < 1) {
+        throw new BadRequestException('dateFrom must be on or before dateTo');
+      }
+      if (requestedDays > maxDays) {
+        throw new BadRequestException(`Date range cannot exceed ${maxDays} days`);
+      }
+      effectiveDays = query.dateFrom || query.dateTo ? requestedDays : days;
       const floorDateStr = addDaysToDateString(todayStr, -(maxDays - 1));
+      fromDateInclusive = zonedStartOfDayUTC(rangeStartStr, timezone);
       const floorDate = zonedStartOfDayUTC(floorDateStr, timezone);
       if (floorDate.getTime() > fromDateInclusive.getTime()) {
         fromDateInclusive = floorDate;
       }
+      toDateExclusive = zonedEndOfDayExclusiveUTC(beforeDateStr, timezone);
     }
 
     const analyses = isSaved
-      ? await this.fetchSavedCandidates(userId, fromDateInclusive, toDateExclusive)
-      : await this.fetchNonSavedCandidates(fromDateInclusive, toDateExclusive, filters);
+      ? await this.fetchSavedCandidates(userId)
+      : await this.fetchNonSavedCandidates(fromDateInclusive!, toDateExclusive!, filters);
 
     const scored = await this.scoreCandidates(userId, analyses, isSaved);
 
-    const dayStrings = this.buildDayRange(beforeDateStr, effectiveDays);
     const byDay = this.groupByLocalDay(scored, timezone);
-    const rawDayGroups = dayStrings.map((date) => ({
-      date,
-      items: this.capAndDistributeForDay(byDay.get(date) ?? [], {
-        isSaved,
-      }),
-    }));
+    const rawDayGroups = isSaved
+      ? [...byDay.entries()]
+          .sort(([a], [b]) => b.localeCompare(a))
+          .map(([date, items]) => ({ date, items: this.sortByScoreDesc(items) }))
+      : this.buildDayRange(beforeDateStr, effectiveDays).map((date) => ({
+          date,
+          items: this.capAndDistributeForDay(byDay.get(date) ?? [], { isSaved }),
+        }));
 
     const dayGroups = await this.renderDayGroups(userId, rawDayGroups);
 
     this.logger.info('Feed computed', {
       userId,
       isSaved,
-      dayCount: dayStrings.length,
+      dayCount: rawDayGroups.length,
       candidateCount: analyses.length,
       totalSelected: rawDayGroups.reduce((sum, g) => sum + g.items.length, 0),
     });
@@ -127,17 +132,10 @@ export class FeedQueryService {
     return { days: dayGroups };
   }
 
-  private validateFilterCombination(query: QueryFeedDto, isSaved: boolean): void {
-    const hasTopicalFilter =
-      (query.technology?.length ?? 0) > 0 ||
-      (query.interest?.length ?? 0) > 0 ||
-      (query.source?.length ?? 0) > 0;
-
-    if (isSaved && hasTopicalFilter) {
-      throw new BadRequestException(
-        'saved=true cannot be combined with technology/interest/source filters',
-      );
-    }
+  private validateFilterCombination(query: QueryFeedDto): void {
+    if (query.saved === true) return;
+    // Saved mode intentionally ignores topical filters: the saved relationship is the complete
+    // user-owned selection, independent of current taxonomy/profile state.
 
     if (query.dateFrom && query.dateTo && query.dateFrom > query.dateTo) {
       throw new BadRequestException('dateFrom must be on or before dateTo');
@@ -214,21 +212,14 @@ export class FeedQueryService {
     return qb.getMany();
   }
 
-  // Two-query batch pattern (find saved article ids in range, then batch-fetch their analyses) —
-  // avoids a raw cross-repository join and keeps SavedArticle's own filtering (userId, date
-  // range) independent from ArticleAnalysis's eligibility filtering.
-  private async fetchSavedCandidates(
-    userId: string,
-    fromDateInclusive: Date,
-    toDateExclusive: Date,
-  ): Promise<ArticleAnalysis[]> {
+  // Two-query batch pattern (find all saved article ids, then batch-fetch their analyses) — avoids
+  // N+1 work while keeping SavedArticle ownership and ordinary deleted-content rules explicit.
+  private async fetchSavedCandidates(userId: string): Promise<ArticleAnalysis[]> {
     const savedRows = await this.savedArticleRepo
       .createQueryBuilder('sa')
       .innerJoinAndSelect('sa.article', 'a')
       .where('sa.userId = :userId', { userId })
       .andWhere('a.deletedAt IS NULL')
-      .andWhere('a.publishedAt >= :fromDate', { fromDate: fromDateInclusive })
-      .andWhere('a.publishedAt < :toDate', { toDate: toDateExclusive })
       .getMany();
 
     const articleIds = savedRows.map((row) => row.articleId);
@@ -240,7 +231,6 @@ export class FeedQueryService {
       .innerJoinAndSelect('a.source', 's')
       .where('aa.deletedAt IS NULL')
       .andWhere('aa.fullAnalysisAt IS NOT NULL')
-      .andWhere(`aa."contentClassification" <> 'rejected'`)
       .andWhere('aa.invalidatedAt IS NULL')
       .andWhere('a.status = :status', { status: ArticleStatus.ANALYZED })
       .andWhere('aa.articleId IN (:...articleIds)', { articleIds })
@@ -275,9 +265,11 @@ export class FeedQueryService {
 
     return candidates
       .map((candidate): FeedScoredCandidate | null => {
-        const directions = [DigestDirection.DISCOVER, DigestDirection.PROTECT].filter((direction) =>
-          isDirectionAllowed(candidate.analysis, direction),
-        );
+        const directions = isSaved
+          ? [DigestDirection.DISCOVER, DigestDirection.PROTECT]
+          : [DigestDirection.DISCOVER, DigestDirection.PROTECT].filter((direction) =>
+              isDirectionAllowed(candidate.analysis, direction),
+            );
         return (
           directions
             .map((direction) => ({

@@ -179,7 +179,7 @@ describe('AiDigestService personal batch contract', () => {
     expect(create).toHaveBeenCalledTimes(1);
   });
 
-  it('rejects duplicate and cross-section IDs and enforces the final two-candidate quota', async () => {
+  it('accepts three candidate-source publications while retaining index and direction validation', async () => {
     const create = jest
       .fn()
       .mockResolvedValue(
@@ -199,7 +199,11 @@ describe('AiDigestService personal batch contract', () => {
         { discover: 3, protect: 3 },
         window,
       ),
-    ).rejects.toThrow('more than two candidate-source');
+    ).resolves.toEqual({
+      discoverArticleIds: ['a', 'b', 'c'],
+      protectArticleIds: [],
+      intro: 'x',
+    });
     expect(create).toHaveBeenCalledTimes(1);
   });
 

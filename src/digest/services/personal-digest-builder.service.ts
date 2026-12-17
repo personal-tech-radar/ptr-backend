@@ -574,7 +574,7 @@ export class PersonalDigestBuilderService {
       const section = ranked.filter((item) => item.direction === direction);
       const candidates = section.filter((item) => item.isCandidate);
       const regular = section.filter((item) => !item.isCandidate);
-      // Keep every eligible input visible to the single batch model; final candidate quota is validated on the response.
+      // Keep every eligible input visible to the single batch model; candidate quota is model guidance only.
       return [...regular, ...candidates];
     });
     return selected.sort(

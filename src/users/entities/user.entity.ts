@@ -28,6 +28,9 @@ export class User {
   @Column({ type: 'varchar', nullable: true })
   githubUrl: string | null;
 
+  @Column({ type: 'boolean', default: true })
+  digestSubscribed: boolean;
+
   /** @deprecated Scheduled digests are no longer opt-in. */
   dailyDigestEnabled?: boolean;
   /** @deprecated Scheduled digests are no longer opt-in. */

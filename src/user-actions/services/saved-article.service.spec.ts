@@ -72,6 +72,7 @@ describe('SavedArticleService', () => {
       expect(mockArticlesService.findOne).toHaveBeenCalledWith(articleId);
       expect(mockRepository.create).toHaveBeenCalledWith({ userId, articleId });
       expect(mockRepository.save).toHaveBeenCalled();
+      expect(mockFeedCacheInvalidationService.invalidateForUser).toHaveBeenCalledWith(userId);
       expect(result.id).toBe('sa-1');
     });
 

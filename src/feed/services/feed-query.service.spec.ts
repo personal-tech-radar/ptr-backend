@@ -22,11 +22,13 @@ describe('FeedQueryService', () => {
 
     const result = await (service as any).scoreCandidates(
       'user-1',
-      [{
-        articleId: 'rejected',
-        contentClassification: 'rejected',
-        article: { sourceId: 'source-1' },
-      }],
+      [
+        {
+          articleId: 'rejected',
+          contentClassification: 'rejected',
+          article: { sourceId: 'source-1' },
+        },
+      ],
       false,
     );
 
@@ -175,5 +177,69 @@ describe('FeedQueryService', () => {
 
     expect(scoredDirections).toEqual([DigestDirection.PROTECT]);
     expect(result.days[0].articles[0].direction).toBe(DigestDirection.PROTECT);
+  });
+
+  it('returns every saved article across dates without date filters or a day cap', async () => {
+    const savedAnalyses = Array.from({ length: 101 }, (_, index) => ({
+      articleId: `saved-${index}`,
+      shortSummary: 'saved summary',
+      contentClassification: 'discover',
+      article: {
+        id: `saved-${index}`,
+        sourceId: 'source-1',
+        title: `Saved ${index}`,
+        url: `https://example.com/saved-${index}`,
+        publishedAt: new Date(index === 100 ? '2020-01-01T10:00:00Z' : '2026-11-23T10:00:00Z'),
+        status: ArticleStatus.ANALYZED,
+        source: { id: 'source-1', name: 'Source' },
+      },
+    }));
+    const savedQb: any = {
+      innerJoinAndSelect: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      getMany: jest
+        .fn()
+        .mockResolvedValue(savedAnalyses.map((analysis) => ({ articleId: analysis.articleId }))),
+    };
+    const analysisQb: any = {
+      innerJoinAndSelect: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      getMany: jest.fn().mockResolvedValue(savedAnalyses),
+    };
+    const savedRepo = { createQueryBuilder: jest.fn().mockReturnValue(savedQb) };
+    const analysisRepo = { createQueryBuilder: jest.fn().mockReturnValue(analysisQb) };
+    const service = new FeedQueryService(
+      analysisRepo as any,
+      { find: jest.fn().mockResolvedValue([]) } as any,
+      {} as any,
+      savedRepo as any,
+      { findByIds: jest.fn() } as any,
+      { findById: jest.fn().mockResolvedValue({ id: 'user-1', timezone: 'UTC' }) } as any,
+      { buildProfile: jest.fn().mockResolvedValue({ technologyInterestIds: [] }) } as any,
+      {
+        computeScore: jest.fn().mockReturnValue({
+          eligible: true,
+          score: 50,
+          breakdown: { direction: DigestDirection.DISCOVER },
+        }),
+      } as any,
+      { findOrCreateLinksBatch: jest.fn().mockResolvedValue(new Map()) } as any,
+    );
+
+    const result = await service.getFeed('user-1', {
+      saved: true,
+      days: 1,
+      dateFrom: '2026-11-23',
+      dateTo: '2026-11-23',
+    });
+
+    expect(savedQb.andWhere).not.toHaveBeenCalledWith(
+      expect.stringContaining('publishedAt'),
+      expect.anything(),
+    );
+    expect(result.days.reduce((total, day) => total + day.articles.length, 0)).toBe(101);
+    expect(result.days.some((day) => day.date === '2020-01-01')).toBe(true);
   });
 });

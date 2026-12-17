@@ -71,7 +71,7 @@ export class PublicFeedController {
   @ApiOperation({
     summary: 'Preview a personalized feed before registration',
     description:
-      'Anonymous preview using selected existing technologies and interests without creating a user. Optional dateFrom/dateTo filters constrain publication dates in UTC. Returns a cached flat top-30 result and does not persist personal interaction state.',
+      'Anonymous preview using selected existing technologies and interests without creating a user. Dates must stay within the strict rolling 30-day UTC window. Returns a flat response and does not persist personal interaction state or use preview caching.',
   })
   @ApiResponse({ status: 200, type: PreviewFeedResponseDto })
   @ApiResponse({ status: 400, type: ErrorResponseDto })

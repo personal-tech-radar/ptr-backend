@@ -98,14 +98,16 @@ Registration requires email, password, and display name. Onboarding requires an 
 timezone and at least one technology and one interest; GitHub URL is optional.
 Technology and interest selection has no five-item product cap. A rolling discovery quota still
 limits new taxonomy/source-discovery operations; administrators are not subject to that quota. Users may log in and complete onboarding before verifying their email. Personal
-feeds and scheduled digests require both verified email and completed onboarding. Before
+feeds and scheduled digests require both verified email and completed onboarding. Scheduled
+delivery also requires `digestSubscribed=true`, which defaults to true and is changed through
+`PATCH /users/me`; it is not part of onboarding. Before
 onboarding, timezone is null; onboarding persists the browser-provided IANA timezone. Onboarding
 requires at least one technology and one interest; legacy stream IDs and experience level are no longer
 accepted onboarding inputs.
 
-Users update display name, timezone, and an optional HTTPS `github.com` profile URL through
-`PATCH /users/me`. Digest delivery times remain fixed and are not user opt-ins: both scheduled
-digests are sent to every verified, onboarded user. Re-submitting onboarding replaces taxonomy selections.
+Users update display name, timezone, digest subscription, and an optional HTTPS `github.com` profile
+URL through `PATCH /users/me`. Digest delivery times remain fixed; unsubscribed users are skipped
+at sweep, queued-send, retry, and final pre-send checks. Re-submitting onboarding replaces taxonomy selections.
 An identical onboarding payload is a no-op for persistence and feed-cache versioning; effective
 taxonomy selections are compared as sets. Personal feed `beforeDate`, `dateFrom`, and
 `dateTo` accept only real calendar dates in exact `YYYY-MM-DD` form; explicit ranges are inclusive,
@@ -138,6 +140,9 @@ direction; the assignment is persisted with the sent digest item. Protect requir
 evidence tied to one exact technology selected by the user; interest-only or related-technology
 evidence is insufficient. Protect explanations can faithfully paraphrase the article; selection uses the saved analysis
 without requiring quotations or matching its wording against the source.
+
+Daily model guidance prefers at most two candidate-source publications per section, but the runtime
+keeps the response contract as a ranked array and does not hard-fail a valid three-item selection.
 
 For enrichment, the model receives the current taxonomy catalog and article content where available.
 Signals resolve to existing canonical technology/interest entries or exact aliases. No new taxonomy entry is silently created by article analysis.
@@ -178,7 +183,10 @@ operations; they never disable a source or reorder the public feed.
 `GET /feed` is authenticated, localized into calendar-day groups, and supports technology,
 interest, source, date, and saved filters. The current feed is flat and does not read retired stream tables. `GET /public/feed` requires the public-content API key
 and remains ordered strictly by publication date. `POST /public/feed/preview` is anonymous and
-scores a pre-registration selection without creating a user.
+scores a pre-registration selection without creating a user. `latestAvailableDay=true` selects the
+newest UTC day with deterministic eligibility before the independent 30-item direction caps and
+returns top-level `selectedDate` (`YYYY-MM-DD` or `null`). It is mutually exclusive with explicit
+dates and performs no AI calls; explicit dated requests retain the rolling 30-day contract.
 
 Information pages are managed through `/admin/info-pages` and exposed publicly through API-key-only
 `GET /info-pages` routes. Their `fullText` is a PostgreSQL `jsonb` Editor.js OutputData object;
@@ -189,7 +197,7 @@ list responses omit the content while detail responses include it. Supported blo
 `GET /public/feed/statistics` exposes API-key-only rolling pipeline statistics for the last 24
 hours: active sources, collected articles, and fully analyzed articles. `POST /public/feed/preview`
 returns the same `meta` statistics plus `selectedForRadar`, calculated for the submitted preview
-profile.
+profile; latest mode preserves that `meta` shape and only adds `selectedDate`.
 
 Pre-registration clients can load the read-only API-key catalog from `GET /public/technology-interests`.
 Users select or create technology and interest taxonomy through authenticated onboarding; the former
@@ -256,9 +264,10 @@ generation idempotent. Delivery retries resend the stored digest and permanent a
 
 Daily selection sends every eligible publication to one personal batch request and selects up to
 the configured limit in each section. There is no arbitrary input-record or byte cap and no silent
-candidate dropping or summary truncation. The final Daily result permits at most two suitable
-Candidate-source publications per section; this does not restrict the input pool. Weekly has its
-own instruction, reads sent Daily history, and preserves each article's historical direction.
+candidate dropping or summary truncation. Daily model guidance prefers at most two suitable
+Candidate-source publications per section, but runtime validation applies no hard candidate quota;
+this does not restrict the input pool. Weekly has its own instruction, reads sent Daily history, and
+preserves each article's historical direction.
 The batch receives source eligibility, canonical taxonomy names, global classification, full saved
 summaries, Protect evidence/actions, publication time, separate profile interests/technologies,
 and the exact issue window. Assembly failures persist a terminal `failed` issue and cannot send an

@@ -1,10 +1,15 @@
 name: Deploy to Production
 
 on:
-  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
 
 concurrency:
-  group: deploy-prod-${{ github.ref }}
+  group: deploy-production
   cancel-in-progress: false
 
 jobs:
@@ -14,6 +19,7 @@ jobs:
   test:
     name: Run Tests
     runs-on: ubuntu-latest
+    timeout-minutes: 20
 
     steps:
       - name: Checkout repository
@@ -38,6 +44,7 @@ jobs:
     name: Build & Push Docker Image
     runs-on: ubuntu-latest
     needs: test
+    timeout-minutes: 30
 
     steps:
       - name: Checkout repository
@@ -76,12 +83,13 @@ jobs:
     name: Deploy to Dokploy
     runs-on: ubuntu-latest
     needs: build
+    timeout-minutes: 15
 
     steps:
       - name: Trigger migration webhook
         run: |
           echo "Triggering Dokploy migration webhook..."
-          RESPONSE=$(curl -s -w "\n%{http_code}" -X POST "${{ secrets.DOKPLOY_BACKEND_MIGRATE_WEBHOOK_URL }}")
+          RESPONSE=$(curl -sS --connect-timeout 10 --max-time 120 -w "\n%{http_code}" -X POST "${{ secrets.DOKPLOY_BACKEND_MIGRATE_WEBHOOK_URL }}")
           HTTP_CODE=$(echo "$RESPONSE" | tail -n1)
           BODY=$(echo "$RESPONSE" | sed '$d')
           echo "Response: $BODY"
@@ -98,7 +106,7 @@ jobs:
       - name: Trigger backend deployment webhook
         run: |
           echo "Triggering Dokploy backend deployment webhook..."
-          RESPONSE=$(curl -s -w "\n%{http_code}" -X POST "${{ secrets.DOKPLOY_BACKEND_WEBHOOK_URL }}")
+          RESPONSE=$(curl -sS --connect-timeout 10 --max-time 120 -w "\n%{http_code}" -X POST "${{ secrets.DOKPLOY_BACKEND_WEBHOOK_URL }}")
           HTTP_CODE=$(echo "$RESPONSE" | tail -n1)
           BODY=$(echo "$RESPONSE" | sed '$d')
           echo "Response: $BODY"

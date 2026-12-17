@@ -75,7 +75,8 @@ export class EmailTemplateService {
       ${stats ? this.renderStatsHtml(stats) : ''}
 
       <footer style="border-top:1px dashed ${COLORS.line};padding-top:24px;margin-top:8px;font-size:11.5px;color:${COLORS.muted};text-align:center;line-height:1.8;">
-        <span>Personal Tech Radar · © 2026</span>
+        <span>Personal Tech Radar · © 2026</span><br>
+        <a href="${escapeAttribute(this.settingsUrl())}" style="color:${COLORS.muted};">Manage or unsubscribe from digest emails</a>
       </footer>
     </div>
   </div>
@@ -138,15 +139,20 @@ export class EmailTemplateService {
       const label = stats.windowHours >= 168 ? 'Last 7 days' : `Last ${stats.windowHours}h`;
       lines.push(
         `── Your radar · ${label} ──`,
-        `${stats.totalSourcesActive} active sources`,
+        `Sources: ${stats.totalSourcesActive}/${stats.candidateSources} active/candidate`,
         `${stats.publicationsProcessed} articles collected`,
         `${stats.articlesAnalyzed} articles analyzed`,
-        `${stats.candidateSources} candidate sources`,
         `${stats.publicationsIncluded} selected for your radar`,
         '',
       );
     }
-    lines.push('', 'Personal Tech Radar');
+    lines.push(
+      '',
+      'Manage or unsubscribe from digest emails:',
+      this.settingsUrl(),
+      '',
+      'Personal Tech Radar',
+    );
     return lines.join('\n');
   }
 
@@ -205,14 +211,13 @@ export class EmailTemplateService {
 
   private renderStatsHtml(stats: DigestStats): string {
     const label = stats.windowHours >= 168 ? 'Last 7 days' : `Last ${stats.windowHours}h`;
-    const row = (value: number, labelText: string) =>
+    const row = (value: number | string, labelText: string) =>
       `<div style="font-size:13px;line-height:2;"><span style="color:${COLORS.cyan};">${value}</span> ${labelText}</div>`;
     return `<div style="margin:8px 0 32px;color:${COLORS.text};">
       <div style="font-size:12px;color:${COLORS.muted};margin-bottom:12px;letter-spacing:0.04em;">Your radar · ${label}</div>
-      ${row(stats.totalSourcesActive, 'active sources')}
+      ${row(`${stats.totalSourcesActive}/${stats.candidateSources}`, 'active/candidate sources')}
       ${row(stats.publicationsProcessed, 'articles collected')}
       ${row(stats.articlesAnalyzed, 'articles analyzed')}
-      ${row(stats.candidateSources, 'candidate sources')}
       ${row(stats.publicationsIncluded, 'selected for your radar')}
     </div>`;
   }
@@ -222,6 +227,10 @@ export class EmailTemplateService {
     return match
       ? `${match[1][0].toUpperCase()}${match[1].slice(1).toLowerCase()} Digest · ${match[2]}`
       : subject;
+  }
+
+  private settingsUrl(): string {
+    return `${(process.env.FRONT_APP_URL ?? '').replace(/\/$/, '')}/profile#digest-subscription`;
   }
 }
 

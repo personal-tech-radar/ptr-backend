@@ -1,15 +1,22 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { Transform } from 'class-transformer';
+import { Transform, TransformFnParams } from 'class-transformer';
 import {
   IsNotEmpty,
   IsOptional,
   IsString,
   IsTimeZone,
+  IsBoolean,
   IsUrl,
   Matches,
   MaxLength,
   MinLength,
+  ValidateIf,
 } from 'class-validator';
+
+const strictBoolean = ({ obj, key }: TransformFnParams): unknown => {
+  const raw = (obj as Record<string, unknown>)[key];
+  return raw;
+};
 
 export const GITHUB_PROFILE_URL_PATTERN =
   /^https:\/\/github\.com\/[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?\/?$/;
@@ -46,8 +53,13 @@ export class UpdateProfileDto {
   )
   githubUrl?: string | null;
 
-  /** @deprecated Scheduled digests are always enabled for eligible users. */
-  dailyDigestEnabled?: boolean;
-  /** @deprecated Scheduled digests are always enabled for eligible users. */
-  weeklyDigestEnabled?: boolean;
+  @ApiPropertyOptional({
+    description: 'Whether scheduled digest emails are enabled.',
+    default: true,
+  })
+  @ValidateIf((_object, value) => value !== undefined)
+  @Transform(strictBoolean)
+  @IsBoolean()
+  digestSubscribed?: boolean;
+
 }

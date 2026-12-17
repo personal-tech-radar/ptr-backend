@@ -555,6 +555,7 @@ describe('PersonalDigestBuilderService global classification and batch contract'
 
   it('ignores a future previous coverage end for a backdated scheduled issue', async () => {
     const { service, digestRepo, analysisQueryBuilder } = makeService();
+    jest.useFakeTimers().setSystemTime(new Date('2026-12-16T12:00:00.000Z'));
     digestRepo.findOne
       .mockResolvedValueOnce(null)
       .mockResolvedValueOnce({
@@ -562,21 +563,25 @@ describe('PersonalDigestBuilderService global classification and batch contract'
         sentAt: new Date('2026-12-17T06:00:00.000Z'),
       });
 
-    await service.buildForUser(
-      { id: 'u', timezone: 'UTC' } as any,
-      DigestType.DAILY,
-      'daily:2026-12-16',
-    );
+    try {
+      await service.buildForUser(
+        { id: 'u', timezone: 'UTC' } as any,
+        DigestType.DAILY,
+        'daily:2026-12-16',
+      );
 
-    const rangeCall = analysisQueryBuilder.andWhere.mock.calls.find(
-      ([sql]: [string]) =>
-        sql === 'article.publishedAt >= :periodStart AND article.publishedAt < :periodEnd',
-    );
-    expect(rangeCall).toBeDefined();
-    expect(rangeCall[1].periodStart.getTime()).toBeLessThan(rangeCall[1].periodEnd.getTime());
-    expect(rangeCall[1].periodStart.getTime()).not.toBe(
-      new Date('2026-12-17T00:00:00.000Z').getTime(),
-    );
+      const rangeCall = analysisQueryBuilder.andWhere.mock.calls.find(
+        ([sql]: [string]) =>
+          sql === 'article.publishedAt >= :periodStart AND article.publishedAt < :periodEnd',
+      );
+      expect(rangeCall).toBeDefined();
+      expect(rangeCall[1].periodStart.getTime()).toBeLessThan(rangeCall[1].periodEnd.getTime());
+      expect(rangeCall[1].periodStart.getTime()).not.toBe(
+        new Date('2026-12-17T00:00:00.000Z').getTime(),
+      );
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('keeps source preference in deterministic scoring direction before batch assembly', async () => {

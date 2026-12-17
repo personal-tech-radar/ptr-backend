@@ -73,6 +73,33 @@ describe('DigestProcessor', () => {
     expect(mockMailService.sendDigest).toHaveBeenCalledWith(digest, user.email);
   });
 
+  it('finalizes an unsubscribed queued Daily job without building or sending', async () => {
+    mockUserQueryService.findById.mockResolvedValue({ ...user, digestSubscribed: false });
+
+    await processor.process({
+      name: 'send-personal-digest',
+      data: { userId: 'user-1', type: DigestType.DAILY },
+    } as any);
+
+    expect(mockDigestBootstrapService.buildDailyDigest).not.toHaveBeenCalled();
+    expect(mockMailService.sendDigest).not.toHaveBeenCalled();
+  });
+
+  it('re-reads subscription after assembly and skips an opt-out before send', async () => {
+    mockDigestBootstrapService.buildDailyDigest.mockResolvedValue(digest);
+    mockUserQueryService.findById
+      .mockResolvedValueOnce({ ...user, digestSubscribed: true })
+      .mockResolvedValueOnce({ ...user, digestSubscribed: false });
+
+    await processor.process({
+      name: 'send-personal-digest',
+      data: { userId: 'user-1', type: DigestType.DAILY },
+    } as any);
+
+    expect(mockDigestBootstrapService.buildDailyDigest).toHaveBeenCalled();
+    expect(mockMailService.sendDigest).not.toHaveBeenCalled();
+  });
+
   it('does not mail or mark sent when digest assembly persisted FAILED', async () => {
     mockDigestBootstrapService.buildDailyDigest.mockResolvedValue({
       id: 'digest-failed',
@@ -140,6 +167,20 @@ describe('DigestProcessor', () => {
     ).rejects.toThrow('send failed');
 
     expect(mockDigestQueryService.markFailed).toHaveBeenCalledWith('digest-1');
+  });
+
+  it('finalizes a scheduled resend without sending when the persisted user is unsubscribed', async () => {
+    mockDigestQueryService.findByIdWithItems.mockResolvedValue({
+      ...digest,
+      status: 'draft',
+      deliveryMode: 'scheduled',
+      userId: 'user-1',
+      user: { ...user, digestSubscribed: false },
+    });
+
+    await processor.process({ name: 'resend-digest', data: { digestId: 'digest-1' } } as any);
+
+    expect(mockMailService.sendDigest).not.toHaveBeenCalled();
   });
 
   it('retries a legitimate mail failure with the already assembled digest content', async () => {

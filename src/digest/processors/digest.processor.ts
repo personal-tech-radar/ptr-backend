@@ -60,6 +60,13 @@ export class DigestProcessor extends WorkerHost {
   private async handleSendPersonalDigest(data: SendPersonalDigestJobData): Promise<void> {
     const { userId, type, periodKey } = data;
     const user = await this.userQueryService.findById(userId);
+    if (user.digestSubscribed === false) {
+      this.logger.info('Scheduled digest skipped because the user is unsubscribed', {
+        userId,
+        type,
+      });
+      return;
+    }
 
     const digest =
       type === DigestType.DAILY
@@ -74,7 +81,18 @@ export class DigestProcessor extends WorkerHost {
       throw new Error(`Digest build failed for ${type}:${digest.periodKey}`);
     }
 
-    await this.trySend(digest, user.email);
+    // AI assembly can outlive a user's opt-out, so re-read immediately before delivery.
+    const currentUser = await this.userQueryService.findById(userId);
+    if (currentUser.digestSubscribed === false) {
+      this.logger.info('Scheduled digest skipped after build because the user is unsubscribed', {
+        userId,
+        digestId: digest.id,
+        type,
+      });
+      return;
+    }
+
+    await this.trySend(digest, currentUser.email);
   }
 
   private isBuildFailedDigest(digest: Digest): boolean {
@@ -105,6 +123,16 @@ export class DigestProcessor extends WorkerHost {
     if (digest.status === DigestStatus.SKIPPED_EMPTY) return;
     if (this.isBuildFailedDigest(digest)) {
       throw new Error(`Digest build failed for ${digest.id}`);
+    }
+    if (
+      digest.deliveryMode === DigestDeliveryMode.SCHEDULED &&
+      digest.user?.digestSubscribed === false
+    ) {
+      this.logger.info('Scheduled digest resend skipped because the user is unsubscribed', {
+        digestId,
+        userId: digest.userId,
+      });
+      return;
     }
     const recipient =
       digest.deliveryMode === DigestDeliveryMode.ADMIN_PREVIEW

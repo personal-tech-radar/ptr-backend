@@ -83,6 +83,8 @@ are local handoff artifacts and must never be staged or committed.
 - Never commit, push, merge a branch or pull request, force-push, bypass hooks, or amend shared history without the user's explicit approval for that operation.
 - Use English commit and pull-request content.
 - Push a feature branch and open a pull request against the requested base only when requested.
+- Production deployment is the protected `main` push workflow in `.github/workflows/deploy-prod.yml`;
+  keep the pull-request test/build gate and migration-before-backend deployment order intact.
 
 ## Canonical Commands
 

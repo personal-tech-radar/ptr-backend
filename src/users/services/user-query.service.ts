@@ -38,14 +38,14 @@ export class UserQueryService {
 
   // Backs DigestSweepService's per-15-minute cron sweep. Unpaginated by design — the sweep needs
   // the full eligible set to evaluate each user's own local send-time window, not a page of it.
-  // A verified, onboarded user receives both scheduled digest types; legacy opt-in fields remain
-  // readable for the UI migration but no longer gate delivery.
+  // A verified, onboarded, subscribed user receives both scheduled digest types.
   async findEligibleForDigestSweep(): Promise<User[]> {
     return this.userRepo
       .createQueryBuilder('user')
       .where('user.deletedAt IS NULL')
       .andWhere('user.onboardingCompletedAt IS NOT NULL')
       .andWhere('user.emailVerifiedAt IS NOT NULL')
+      .andWhere('user.digestSubscribed = :digestSubscribed', { digestSubscribed: true })
       .getMany();
   }
 
