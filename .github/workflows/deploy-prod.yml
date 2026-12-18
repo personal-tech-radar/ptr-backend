@@ -18,7 +18,7 @@ jobs:
   # Job 1: Verify the merged pull request
   # ============================================================
   gate:
-    name: Verify Merged PR
+    name: Verify PR Checks
     if: ${{ github.event.pull_request.merged == true }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -95,7 +95,7 @@ jobs:
   # Job 2: Build and Push Docker Image
   # ============================================================
   build:
-    name: Build & Push Docker Image
+    name: Build and Push Docker Image
     if: ${{ github.event.pull_request.merged == true }}
     runs-on: ubuntu-latest
     needs: gate
@@ -182,6 +182,6 @@ jobs:
           echo "=========================================="
           echo "Tags deployed:"
           echo "  - prod (mutable, latest production)"
-          echo "  - sha-${{ github.sha }} (immutable, for rollback)"
+          echo "  - sha-${{ github.event.pull_request.merge_commit_sha }} (immutable, for rollback)"
           echo "Triggered: migration webhook → backend webhook"
           echo "=========================================="

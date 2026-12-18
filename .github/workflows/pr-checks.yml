@@ -12,6 +12,7 @@ jobs:
   test:
     name: Run Tests
     runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     steps:
       - name: Checkout repository
@@ -32,6 +33,7 @@ jobs:
   build:
     name: Build Application
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     needs: test
 
     steps:
@@ -53,6 +55,7 @@ jobs:
   required:
     name: Test and build
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     needs: [test, build]
 
     steps:
