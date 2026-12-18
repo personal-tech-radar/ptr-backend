@@ -1,9 +1,10 @@
 name: Deploy to Production
 
 on:
-  push:
+  pull_request:
     branches:
       - main
+    types: [closed]
 
 permissions:
   contents: read
@@ -14,41 +15,97 @@ concurrency:
 
 jobs:
   # ============================================================
-  # Job 1: Run Tests
+  # Job 1: Verify the merged pull request
   # ============================================================
-  test:
-    name: Run Tests
+  gate:
+    name: Verify PR Checks
+    if: ${{ github.event.pull_request.merged == true }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
 
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - name: Verify merged PR head and latest checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_PR_NUMBER: ${{ github.event.pull_request.number }}
+          EVENT_PR_MERGED: ${{ github.event.pull_request.merged }}
+          EVENT_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          EVENT_MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+        run: |
+          set -euo pipefail
 
-      - name: Setup Node.js 20
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-          cache: 'npm'
+          pull_request=$(gh api \
+            "repos/${GITHUB_REPOSITORY}/pulls/${EVENT_PR_NUMBER}" \
+            -H 'Accept: application/vnd.github+json')
+          pr_number=$(jq -r '.number' <<<"$pull_request")
+          pr_base=$(jq -r '.base.ref' <<<"$pull_request")
+          pr_merged_at=$(jq -r '.merged_at' <<<"$pull_request")
+          pr_merge_commit_sha=$(jq -r '.merge_commit_sha' <<<"$pull_request")
+          pr_head_sha=$(jq -r '.head.sha' <<<"$pull_request")
+          pr_merged=$(jq -r '.merged' <<<"$pull_request")
 
-      - name: Install dependencies
-        run: npm ci
+          runs=$(gh api \
+            "repos/${GITHUB_REPOSITORY}/actions/runs?event=pull_request&head_sha=${EVENT_PR_HEAD_SHA}&per_page=100" \
+            -H 'Accept: application/vnd.github+json')
+          run_total_count=$(jq -r '.total_count // empty' <<<"$runs")
+          if [[ ! "$run_total_count" =~ ^[0-9]+$ || "$run_total_count" -gt 100 ]]; then
+            echo "Deployment gate refuses to inspect ${run_total_count} PR workflow runs; bounded maximum is 100." >&2
+            exit 1
+          fi
+          latest_run=$(printf '%s' "$runs" | jq -c '[.workflow_runs[] | select(.name == "PR Checks" and .head_sha == $sha)] | sort_by([.created_at, (.run_started_at // "")]) | last // empty' --arg sha "$EVENT_PR_HEAD_SHA")
+          latest_run_id=$(jq -r '.id // empty' <<<"${latest_run:-null}")
+          latest_run_status=$(jq -r '.status // empty' <<<"${latest_run:-null}")
+          latest_run_conclusion=$(jq -r '.conclusion // empty' <<<"${latest_run:-null}")
+          latest_run_sha=$(jq -r '.head_sha // empty' <<<"${latest_run:-null}")
+          if [[ -z "$latest_run_id" ]]; then
+            echo 'No PR Checks run exists for the exact PR head.' >&2
+            exit 1
+          fi
+          jobs=$(gh api \
+            "repos/${GITHUB_REPOSITORY}/actions/runs/${latest_run_id}/jobs?per_page=100" \
+            -H 'Accept: application/vnd.github+json')
+          job_total_count=$(jq -r '.total_count // empty' <<<"$jobs")
+          if [[ ! "$job_total_count" =~ ^[0-9]+$ || "$job_total_count" -gt 100 ]]; then
+            echo "Deployment gate refuses to inspect ${job_total_count} workflow jobs; bounded maximum is 100." >&2
+            exit 1
+          fi
+          jobs=$(printf '%s' "$jobs" | jq -c '[.jobs[] | {name, status, conclusion}]')
 
-      - name: Run tests
-        run: npm test
+          PR_NUMBER="$pr_number" \
+          EVENT_PR_NUMBER="$EVENT_PR_NUMBER" \
+          EVENT_PR_MERGED="$EVENT_PR_MERGED" \
+          EVENT_PR_HEAD_SHA="$EVENT_PR_HEAD_SHA" \
+          EVENT_MERGE_SHA="$EVENT_MERGE_SHA" \
+          PR_BASE="$pr_base" \
+          PR_MERGED_AT="$pr_merged_at" \
+          PR_MERGED="$pr_merged" \
+          PR_MERGE_COMMIT_SHA="$pr_merge_commit_sha" \
+          PR_HEAD_SHA="$pr_head_sha" \
+          LATEST_RUN_SHA="$latest_run_sha" \
+          LATEST_RUN_STATUS="$latest_run_status" \
+          LATEST_RUN_CONCLUSION="$latest_run_conclusion" \
+          REQUIRED_JOBS_JSON="$jobs" \
+          node scripts/verify-deploy-gate.mjs
 
   # ============================================================
   # Job 2: Build and Push Docker Image
   # ============================================================
   build:
-    name: Build & Push Docker Image
+    name: Build and Push Docker Image
+    if: ${{ github.event.pull_request.merged == true }}
     runs-on: ubuntu-latest
-    needs: test
+    needs: gate
     timeout-minutes: 30
 
     steps:
-      - name: Checkout repository
+      - name: Checkout merge commit
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -66,7 +123,7 @@ jobs:
           push: true
           tags: |
             ${{ secrets.IMAGE_NAME }}:prod
-            ${{ secrets.IMAGE_NAME }}:sha-${{ github.sha }}
+            ${{ secrets.IMAGE_NAME }}:sha-${{ github.event.pull_request.merge_commit_sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -74,13 +131,14 @@ jobs:
         run: |
           echo "Pushed images:"
           echo "  - ${{ secrets.IMAGE_NAME }}:prod"
-          echo "  - ${{ secrets.IMAGE_NAME }}:sha-${{ github.sha }}"
+          echo "  - ${{ secrets.IMAGE_NAME }}:sha-${{ github.event.pull_request.merge_commit_sha }}"
 
   # ============================================================
   # Job 3: Deploy via Dokploy Webhooks
   # ============================================================
   deploy:
     name: Deploy to Dokploy
+    if: ${{ github.event.pull_request.merged == true }}
     runs-on: ubuntu-latest
     needs: build
     timeout-minutes: 15
@@ -124,6 +182,6 @@ jobs:
           echo "=========================================="
           echo "Tags deployed:"
           echo "  - prod (mutable, latest production)"
-          echo "  - sha-${{ github.sha }} (immutable, for rollback)"
+          echo "  - sha-${{ github.event.pull_request.merge_commit_sha }} (immutable, for rollback)"
           echo "Triggered: migration webhook → backend webhook"
           echo "=========================================="
