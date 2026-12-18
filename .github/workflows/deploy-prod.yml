@@ -36,29 +36,54 @@ jobs:
           pull_requests=$(gh api \
             "repos/${GITHUB_REPOSITORY}/commits/${MERGE_SHA}/pulls" \
             -H 'Accept: application/vnd.github+json')
-          pull_request=$(printf '%s' "$pull_requests" | jq -c '[.[] | select(.base.ref == "main" and .merged_at != null)] | sort_by(.merged_at) | last // empty')
-          if [[ -z "$pull_request" ]]; then
-            echo 'Deployment requires a pull request merged into main.' >&2
+          candidates=$(printf '%s' "$pull_requests" | jq -c '[.[] | select(.base.ref == "main" and .merge_commit_sha == $sha) | .number]' --arg sha "$MERGE_SHA")
+          candidate_count=$(jq 'length' <<<"$candidates")
+          if [[ "$candidate_count" -ne 1 ]]; then
+            echo "Deployment requires exactly one merged main pull request for commit ${MERGE_SHA}; found ${candidate_count}." >&2
             exit 1
           fi
 
-          pr_number=$(jq -r '.number' <<<"$pull_request")
+          pr_number=$(jq -r '.[0]' <<<"$candidates")
+          pull_request=$(gh api \
+            "repos/${GITHUB_REPOSITORY}/pulls/${pr_number}" \
+            -H 'Accept: application/vnd.github+json')
           pr_base=$(jq -r '.base.ref' <<<"$pull_request")
           pr_merged_at=$(jq -r '.merged_at' <<<"$pull_request")
+          pr_merge_commit_sha=$(jq -r '.merge_commit_sha' <<<"$pull_request")
           pr_head_sha=$(jq -r '.head.sha' <<<"$pull_request")
+          if [[ "$pr_base" != 'main' || -z "$pr_merged_at" || "$pr_merge_commit_sha" != "$MERGE_SHA" ]]; then
+            echo 'The selected pull request does not exactly describe this merged main commit.' >&2
+            exit 1
+          fi
+
           runs=$(gh api \
-            "repos/${GITHUB_REPOSITORY}/actions/runs?event=pull_request&head_sha=${pr_head_sha}&status=completed&per_page=100" \
+            "repos/${GITHUB_REPOSITORY}/actions/runs?event=pull_request&head_sha=${pr_head_sha}&per_page=100" \
             -H 'Accept: application/vnd.github+json')
-          latest_run=$(printf '%s' "$runs" | jq -c '[.workflow_runs[] | select(.name == "Pull Request Checks" and .head_sha == $sha)] | sort_by(.run_started_at) | last // empty' --arg sha "$pr_head_sha")
-          latest_conclusion=$(jq -r '.conclusion // empty' <<<"${latest_run:-null}")
-          latest_sha=$(jq -r '.head_sha // empty' <<<"${latest_run:-null}")
+          latest_run=$(printf '%s' "$runs" | jq -c '[.workflow_runs[] | select(.name == "Pull Request Checks" and .head_sha == $sha)] | sort_by([.created_at, (.run_started_at // "")]) | last // empty' --arg sha "$pr_head_sha")
+          latest_run_id=$(jq -r '.id // empty' <<<"${latest_run:-null}")
+          latest_run_status=$(jq -r '.status // empty' <<<"${latest_run:-null}")
+          latest_run_conclusion=$(jq -r '.conclusion // empty' <<<"${latest_run:-null}")
+          latest_run_sha=$(jq -r '.head_sha // empty' <<<"${latest_run:-null}")
+          if [[ -z "$latest_run_id" ]]; then
+            echo 'No Pull Request Checks run exists for the exact PR head.' >&2
+            exit 1
+          fi
+          jobs=$(gh api \
+            "repos/${GITHUB_REPOSITORY}/actions/runs/${latest_run_id}/jobs?per_page=100" \
+            -H 'Accept: application/vnd.github+json' | \
+            jq -c '[.jobs[] | {name, status, conclusion}]')
 
           PR_NUMBER="$pr_number" \
+          PR_ASSOCIATION_COUNT="$candidate_count" \
           PR_BASE="$pr_base" \
           PR_MERGED_AT="$pr_merged_at" \
+          PR_MERGE_COMMIT_SHA="$pr_merge_commit_sha" \
+          MERGE_SHA="$MERGE_SHA" \
           PR_HEAD_SHA="$pr_head_sha" \
-          LATEST_CHECK_SHA="$latest_sha" \
-          LATEST_CHECK_CONCLUSION="$latest_conclusion" \
+          LATEST_RUN_SHA="$latest_run_sha" \
+          LATEST_RUN_STATUS="$latest_run_status" \
+          LATEST_RUN_CONCLUSION="$latest_run_conclusion" \
+          REQUIRED_JOBS_JSON="$jobs" \
           node scripts/verify-deploy-gate.mjs
 
   # ============================================================

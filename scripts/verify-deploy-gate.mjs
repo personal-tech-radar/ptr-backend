@@ -2,49 +2,93 @@
 
 function validateGate({
   prNumber,
+  prAssociationCount,
   prBase,
   prMergedAt,
+  prMergeCommitSha,
+  mergeSha,
   prHeadSha,
-  latestCheckSha,
-  latestCheckConclusion,
+  latestRunSha,
+  latestRunStatus,
+  latestRunConclusion,
+  requiredJobs,
 }) {
   const failures = [];
 
+  if (prAssociationCount !== 1) failures.push(`expected exactly one merged PR association, found ${prAssociationCount ?? 'missing'}`);
   if (!prNumber) failures.push('the merge commit is not associated with a pull request');
   if (prBase !== 'main') failures.push(`the pull request targets ${prBase || 'an unknown branch'}, not main`);
   if (!prMergedAt) failures.push('the pull request is not merged');
+  if (!mergeSha || prMergeCommitSha !== mergeSha) failures.push('the pull request merge commit does not match the deployed commit');
   if (!prHeadSha) failures.push('the pull request head SHA is missing');
-  if (latestCheckSha !== prHeadSha) failures.push('the latest completed PR check is not for the exact merged head SHA');
-  if (latestCheckConclusion !== 'success') failures.push(`the latest PR check conclusion is ${latestCheckConclusion || 'missing'}, not success`);
+  if (latestRunSha !== prHeadSha) failures.push('the latest PR check run is not for the exact PR head SHA');
+  if (latestRunStatus !== 'completed') failures.push(`the latest PR check run status is ${latestRunStatus || 'missing'}, not completed`);
+  if (latestRunConclusion !== 'success') failures.push(`the latest PR check run conclusion is ${latestRunConclusion || 'missing'}, not success`);
+
+  for (const requiredName of ['Run Tests', 'Build Application', 'Test and build']) {
+    const matches = requiredJobs.filter((job) => job.name === requiredName);
+    if (matches.length !== 1) {
+      failures.push(`required job ${requiredName} appeared ${matches.length} times`);
+      continue;
+    }
+    const [job] = matches;
+    if (job.status !== 'completed' || job.conclusion !== 'success') {
+      failures.push(`required job ${requiredName} is ${job.status || 'missing'}/${job.conclusion || 'missing'}`);
+    }
+  }
 
   return failures;
 }
 
 function readEnvironment() {
+  let requiredJobs = [];
+  try {
+    requiredJobs = JSON.parse(process.env.REQUIRED_JOBS_JSON || '[]');
+  } catch {
+    requiredJobs = [];
+  }
   return {
     prNumber: process.env.PR_NUMBER,
+    prAssociationCount: Number(process.env.PR_ASSOCIATION_COUNT),
     prBase: process.env.PR_BASE,
     prMergedAt: process.env.PR_MERGED_AT,
+    prMergeCommitSha: process.env.PR_MERGE_COMMIT_SHA,
+    mergeSha: process.env.MERGE_SHA,
     prHeadSha: process.env.PR_HEAD_SHA,
-    latestCheckSha: process.env.LATEST_CHECK_SHA,
-    latestCheckConclusion: process.env.LATEST_CHECK_CONCLUSION,
+    latestRunSha: process.env.LATEST_RUN_SHA,
+    latestRunStatus: process.env.LATEST_RUN_STATUS,
+    latestRunConclusion: process.env.LATEST_RUN_CONCLUSION,
+    requiredJobs,
   };
 }
 
 function runSelfTest() {
   const base = {
     prNumber: '42',
+    prAssociationCount: 1,
     prBase: 'main',
     prMergedAt: '2026-12-18T10:00:00Z',
+    prMergeCommitSha: 'merge789',
+    mergeSha: 'merge789',
     prHeadSha: 'abc123',
-    latestCheckSha: 'abc123',
-    latestCheckConclusion: 'success',
+    latestRunSha: 'abc123',
+    latestRunStatus: 'completed',
+    latestRunConclusion: 'success',
+    requiredJobs: [
+      { name: 'Run Tests', status: 'completed', conclusion: 'success' },
+      { name: 'Build Application', status: 'completed', conclusion: 'success' },
+      { name: 'Test and build', status: 'completed', conclusion: 'success' },
+    ],
   };
   const cases = [
     ['accepts an exact successful merged head', base, false],
     ['rejects an unmerged pull request', { ...base, prMergedAt: '' }, true],
-    ['rejects a stale successful check', { ...base, latestCheckSha: 'old456' }, true],
-    ['rejects a failed latest check', { ...base, latestCheckConclusion: 'failure' }, true],
+    ['rejects an ambiguous PR association', { ...base, prAssociationCount: 2 }, true],
+    ['rejects a newer in-progress run', { ...base, latestRunStatus: 'in_progress', latestRunConclusion: '' }, true],
+    ['rejects a stale successful run', { ...base, latestRunSha: 'old456' }, true],
+    ['rejects a failed latest run', { ...base, latestRunConclusion: 'failure' }, true],
+    ['rejects a missing required job', { ...base, requiredJobs: base.requiredJobs.slice(1) }, true],
+    ['rejects a skipped required job', { ...base, requiredJobs: base.requiredJobs.map((job) => job.name === 'Build Application' ? { ...job, status: 'completed', conclusion: 'skipped' } : job) }, true],
   ];
 
   for (const [name, input, shouldFail] of cases) {

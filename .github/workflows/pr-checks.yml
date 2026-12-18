@@ -49,3 +49,12 @@ jobs:
 
       - name: Build application
         run: npm run build
+
+  required:
+    name: Test and build
+    runs-on: ubuntu-latest
+    needs: [test, build]
+
+    steps:
+      - name: Confirm required checks
+        run: echo 'Run Tests and Build Application completed successfully.'
