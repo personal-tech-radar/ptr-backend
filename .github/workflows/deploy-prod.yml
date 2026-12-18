@@ -49,10 +49,14 @@ jobs:
           pr_merged=$(jq -r '.merged' <<<"$pull_request")
 
           runs=$(gh api \
-            --paginate --slurp \
             "repos/${GITHUB_REPOSITORY}/actions/runs?event=pull_request&head_sha=${EVENT_PR_HEAD_SHA}&per_page=100" \
             -H 'Accept: application/vnd.github+json')
-          latest_run=$(printf '%s' "$runs" | jq -c '[.[] | .workflow_runs[] | select(.name == "Pull Request Checks" and .head_sha == $sha)] | sort_by([.created_at, (.run_started_at // "")]) | last // empty' --arg sha "$EVENT_PR_HEAD_SHA")
+          run_total_count=$(jq -r '.total_count // empty' <<<"$runs")
+          if [[ ! "$run_total_count" =~ ^[0-9]+$ || "$run_total_count" -gt 100 ]]; then
+            echo "Deployment gate refuses to inspect ${run_total_count} PR workflow runs; bounded maximum is 100." >&2
+            exit 1
+          fi
+          latest_run=$(printf '%s' "$runs" | jq -c '[.workflow_runs[] | select(.name == "Pull Request Checks" and .head_sha == $sha)] | sort_by([.created_at, (.run_started_at // "")]) | last // empty' --arg sha "$EVENT_PR_HEAD_SHA")
           latest_run_id=$(jq -r '.id // empty' <<<"${latest_run:-null}")
           latest_run_status=$(jq -r '.status // empty' <<<"${latest_run:-null}")
           latest_run_conclusion=$(jq -r '.conclusion // empty' <<<"${latest_run:-null}")
@@ -62,10 +66,14 @@ jobs:
             exit 1
           fi
           jobs=$(gh api \
-            --paginate --slurp \
             "repos/${GITHUB_REPOSITORY}/actions/runs/${latest_run_id}/jobs?per_page=100" \
-            -H 'Accept: application/vnd.github+json' | \
-            jq -c '[.[] | .jobs[] | {name, status, conclusion}]')
+            -H 'Accept: application/vnd.github+json')
+          job_total_count=$(jq -r '.total_count // empty' <<<"$jobs")
+          if [[ ! "$job_total_count" =~ ^[0-9]+$ || "$job_total_count" -gt 100 ]]; then
+            echo "Deployment gate refuses to inspect ${job_total_count} workflow jobs; bounded maximum is 100." >&2
+            exit 1
+          fi
+          jobs=$(printf '%s' "$jobs" | jq -c '[.jobs[] | {name, status, conclusion}]')
 
           PR_NUMBER="$pr_number" \
           EVENT_PR_NUMBER="$EVENT_PR_NUMBER" \
