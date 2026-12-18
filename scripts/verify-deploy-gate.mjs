@@ -2,11 +2,14 @@
 
 function validateGate({
   prNumber,
-  prAssociationCount,
+  eventPrNumber,
+  eventPrMerged,
+  eventPrHeadSha,
+  eventMergeSha,
   prBase,
   prMergedAt,
+  prMerged,
   prMergeCommitSha,
-  mergeSha,
   prHeadSha,
   latestRunSha,
   latestRunStatus,
@@ -15,13 +18,13 @@ function validateGate({
 }) {
   const failures = [];
 
-  if (prAssociationCount !== 1) failures.push(`expected exactly one merged PR association, found ${prAssociationCount ?? 'missing'}`);
-  if (!prNumber) failures.push('the merge commit is not associated with a pull request');
+  if (!prNumber || prNumber !== eventPrNumber) failures.push('the API pull request does not match the closed-event PR number');
+  if (eventPrMerged !== true) failures.push('the pull request closed event is not marked merged');
   if (prBase !== 'main') failures.push(`the pull request targets ${prBase || 'an unknown branch'}, not main`);
-  if (!prMergedAt) failures.push('the pull request is not merged');
-  if (!mergeSha || prMergeCommitSha !== mergeSha) failures.push('the pull request merge commit does not match the deployed commit');
-  if (!prHeadSha) failures.push('the pull request head SHA is missing');
-  if (latestRunSha !== prHeadSha) failures.push('the latest PR check run is not for the exact PR head SHA');
+  if (!prMergedAt || prMerged !== true) failures.push('the API pull request is not merged');
+  if (!eventMergeSha || prMergeCommitSha !== eventMergeSha) failures.push('the API merge commit does not match the closed-event merge_commit_sha');
+  if (!eventPrHeadSha || prHeadSha !== eventPrHeadSha) failures.push('the API PR head SHA does not match the closed-event head SHA');
+  if (latestRunSha !== eventPrHeadSha) failures.push('the latest PR check run is not for the exact PR head SHA');
   if (latestRunStatus !== 'completed') failures.push(`the latest PR check run status is ${latestRunStatus || 'missing'}, not completed`);
   if (latestRunConclusion !== 'success') failures.push(`the latest PR check run conclusion is ${latestRunConclusion || 'missing'}, not success`);
 
@@ -49,11 +52,14 @@ function readEnvironment() {
   }
   return {
     prNumber: process.env.PR_NUMBER,
-    prAssociationCount: Number(process.env.PR_ASSOCIATION_COUNT),
+    eventPrNumber: process.env.EVENT_PR_NUMBER,
+    eventPrMerged: process.env.EVENT_PR_MERGED === 'true',
+    eventPrHeadSha: process.env.EVENT_PR_HEAD_SHA,
+    eventMergeSha: process.env.EVENT_MERGE_SHA,
     prBase: process.env.PR_BASE,
     prMergedAt: process.env.PR_MERGED_AT,
+    prMerged: process.env.PR_MERGED === 'true',
     prMergeCommitSha: process.env.PR_MERGE_COMMIT_SHA,
-    mergeSha: process.env.MERGE_SHA,
     prHeadSha: process.env.PR_HEAD_SHA,
     latestRunSha: process.env.LATEST_RUN_SHA,
     latestRunStatus: process.env.LATEST_RUN_STATUS,
@@ -65,11 +71,14 @@ function readEnvironment() {
 function runSelfTest() {
   const base = {
     prNumber: '42',
-    prAssociationCount: 1,
+    eventPrNumber: '42',
+    eventPrMerged: true,
+    eventPrHeadSha: 'abc123',
+    eventMergeSha: 'merge789',
     prBase: 'main',
     prMergedAt: '2026-12-18T10:00:00Z',
+    prMerged: true,
     prMergeCommitSha: 'merge789',
-    mergeSha: 'merge789',
     prHeadSha: 'abc123',
     latestRunSha: 'abc123',
     latestRunStatus: 'completed',
@@ -82,8 +91,9 @@ function runSelfTest() {
   };
   const cases = [
     ['accepts an exact successful merged head', base, false],
-    ['rejects an unmerged pull request', { ...base, prMergedAt: '' }, true],
-    ['rejects an ambiguous PR association', { ...base, prAssociationCount: 2 }, true],
+    ['rejects an unmerged pull request', { ...base, eventPrMerged: false, prMerged: false, prMergedAt: '' }, true],
+    ['rejects an event/API PR mismatch', { ...base, eventPrNumber: '43' }, true],
+    ['rejects an event merge SHA mismatch', { ...base, eventMergeSha: 'other789' }, true],
     ['rejects a newer in-progress run', { ...base, latestRunStatus: 'in_progress', latestRunConclusion: '' }, true],
     ['rejects a stale successful run', { ...base, latestRunSha: 'old456' }, true],
     ['rejects a failed latest run', { ...base, latestRunConclusion: 'failure' }, true],

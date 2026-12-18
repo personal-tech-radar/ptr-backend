@@ -1,9 +1,10 @@
 name: Deploy to Production
 
 on:
-  push:
+  pull_request:
     branches:
       - main
+    types: [closed]
 
 permissions:
   contents: read
@@ -29,37 +30,28 @@ jobs:
       - name: Verify merged PR head and latest checks
         env:
           GH_TOKEN: ${{ github.token }}
-          MERGE_SHA: ${{ github.sha }}
+          EVENT_PR_NUMBER: ${{ github.event.pull_request.number }}
+          EVENT_PR_MERGED: ${{ github.event.pull_request.merged }}
+          EVENT_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          EVENT_MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
         run: |
           set -euo pipefail
 
-          pull_requests=$(gh api \
-            "repos/${GITHUB_REPOSITORY}/commits/${MERGE_SHA}/pulls" \
-            -H 'Accept: application/vnd.github+json')
-          candidates=$(printf '%s' "$pull_requests" | jq -c '[.[] | select(.base.ref == "main" and .merge_commit_sha == $sha) | .number]' --arg sha "$MERGE_SHA")
-          candidate_count=$(jq 'length' <<<"$candidates")
-          if [[ "$candidate_count" -ne 1 ]]; then
-            echo "Deployment requires exactly one merged main pull request for commit ${MERGE_SHA}; found ${candidate_count}." >&2
-            exit 1
-          fi
-
-          pr_number=$(jq -r '.[0]' <<<"$candidates")
           pull_request=$(gh api \
-            "repos/${GITHUB_REPOSITORY}/pulls/${pr_number}" \
+            "repos/${GITHUB_REPOSITORY}/pulls/${EVENT_PR_NUMBER}" \
             -H 'Accept: application/vnd.github+json')
+          pr_number=$(jq -r '.number' <<<"$pull_request")
           pr_base=$(jq -r '.base.ref' <<<"$pull_request")
           pr_merged_at=$(jq -r '.merged_at' <<<"$pull_request")
           pr_merge_commit_sha=$(jq -r '.merge_commit_sha' <<<"$pull_request")
           pr_head_sha=$(jq -r '.head.sha' <<<"$pull_request")
-          if [[ "$pr_base" != 'main' || -z "$pr_merged_at" || "$pr_merge_commit_sha" != "$MERGE_SHA" ]]; then
-            echo 'The selected pull request does not exactly describe this merged main commit.' >&2
-            exit 1
-          fi
+          pr_merged=$(jq -r '.merged' <<<"$pull_request")
 
           runs=$(gh api \
-            "repos/${GITHUB_REPOSITORY}/actions/runs?event=pull_request&head_sha=${pr_head_sha}&per_page=100" \
+            --paginate --slurp \
+            "repos/${GITHUB_REPOSITORY}/actions/runs?event=pull_request&head_sha=${EVENT_PR_HEAD_SHA}&per_page=100" \
             -H 'Accept: application/vnd.github+json')
-          latest_run=$(printf '%s' "$runs" | jq -c '[.workflow_runs[] | select(.name == "Pull Request Checks" and .head_sha == $sha)] | sort_by([.created_at, (.run_started_at // "")]) | last // empty' --arg sha "$pr_head_sha")
+          latest_run=$(printf '%s' "$runs" | jq -c '[.[][] | .workflow_runs[] | select(.name == "Pull Request Checks" and .head_sha == $sha)] | sort_by([.created_at, (.run_started_at // "")]) | last // empty' --arg sha "$EVENT_PR_HEAD_SHA")
           latest_run_id=$(jq -r '.id // empty' <<<"${latest_run:-null}")
           latest_run_status=$(jq -r '.status // empty' <<<"${latest_run:-null}")
           latest_run_conclusion=$(jq -r '.conclusion // empty' <<<"${latest_run:-null}")
@@ -69,16 +61,20 @@ jobs:
             exit 1
           fi
           jobs=$(gh api \
+            --paginate --slurp \
             "repos/${GITHUB_REPOSITORY}/actions/runs/${latest_run_id}/jobs?per_page=100" \
             -H 'Accept: application/vnd.github+json' | \
-            jq -c '[.jobs[] | {name, status, conclusion}]')
+            jq -c '[.[][] | .jobs[] | {name, status, conclusion}]')
 
           PR_NUMBER="$pr_number" \
-          PR_ASSOCIATION_COUNT="$candidate_count" \
+          EVENT_PR_NUMBER="$EVENT_PR_NUMBER" \
+          EVENT_PR_MERGED="$EVENT_PR_MERGED" \
+          EVENT_PR_HEAD_SHA="$EVENT_PR_HEAD_SHA" \
+          EVENT_MERGE_SHA="$EVENT_MERGE_SHA" \
           PR_BASE="$pr_base" \
           PR_MERGED_AT="$pr_merged_at" \
+          PR_MERGED="$pr_merged" \
           PR_MERGE_COMMIT_SHA="$pr_merge_commit_sha" \
-          MERGE_SHA="$MERGE_SHA" \
           PR_HEAD_SHA="$pr_head_sha" \
           LATEST_RUN_SHA="$latest_run_sha" \
           LATEST_RUN_STATUS="$latest_run_status" \
@@ -98,6 +94,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -115,7 +113,7 @@ jobs:
           push: true
           tags: |
             ${{ secrets.IMAGE_NAME }}:prod
-            ${{ secrets.IMAGE_NAME }}:sha-${{ github.sha }}
+            ${{ secrets.IMAGE_NAME }}:sha-${{ github.event.pull_request.merge_commit_sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -123,7 +121,7 @@ jobs:
         run: |
           echo "Pushed images:"
           echo "  - ${{ secrets.IMAGE_NAME }}:prod"
-          echo "  - ${{ secrets.IMAGE_NAME }}:sha-${{ github.sha }}"
+          echo "  - ${{ secrets.IMAGE_NAME }}:sha-${{ github.event.pull_request.merge_commit_sha }}"
 
   # ============================================================
   # Job 3: Deploy via Dokploy Webhooks
