@@ -56,13 +56,13 @@ jobs:
             echo "Deployment gate refuses to inspect ${run_total_count} PR workflow runs; bounded maximum is 100." >&2
             exit 1
           fi
-          latest_run=$(printf '%s' "$runs" | jq -c '[.workflow_runs[] | select(.name == "Pull Request Checks" and .head_sha == $sha)] | sort_by([.created_at, (.run_started_at // "")]) | last // empty' --arg sha "$EVENT_PR_HEAD_SHA")
+          latest_run=$(printf '%s' "$runs" | jq -c '[.workflow_runs[] | select(.name == "PR Checks" and .head_sha == $sha)] | sort_by([.created_at, (.run_started_at // "")]) | last // empty' --arg sha "$EVENT_PR_HEAD_SHA")
           latest_run_id=$(jq -r '.id // empty' <<<"${latest_run:-null}")
           latest_run_status=$(jq -r '.status // empty' <<<"${latest_run:-null}")
           latest_run_conclusion=$(jq -r '.conclusion // empty' <<<"${latest_run:-null}")
           latest_run_sha=$(jq -r '.head_sha // empty' <<<"${latest_run:-null}")
           if [[ -z "$latest_run_id" ]]; then
-            echo 'No Pull Request Checks run exists for the exact PR head.' >&2
+            echo 'No PR Checks run exists for the exact PR head.' >&2
             exit 1
           fi
           jobs=$(gh api \
@@ -102,7 +102,7 @@ jobs:
     timeout-minutes: 30
 
     steps:
-      - name: Checkout repository
+      - name: Checkout merge commit
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.merge_commit_sha }}
