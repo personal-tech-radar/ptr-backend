@@ -8,10 +8,17 @@ Digests reuse feed eligibility and deterministic scoring. `DigestSweepService` f
 
 ## Schedule and queue flow
 
-Daily delivery is every calendar day at 09:00 local; weekly is Friday at 14:00 and contains up to
+Daily delivery is Monday through Friday at 09:00 local; weekly is Friday at 14:00 and contains up to
 six Discover and six Protect publications from successfully delivered Daily issues in the fixed
-Friday-to-Friday half-open window. The five-minute scheduler enqueues both types for every verified,
-onboarded user. Delivery retries reuse the same digest and permanent action identifiers.
+Friday-to-Friday half-open window. The five-minute scheduler enqueues Daily only on Monday-Friday and
+Weekly only on Friday for every verified, onboarded user. Queued scheduled jobs also re-check the
+local delivery weekday before building and immediately before mailing; a delayed weekend job is
+recorded as a valid skipped outcome and never invokes the model or mail provider. Administrator
+previews and replays use a separate delivery mode and are not blocked by this guard. Delivery
+retries reuse the same digest and permanent action identifiers.
+The scheduled BullMQ job has one attempt: a Monday provider or mail failure is terminal for that
+scheduled issue and does not create eventual coverage after midnight; recovery must use the
+existing explicit replay/resend operations rather than an implicit new retry process.
 
 ## Invariants and extension
 

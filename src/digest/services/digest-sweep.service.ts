@@ -12,12 +12,20 @@ import { User } from '../../users/entities/user.entity';
 import { UserQueryService } from '../../users/services/user-query.service';
 import { Digest, DigestType } from '../entities/digest.entity';
 
-// Daily delivery is due every calendar day at 09:00 in the user's timezone.
+// Daily delivery is due Monday-Friday at 09:00 in the user's timezone.
 const DAILY_DIGEST_SEND_HOUR = 9;
 
 // MVP3 Phase 10 decision #3: fixed Friday 14:00 local per user — hardcoded, not configurable.
 const WEEKLY_DIGEST_WEEKDAY: LocalTimeParts['weekday'] = 'Fri';
 const WEEKLY_DIGEST_SEND_HOUR = 14;
+
+const WEEKDAYS: ReadonlySet<LocalTimeParts['weekday']> = new Set([
+  'Mon',
+  'Tue',
+  'Wed',
+  'Thu',
+  'Fri',
+]);
 
 // Both windows match the unified scheduler's five-minute cadence.
 const SEND_WINDOW_MINUTES = 5;
@@ -52,7 +60,11 @@ export class DigestSweepService {
   }
 
   private isInDailyWindow(parts: LocalTimeParts): boolean {
-    return parts.hour === DAILY_DIGEST_SEND_HOUR && parts.minute < SEND_WINDOW_MINUTES;
+    return (
+      WEEKDAYS.has(parts.weekday) &&
+      parts.hour === DAILY_DIGEST_SEND_HOUR &&
+      parts.minute < SEND_WINDOW_MINUTES
+    );
   }
 
   private isInWeeklyWindow(parts: LocalTimeParts): boolean {

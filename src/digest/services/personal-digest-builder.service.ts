@@ -61,6 +61,21 @@ const CONFIG: Record<DigestType, PersonalDigestConfig> = {
   },
 };
 
+const DAILY_PERIOD_KEY_PATTERN = /^daily:(\d{4})-(\d{2})-(\d{2})$/;
+
+function isValidCalendarDate(yearText: string, monthText: string, dayText: string): boolean {
+  const year = Number(yearText);
+  const month = Number(monthText);
+  const day = Number(dayText);
+  return (
+    year > 0 &&
+    month >= 1 &&
+    month <= 12 &&
+    day >= 1 &&
+    day <= new Date(Date.UTC(year, month, 0)).getUTCDate()
+  );
+}
+
 @Injectable()
 export class PersonalDigestBuilderService {
   private readonly logger = new LoggingService(PersonalDigestBuilderService.name);
@@ -144,7 +159,7 @@ export class PersonalDigestBuilderService {
       type === DigestType.WEEKLY
         ? delivery.weeklyPreviewDigestIds
           ? await this.fetchPreviewHistory(delivery.weeklyPreviewDigestIds)
-          : await this.fetchWeeklyHistory(user.id, periodStart, periodEnd)
+          : await this.fetchWeeklyHistory(user.id, periodStart, periodEnd, user.timezone!)
         : null;
     let candidates = history
       ? history.map((item) => item.analysis)
@@ -735,7 +750,7 @@ export class PersonalDigestBuilderService {
     }
     if (Array.isArray(source?.eligibleDirections)) {
       directions = directions.filter((direction) =>
-        source.eligibleDirections!.includes(direction as unknown as SourceDirection),
+        source.eligibleDirections.includes(direction as unknown as SourceDirection),
       );
     }
     if (directions.includes(DigestDirection.PROTECT)) {
@@ -839,6 +854,15 @@ export class PersonalDigestBuilderService {
     return getLocalTimeParts(zonedStartOfDayUTC(localDate, timezone), timezone).weekday === 'Mon';
   }
 
+  private isWeekdayScheduledDailyFact(periodKey: string, timezone: string): boolean {
+    const match = DAILY_PERIOD_KEY_PATTERN.exec(periodKey);
+    if (!match || !isValidCalendarDate(match[1], match[2], match[3])) return false;
+    const date = periodKey.slice('daily:'.length);
+    return new Set(['Mon', 'Tue', 'Wed', 'Thu', 'Fri']).has(
+      getLocalTimeParts(zonedStartOfDayUTC(date, timezone), timezone).weekday,
+    );
+  }
+
   private async fetchDeliveredDailyArticleIds(
     userId: string,
     periodStart: Date,
@@ -862,6 +886,7 @@ export class PersonalDigestBuilderService {
     userId: string,
     periodStart: Date,
     periodEnd: Date,
+    timezone: string,
   ): Promise<Array<{ analysis: ArticleAnalysis; direction: DigestDirection }>> {
     const facts = (
       await this.deliveryFactRepo.find({
@@ -872,10 +897,12 @@ export class PersonalDigestBuilderService {
         },
         order: { firstSucceededAt: 'ASC', id: 'ASC' },
       })
-    ).sort((a, b) => {
-      const byTime = a.firstSucceededAt.getTime() - b.firstSucceededAt.getTime();
-      return byTime || a.id.localeCompare(b.id);
-    });
+    )
+      .filter((fact) => this.isWeekdayScheduledDailyFact(fact.periodKey, timezone))
+      .sort((a, b) => {
+        const byTime = a.firstSucceededAt.getTime() - b.firstSucceededAt.getTime();
+        return byTime || a.id.localeCompare(b.id);
+      });
     if (facts.length === 0) return [];
     const items = await this.digestItemRepo.find({
       where: { digestId: In(facts.map((fact) => fact.digestId)) },

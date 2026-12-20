@@ -120,10 +120,7 @@ describe('WebSourceFetcherService', () => {
         mockSourceDiscoveryService.runDiscoveryMethod.mockResolvedValue({
           success: true,
           method: WebDiscoveryMethod.SITEMAP,
-          entryUrls: [
-            `https://${host}${nonArticlePath}`,
-            `https://${host}${articlePath}`,
-          ],
+          entryUrls: [`https://${host}${nonArticlePath}`, `https://${host}${articlePath}`],
           confidence: 'high',
         });
         mockArticlesService.findByUrlHash.mockResolvedValue(null);
@@ -360,6 +357,52 @@ describe('WebSourceFetcherService', () => {
       return source;
     };
 
+    it('rejects a PDF URL before making an article fetch', async () => {
+      const source = setupSuccessfulDiscovery(['https://example.com/whitepaper.pdf']);
+
+      await service.fetchSource(source);
+
+      expect(mockHttpService.request).not.toHaveBeenCalled();
+      expect(mockArticlesService.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects an explicit non-HTML response but accepts missing Content-Type', async () => {
+      const source = setupSuccessfulDiscovery([
+        'https://example.com/non-html',
+        'https://example.com/html',
+      ]);
+      mockHttpService.request
+        .mockResolvedValueOnce({
+          status: 200,
+          data: 'pdf',
+          headers: { 'content-type': 'application/pdf' },
+          url: 'https://example.com/non-html',
+        })
+        .mockResolvedValueOnce({
+          status: 200,
+          data: '<html />',
+          headers: {},
+          url: 'https://example.com/html',
+        });
+      mockContentExtractionService.extract.mockReturnValue({
+        success: true,
+        isArticle: true,
+        method: 'readability',
+        title: 'HTML article',
+        content: 'content',
+        textContent: 'content',
+      });
+
+      await service.fetchSource(source);
+
+      expect(mockContentExtractionService.extract).toHaveBeenCalledTimes(1);
+      expect(mockArticlesService.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          url: 'https://example.com/html',
+        }),
+      );
+    });
+
     it('calls the same dedup collaborators as the RSS path and skips already-known URLs', async () => {
       const source = setupSuccessfulDiscovery(['https://example.com/existing-post']);
       mockArticlesService.findByUrlHash.mockResolvedValue({ id: 'already-there' });
@@ -451,10 +494,12 @@ describe('WebSourceFetcherService', () => {
         publicationDateSource: 'json_ld',
       });
       await service.fetchSource(source);
-      expect(mockArticlesService.create).toHaveBeenCalledWith(expect.objectContaining({
-        status: ArticleStatus.SKIPPED,
-        skipReason: ArticleSkipReason.PUBLICATION_DATE_IN_FUTURE,
-      }));
+      expect(mockArticlesService.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          status: ArticleStatus.SKIPPED,
+          skipReason: ArticleSkipReason.PUBLICATION_DATE_IN_FUTURE,
+        }),
+      );
       expect(mockArticlesService.updateStatus).not.toHaveBeenCalled();
       expect(mockQueueService.addAnalyzeArticleJob).not.toHaveBeenCalled();
     });

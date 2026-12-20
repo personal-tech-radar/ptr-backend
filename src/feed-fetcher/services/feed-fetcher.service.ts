@@ -17,6 +17,15 @@ import {
   hasTrustedPublicationDate,
   toContentExtractionMethod,
 } from '../../sources/services/content-extraction.service';
+import {
+  ARTICLE_FETCH_TIMEOUT_MS,
+  ARTICLE_MAX_RESPONSE_BYTES,
+  hasNonHtmlArticleExtension,
+  getContentType,
+  isHtmlArticleContentType,
+  isOptionalArticleIngestStatus,
+  isArticleIngestWarningLogged,
+} from '../../common/util/article-ingest.util';
 
 type FeedItem = RssParser.Item & {
   'content:encoded'?: string;
@@ -151,21 +160,43 @@ export class FeedFetcherService {
       (!feedSkipReason || feedSkipReason === ArticleSkipReason.MISSING_PUBLICATION_DATE)
     ) {
       try {
+        if (hasNonHtmlArticleExtension(url)) {
+          this.logger.warn('Canonical RSS article rejected before fetch', {
+            url,
+            reason: 'non_html_url',
+          });
+          return false;
+        }
         const response = await this.httpService.request<string>({
           method: 'GET',
           url,
           responseType: 'text',
+          timeout: ARTICLE_FETCH_TIMEOUT_MS,
+          maxResponseBytes: ARTICLE_MAX_RESPONSE_BYTES,
+          requireHtmlResponse: true,
+          optionalArticleIngest: true,
         });
-        const extraction = this.contentExtractionService.extract(response.data, url);
-        if (extraction.success && extraction.textContent) {
-          rawContent = extraction.content ?? extraction.textContent;
-          summaryFromFeed = extraction.textContent.slice(0, 500);
-          contentExtractionMethod = toContentExtractionMethod(extraction.method!);
-        }
-        if (!publishedAt && hasTrustedPublicationDate(extraction)) {
-          publishedAt = parsePublicationDate(extraction.publishedAt);
+        if (response.url && hasNonHtmlArticleExtension(response.url)) {
+          this.logger.warn('Canonical RSS article rejected after redirect', {
+            url,
+            finalUrl: response.url,
+            reason: 'non_html_redirect',
+          });
+        } else if (!isHtmlArticleContentType(getContentType(response.headers))) {
+          this.logger.warn('Canonical RSS article rejected for non-HTML content type', {
+            url,
+            contentType: getContentType(response.headers),
+          });
         } else {
-          if (!extraction.success || !extraction.textContent) {
+          const extraction = this.contentExtractionService.extract(response.data, url);
+          if (extraction.success && extraction.textContent) {
+            rawContent = extraction.content ?? extraction.textContent;
+            summaryFromFeed = extraction.textContent.slice(0, 500);
+            contentExtractionMethod = toContentExtractionMethod(extraction.method!);
+          }
+          if (!publishedAt && hasTrustedPublicationDate(extraction)) {
+            publishedAt = parsePublicationDate(extraction.publishedAt);
+          } else if (!extraction.success || !extraction.textContent) {
             this.logger.info('Canonical RSS article rejected during enrichment', {
               url,
               reason: extraction.reason ?? 'unknown',
@@ -173,10 +204,19 @@ export class FeedFetcherService {
           }
         }
       } catch (err) {
-        this.logger.info('Canonical RSS article enrichment unavailable', {
-          url,
-          error: (err as Error).message,
-        });
+        if (isArticleIngestWarningLogged(err)) {
+          // HttpService already emitted the single scoped warning.
+        } else if (isOptionalArticleIngestStatus(err)) {
+          this.logger.warn('Canonical RSS article enrichment unavailable', {
+            url,
+            status: (err as { status?: number }).status,
+          });
+        } else {
+          this.logger.info('Canonical RSS article enrichment unavailable', {
+            url,
+            error: (err as Error).message,
+          });
+        }
       }
     }
 
@@ -209,5 +249,4 @@ export class FeedFetcherService {
 
     return true;
   }
-
 }

@@ -11,26 +11,35 @@ describe('DigestSweepService', () => {
 
   afterEach(() => jest.useRealTimers());
 
-  it('schedules daily at 09:00 local every day with a deterministic local period', async () => {
-    jest.useFakeTimers().setSystemTime(new Date('2026-08-01T07:00:00Z'));
-    users.findEligibleForDigestSweep.mockResolvedValue([
-      {
-        id: 'user',
-        timezone: 'Europe/Berlin',
-        dailyDigestEnabled: true,
-        weeklyDigestEnabled: false,
-      },
-    ]);
-    await service.runSweep();
-    expect(queue.addSendPersonalDigestJob).toHaveBeenCalledWith(
-      'user',
-      DigestType.DAILY,
-      'daily:2026-08-01',
-    );
-  });
+  it.each([
+    ['Monday', '2026-08-03T07:00:00Z', 'daily:2026-08-03'],
+    ['Friday', '2026-08-07T07:00:00Z', 'daily:2026-08-07'],
+  ])(
+    'schedules daily at 09:00 local on %s with a deterministic local period',
+    async (_day, instant, periodKey) => {
+      jest.useFakeTimers().setSystemTime(new Date(instant));
+      users.findEligibleForDigestSweep.mockResolvedValue([
+        {
+          id: 'user',
+          timezone: 'Europe/Berlin',
+          dailyDigestEnabled: true,
+          weeklyDigestEnabled: false,
+        },
+      ]);
+      await service.runSweep();
+      expect(queue.addSendPersonalDigestJob).toHaveBeenCalledWith(
+        'user',
+        DigestType.DAILY,
+        periodKey,
+      );
+    },
+  );
 
-  it('schedules the daily digest on Sunday', async () => {
-    jest.useFakeTimers().setSystemTime(new Date('2026-08-02T07:00:00Z'));
+  it.each([
+    ['Saturday', '2026-08-01T07:00:00Z'],
+    ['Sunday', '2026-08-02T07:00:00Z'],
+  ])('does not schedule the daily digest on %s', async (_day, instant) => {
+    jest.useFakeTimers().setSystemTime(new Date(instant));
     users.findEligibleForDigestSweep.mockResolvedValue([
       {
         id: 'sunday-user',
@@ -40,11 +49,7 @@ describe('DigestSweepService', () => {
       },
     ]);
     await service.runSweep();
-    expect(queue.addSendPersonalDigestJob).toHaveBeenCalledWith(
-      'sunday-user',
-      DigestType.DAILY,
-      'daily:2026-08-02',
-    );
+    expect(queue.addSendPersonalDigestJob).not.toHaveBeenCalled();
   });
 
   it('schedules weekly only Friday at 14:00 local', async () => {

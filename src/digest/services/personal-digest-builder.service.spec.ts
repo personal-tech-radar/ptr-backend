@@ -5,6 +5,7 @@ import {
   ArticleMaterialType,
 } from '../../ai-analysis/entities/article-analysis.entity';
 import { PersonalDigestBuilderService } from './personal-digest-builder.service';
+import { ArticleStatus } from '../../articles/entities/article.entity';
 
 const analysis = (
   id: string,
@@ -59,6 +60,7 @@ function makeService() {
     save: jest.fn().mockResolvedValue(undefined),
     find: jest.fn().mockResolvedValue([]),
   };
+  const deliveryFactRepo = { find: jest.fn().mockResolvedValue([]) };
   const permanentActionService = {
     findOrCreateBatch: jest.fn().mockResolvedValue(new Map()),
     buildUrl: jest.fn((id) => (id ? `/action/${id}` : '')),
@@ -98,7 +100,7 @@ function makeService() {
     } as any,
     { increment: jest.fn() } as any,
     { findSelectedByUser: jest.fn().mockResolvedValue([]) } as any,
-    { find: jest.fn().mockResolvedValue([]) } as any,
+    deliveryFactRepo as any,
   );
   jest.spyOn(service as any, 'assembleDigestBatch').mockResolvedValue({ items: [], intro: '' });
   return {
@@ -109,6 +111,7 @@ function makeService() {
     analysisQueryBuilder,
     permanentActionService,
     batch,
+    deliveryFactRepo,
   };
 }
 
@@ -530,14 +533,86 @@ describe('PersonalDigestBuilderService global classification and batch contract'
     expect(tuesday.periodEnd.getTime() - tuesday.periodStart.getTime()).toBe(24 * 60 * 60 * 1000);
   });
 
+  it('keeps Monday coverage DST-aware from local Saturday midnight', () => {
+    const { service } = makeService();
+    const spring = (service as any).dailyWindow('Europe/Berlin', 'daily:2026-03-30', 24);
+    const autumn = (service as any).dailyWindow('Europe/Berlin', 'daily:2026-11-02', 24);
+
+    expect(spring.periodStart.toISOString()).toBe('2026-03-27T23:00:00.000Z');
+    expect(autumn.periodStart.toISOString()).toBe('2026-10-30T23:00:00.000Z');
+  });
+
+  it('excludes legacy weekend scheduled facts from Monday no-duplicate exclusion and Weekly history', async () => {
+    const { service, deliveryFactRepo, digestItemRepo, analysisRepo } = makeService();
+    deliveryFactRepo.find.mockResolvedValue([
+      { digestId: 'sat', periodKey: 'daily:2026-12-19', firstSucceededAt: new Date('2026-12-19') },
+      { digestId: 'sun', periodKey: 'daily:2026-12-20', firstSucceededAt: new Date('2026-12-20') },
+      {
+        digestId: 'malformed',
+        periodKey: 'daily:2026-02-30',
+        firstSucceededAt: new Date('2026-12-20'),
+      },
+      { digestId: 'mon', periodKey: 'daily:2026-12-21', firstSucceededAt: new Date('2026-12-21') },
+    ]);
+    digestItemRepo.find.mockResolvedValue([
+      { digestId: 'sat', articleId: 'sat-article', direction: DigestDirection.DISCOVER },
+      { digestId: 'sun', articleId: 'sun-article', direction: DigestDirection.PROTECT },
+      {
+        digestId: 'malformed',
+        articleId: 'malformed-article',
+        direction: DigestDirection.DISCOVER,
+      },
+      { digestId: 'mon', articleId: 'mon-article', direction: DigestDirection.DISCOVER },
+    ]);
+    analysisRepo.find.mockResolvedValue(
+      ['sat-article', 'sun-article', 'mon-article'].map((id) =>
+        analysis(id, ContentClassification.DISCOVER, {
+          article: {
+            ...analysis(id).article,
+            status: ArticleStatus.ANALYZED,
+            deletedAt: null,
+            source: { ...analysis(id).article.source, deletedAt: null },
+          },
+        }),
+      ),
+    );
+
+    const history = await (service as any).fetchWeeklyHistory(
+      'u',
+      new Date('2026-12-18T13:00:00Z'),
+      new Date('2026-12-25T13:00:00Z'),
+      'Europe/Berlin',
+    );
+
+    expect(history.map((item: any) => item.analysis.articleId)).toEqual(['mon-article']);
+  });
+
+  it('keeps all delivered IDs in the Monday no-duplicate exclusion, including legacy weekend sends', async () => {
+    const { service, deliveryFactRepo, digestItemRepo } = makeService();
+    deliveryFactRepo.find.mockResolvedValue([
+      { digestId: 'sat', periodKey: 'daily:2026-12-19' },
+      { digestId: 'sun', periodKey: 'daily:2026-12-20' },
+    ]);
+    digestItemRepo.find.mockResolvedValue([
+      { digestId: 'sat', articleId: 'sat-article' },
+      { digestId: 'sun', articleId: 'sun-article' },
+    ]);
+
+    const ids = await (service as any).fetchDeliveredDailyArticleIds(
+      'u',
+      new Date('2026-12-19T00:00:00Z'),
+      new Date('2026-12-21T10:00:00Z'),
+    );
+
+    expect(ids).toEqual(new Set(['sat-article', 'sun-article']));
+  });
+
   it('starts a repeated scheduled Daily window at the previous coverage end, not delayed sentAt', async () => {
     const { service, digestRepo, analysisQueryBuilder } = makeService();
-    digestRepo.findOne
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce({
-        periodEnd: new Date('2026-12-15T00:00:00.000Z'),
-        sentAt: new Date('2026-12-15T06:00:00.000Z'),
-      });
+    digestRepo.findOne.mockResolvedValueOnce(null).mockResolvedValueOnce({
+      periodEnd: new Date('2026-12-15T00:00:00.000Z'),
+      sentAt: new Date('2026-12-15T06:00:00.000Z'),
+    });
 
     await service.buildForUser(
       { id: 'u', timezone: 'UTC' } as any,
@@ -546,22 +621,23 @@ describe('PersonalDigestBuilderService global classification and batch contract'
     );
 
     const rangeCall = analysisQueryBuilder.andWhere.mock.calls.find(
-      ([sql]: [string]) => sql === 'article.publishedAt >= :periodStart AND article.publishedAt < :periodEnd',
+      ([sql]: [string]) =>
+        sql === 'article.publishedAt >= :periodStart AND article.publishedAt < :periodEnd',
     );
     expect(rangeCall).toBeDefined();
     expect(rangeCall[1].periodStart.getTime()).toBeLessThan(rangeCall[1].periodEnd.getTime());
-    expect(rangeCall[1].periodStart.getTime()).not.toBe(new Date('2026-12-17T00:00:00.000Z').getTime());
+    expect(rangeCall[1].periodStart.getTime()).not.toBe(
+      new Date('2026-12-17T00:00:00.000Z').getTime(),
+    );
   });
 
   it('ignores a future previous coverage end for a backdated scheduled issue', async () => {
     const { service, digestRepo, analysisQueryBuilder } = makeService();
     jest.useFakeTimers().setSystemTime(new Date('2026-12-16T12:00:00.000Z'));
-    digestRepo.findOne
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce({
-        periodEnd: new Date('2026-12-17T00:00:00.000Z'),
-        sentAt: new Date('2026-12-17T06:00:00.000Z'),
-      });
+    digestRepo.findOne.mockResolvedValueOnce(null).mockResolvedValueOnce({
+      periodEnd: new Date('2026-12-17T00:00:00.000Z'),
+      sentAt: new Date('2026-12-17T06:00:00.000Z'),
+    });
 
     try {
       await service.buildForUser(

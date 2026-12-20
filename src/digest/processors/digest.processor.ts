@@ -10,6 +10,7 @@ import { MetricsService } from '../../common/metrics/metrics.service';
 import { DigestBootstrapService } from '../services/digest-bootstrap.service';
 import { DigestQueryService } from '../services/digest-query.service';
 import { DigestSweepService } from '../services/digest-sweep.service';
+import { getLocalDateString, getLocalTimeParts } from '../../common/util/timezone.util';
 
 interface SendPersonalDigestJobData {
   userId: string;
@@ -20,6 +21,12 @@ interface SendPersonalDigestJobData {
 interface ResendDigestJobData {
   digestId: string;
 }
+
+type ScheduledDigestSkipReason =
+  | 'timezone_missing'
+  | 'malformed_period'
+  | 'outside_delivery_weekday'
+  | 'stale_period';
 
 @Processor(QUEUE_DIGEST, { concurrency: DIGEST_QUEUE_CONCURRENCY })
 export class DigestProcessor extends WorkerHost {
@@ -60,6 +67,11 @@ export class DigestProcessor extends WorkerHost {
   private async handleSendPersonalDigest(data: SendPersonalDigestJobData): Promise<void> {
     const { userId, type, periodKey } = data;
     const user = await this.userQueryService.findById(userId);
+    const initialGuard = this.scheduledDigestSkipReason(type, user.timezone, periodKey);
+    if (initialGuard) {
+      await this.recordScheduledSkip(type, initialGuard, userId);
+      return;
+    }
     if (user.digestSubscribed === false) {
       this.logger.info('Scheduled digest skipped because the user is unsubscribed', {
         userId,
@@ -91,6 +103,11 @@ export class DigestProcessor extends WorkerHost {
       });
       return;
     }
+    const finalGuard = this.scheduledDigestSkipReason(type, currentUser.timezone, periodKey);
+    if (finalGuard) {
+      await this.recordScheduledSkip(type, finalGuard, userId);
+      return;
+    }
 
     await this.trySend(digest, currentUser.email);
   }
@@ -100,6 +117,58 @@ export class DigestProcessor extends WorkerHost {
       digest.status === DigestStatus.FAILED &&
       (!digest.htmlBody || !digest.textBody || Boolean(digest.buildDebug?.error))
     );
+  }
+
+  private scheduledDigestSkipReason(
+    type: DigestType,
+    timezone?: string | null,
+    periodKey?: string,
+  ): ScheduledDigestSkipReason | null {
+    if (!timezone) return 'timezone_missing';
+    const now = new Date();
+    const periodMatch = new RegExp(`^${type}:(\\d{4})-(\\d{2})-(\\d{2})$`).exec(periodKey ?? '');
+    if (!periodMatch || !this.isValidCalendarDate(periodMatch[1], periodMatch[2], periodMatch[3])) {
+      return 'malformed_period';
+    }
+    const expectedDate = periodKey!.slice(type.length + 1);
+    if (expectedDate !== getLocalDateString(now, timezone)) return 'stale_period';
+
+    const parts = getLocalTimeParts(now, timezone);
+    const allowed =
+      type === DigestType.DAILY
+        ? new Set(['Mon', 'Tue', 'Wed', 'Thu', 'Fri']).has(parts.weekday)
+        : parts.weekday === 'Fri';
+    if (!allowed) return 'outside_delivery_weekday';
+    return null;
+  }
+
+  private isValidCalendarDate(yearText: string, monthText: string, dayText: string): boolean {
+    const year = Number(yearText);
+    const month = Number(monthText);
+    const day = Number(dayText);
+    return (
+      year > 0 &&
+      month >= 1 &&
+      month <= 12 &&
+      day >= 1 &&
+      day <= new Date(Date.UTC(year, month, 0)).getUTCDate()
+    );
+  }
+
+  private async recordScheduledSkip(
+    type: DigestType,
+    reason: ScheduledDigestSkipReason,
+    userId: string | null,
+  ): Promise<void> {
+    this.logger.info('Scheduled digest skipped before delivery', {
+      userId,
+      type,
+      reason,
+    });
+    await this.metricsService.increment('digests_total', {
+      outcome: reason === 'stale_period' ? 'skipped_stale_scheduled' : 'skipped_off_schedule',
+      type,
+    });
   }
 
   private async trySend(digest: Digest, to: string): Promise<void> {
@@ -123,6 +192,14 @@ export class DigestProcessor extends WorkerHost {
     if (digest.status === DigestStatus.SKIPPED_EMPTY) return;
     if (this.isBuildFailedDigest(digest)) {
       throw new Error(`Digest build failed for ${digest.id}`);
+    }
+    const scheduledResendSkip =
+      digest.deliveryMode === DigestDeliveryMode.SCHEDULED
+        ? this.scheduledDigestSkipReason(digest.type, digest.user?.timezone, digest.periodKey)
+        : null;
+    if (scheduledResendSkip) {
+      await this.recordScheduledSkip(digest.type, scheduledResendSkip, digest.userId);
+      return;
     }
     if (
       digest.deliveryMode === DigestDeliveryMode.SCHEDULED &&
