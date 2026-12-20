@@ -31,6 +31,13 @@ import { SourceCoverage } from '../entities/source-coverage.entity';
 import { WebDiscoveryMethod, WebSourceConfig } from '../entities/web-source-config.entity';
 import { DiscoveryResult, SourceDiscoveryService } from './source-discovery.service';
 import { SourceIdentityService } from './source-identity.service';
+import {
+  ARTICLE_FETCH_TIMEOUT_MS,
+  ARTICLE_MAX_RESPONSE_BYTES,
+  hasNonHtmlArticleExtension,
+  getContentType,
+  isHtmlArticleContentType,
+} from '../../common/util/article-ingest.util';
 
 const CANDIDATE_SAMPLE_SIZE = 5;
 
@@ -378,12 +385,22 @@ export class SourceCandidatesService {
     for (const entryUrl of ownedEntryUrls.slice(0, CANDIDATE_SAMPLE_SIZE)) {
       const normalizedEntryUrl = normalizeUrl(entryUrl);
       if (normalizedEntryUrl === normalizedUrl) continue;
+      if (hasNonHtmlArticleExtension(normalizedEntryUrl)) continue;
       try {
         const response = await this.httpService.request<string>({
           method: 'GET',
           url: normalizedEntryUrl,
           responseType: 'text',
+          timeout: ARTICLE_FETCH_TIMEOUT_MS,
+          maxResponseBytes: ARTICLE_MAX_RESPONSE_BYTES,
+          requireHtmlResponse: true,
         });
+        if (
+          (response.url && hasNonHtmlArticleExtension(response.url)) ||
+          !isHtmlArticleContentType(getContentType(response.headers))
+        ) {
+          continue;
+        }
         if (
           (typeof response.status !== 'number' ||
             (response.status >= 200 && response.status < 300)) &&
@@ -844,7 +861,7 @@ export class SourceCandidatesService {
   }
 
   private stringConfigValue(config: Record<string, unknown> | null, key: string): string | null {
-    return typeof config?.[key] === 'string' ? (config[key] as string) : null;
+    return typeof config?.[key] === 'string' ? config[key] : null;
   }
 
   private stringArrayConfigValue(
@@ -852,9 +869,7 @@ export class SourceCandidatesService {
     key: string,
   ): string[] | null {
     const value = config?.[key];
-    return Array.isArray(value) && value.every((item) => typeof item === 'string')
-      ? (value as string[])
-      : null;
+    return Array.isArray(value) && value.every((item) => typeof item === 'string') ? value : null;
   }
 
   private async markRejected(

@@ -25,14 +25,18 @@ export class HttpService {
       retries = this.defaultRetries,
       retryDelay = this.defaultRetryDelay,
       responseType = 'json',
+      maxResponseBytes,
+      requireHtmlResponse = false,
+      optionalArticleIngest = false,
     } = options;
 
     let lastError: Error | null = null;
 
     for (let attempt = 0; attempt <= retries; attempt++) {
+      let timeoutId: ReturnType<typeof setTimeout> | undefined;
       try {
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), timeout);
+        timeoutId = setTimeout(() => controller.abort(), timeout);
 
         const fetchOptions: RequestInit = {
           method,
@@ -51,9 +55,28 @@ export class HttpService {
         }
 
         const response = await fetch(url, fetchOptions);
+        if (requireHtmlResponse) {
+          const contentType = response.headers
+            .get('content-type')
+            ?.split(';', 1)[0]
+            .trim()
+            .toLowerCase();
+          if (
+            contentType &&
+            contentType !== 'text/html' &&
+            contentType !== 'application/xhtml+xml'
+          ) {
+            const error = new Error(`HTTP response is not HTML (${contentType})`) as Error & {
+              status?: number;
+              articleRejection?: boolean;
+            };
+            error.status = response.status;
+            error.articleRejection = true;
+            throw error;
+          }
+        }
+        const responseText = await this.readResponseBody(response, maxResponseBytes);
         clearTimeout(timeoutId);
-
-        const responseText = await response.text();
         let responseData: unknown = responseText;
         if (responseType !== 'text' && responseText.length > 0) {
           try {
@@ -86,6 +109,7 @@ export class HttpService {
 
         return result;
       } catch (error) {
+        if (timeoutId) clearTimeout(timeoutId);
         lastError = error as Error;
         const isLastAttempt = attempt === retries;
 
@@ -93,13 +117,22 @@ export class HttpService {
         const retryable = status === 429 || status === null || status >= 500;
 
         if (isLastAttempt || !retryable) {
-          this.logger.error('HTTP request failed after all retries', {
+          const articleWarning =
+            optionalArticleIngest &&
+            ((status !== null && [403, 404, 429].includes(status)) ||
+              Boolean((lastError as Error & { articleRejection?: boolean }).articleRejection));
+          const meta = {
             url,
             method,
             attempts: attempt + 1,
             status,
             error: lastError.message,
-          });
+          };
+          if (articleWarning) {
+            (lastError as Error & { articleIngestWarningLogged?: boolean }).articleIngestWarningLogged = true;
+            this.logger.warn('HTTP request failed after all retries', meta);
+          }
+          else this.logger.error('HTTP request failed after all retries', meta);
           break;
         } else {
           this.logger.info(`HTTP request failed, retrying (${attempt + 1}/${retries})`, {
@@ -115,6 +148,49 @@ export class HttpService {
     throw lastError;
   }
 
+  private async readResponseBody(response: Response, maxResponseBytes?: number): Promise<string> {
+    if (!maxResponseBytes || maxResponseBytes <= 0 || !response.body?.getReader) {
+      const responseText = await response.text();
+      if (maxResponseBytes && Buffer.byteLength(responseText, 'utf8') > maxResponseBytes) {
+        const error = new Error(`HTTP response body exceeded ${maxResponseBytes} bytes`) as Error & {
+          status?: number;
+          articleRejection?: boolean;
+        };
+        error.status = 413;
+        error.articleRejection = true;
+        throw error;
+      }
+      return responseText;
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    const chunks: string[] = [];
+    let bytesRead = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        bytesRead += value.byteLength;
+        if (bytesRead > maxResponseBytes) {
+          await reader.cancel();
+          const error = new Error(`HTTP response body exceeded ${maxResponseBytes} bytes`) as Error & {
+            status?: number;
+            articleRejection?: boolean;
+          };
+          error.status = 413;
+          error.articleRejection = true;
+          throw error;
+        }
+        chunks.push(decoder.decode(value, { stream: true }));
+      }
+      chunks.push(decoder.decode());
+      return chunks.join('');
+    } finally {
+      reader.releaseLock();
+    }
+  }
+
   async get<T = any>(url: string, headers?: Record<string, string>): Promise<HttpResponse<T>> {
     return this.request<T>({ method: 'GET', url, headers });
   }
@@ -122,7 +198,15 @@ export class HttpService {
   async getText(
     url: string,
     headers?: Record<string, string>,
-    options?: Pick<HttpRequestOptions, 'timeout' | 'retries' | 'retryDelay'>,
+    options?: Pick<
+      HttpRequestOptions,
+      | 'timeout'
+      | 'retries'
+      | 'retryDelay'
+      | 'maxResponseBytes'
+      | 'requireHtmlResponse'
+      | 'optionalArticleIngest'
+    >,
   ): Promise<HttpResponse<string>> {
     return this.request<string>({ method: 'GET', url, headers, responseType: 'text', ...options });
   }

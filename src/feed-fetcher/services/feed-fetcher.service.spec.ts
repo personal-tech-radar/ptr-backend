@@ -190,6 +190,66 @@ describe('FeedFetcherService', () => {
       }));
     });
 
+    it.each([
+      {
+        name: 'redirects to a document URL',
+        response: {
+          status: 200,
+          data: '%PDF-1.7 not parsed',
+          headers: { 'content-type': 'text/html' },
+          url: 'https://example.com/post.pdf',
+        },
+      },
+      {
+        name: 'returns an explicit document Content-Type',
+        response: {
+          status: 200,
+          data: '%PDF-1.7 not parsed',
+          headers: { 'content-type': 'application/pdf' },
+          url: 'https://example.com/post',
+        },
+      },
+    ])('keeps valid RSS content when canonical enrichment %s', async ({ response }) => {
+      const source = buildRssSource();
+      mockSourcesService.findOne.mockResolvedValue(source);
+      mockParseURL.mockResolvedValue({
+        items: [{
+          title: 'RSS fallback article',
+          link: 'https://example.com/post',
+          isoDate: new Date().toISOString(),
+          content: '<p>valid RSS body</p>',
+          contentSnippet: 'valid RSS summary',
+        }],
+      });
+      mockArticlesService.findByUrlHash.mockResolvedValue(null);
+      mockArticlesService.findByTitleHashInLastDays.mockResolvedValue(null);
+      mockHttpService.request.mockResolvedValue(response);
+
+      await service.fetchSource(source.id);
+
+      expect(mockContentExtractionService.extract).not.toHaveBeenCalled();
+      expect(mockArticlesService.create).toHaveBeenCalledWith(expect.objectContaining({
+        rawContent: '<p>valid RSS body</p>',
+        summaryFromFeed: 'valid RSS summary',
+      }));
+    });
+
+    it('drops a definite direct PDF RSS item before any fetch or parse', async () => {
+      const source = buildRssSource();
+      mockSourcesService.findOne.mockResolvedValue(source);
+      mockParseURL.mockResolvedValue({
+        items: [{ title: 'PDF item', link: 'https://example.com/guide.pdf', content: 'pdf feed data' }],
+      });
+      mockArticlesService.findByUrlHash.mockResolvedValue(null);
+      mockArticlesService.findByTitleHashInLastDays.mockResolvedValue(null);
+
+      await service.fetchSource(source.id);
+
+      expect(mockHttpService.request).not.toHaveBeenCalled();
+      expect(mockContentExtractionService.extract).not.toHaveBeenCalled();
+      expect(mockArticlesService.create).not.toHaveBeenCalled();
+    });
+
     it('does not fetch canonical content for dated old or title-duplicate items', async () => {
       const source = buildRssSource();
       mockSourcesService.findOne.mockResolvedValue(source);

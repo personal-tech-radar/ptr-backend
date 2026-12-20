@@ -8,4 +8,10 @@ export interface HttpRequestOptions {
   retryDelay?: number;
   /** Defaults to 'json'. Set to 'text' for non-JSON bodies (HTML, XML, plain text). */
   responseType?: 'json' | 'text';
+  /** Optional byte ceiling for response bodies. Unbounded unless a caller opts in. */
+  maxResponseBytes?: number;
+  /** Opt-in article fetch guard: reject explicit non-HTML content before reading the body. */
+  requireHtmlResponse?: boolean;
+  /** Opt-in logging classification for optional article ingestion only. */
+  optionalArticleIngest?: boolean;
 }

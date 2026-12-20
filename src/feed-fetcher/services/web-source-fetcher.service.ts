@@ -22,6 +22,17 @@ import { SourcesService } from '../../sources/services/sources.service';
 import { Source } from '../../sources/entities/source.entity';
 import { WebSourceConfig } from '../../sources/entities/web-source-config.entity';
 import { QueueService } from '../../queue/services/queue.service';
+import {
+  ARTICLE_FETCH_TIMEOUT_MS,
+  ARTICLE_MAX_RESPONSE_BYTES,
+  hasNonHtmlArticleExtension,
+  getContentType,
+  isHtmlArticleContentType,
+  getHttpStatus,
+  isArticleIngestRejection,
+  isArticleIngestWarningLogged,
+  isOptionalArticleIngestStatus,
+} from '../../common/util/article-ingest.util';
 
 type SourceWithWebConfig = Source & { webConfig?: WebSourceConfig };
 
@@ -155,9 +166,18 @@ export class WebSourceFetcherService {
         const created = await this.tryIngestArticle(source, config, articleUrl);
         if (created) newCount++;
       } catch (err) {
-        this.logger.error(`Failed to process web article from ${source.name}`, err, {
-          url: articleUrl,
-        });
+        if (isArticleIngestWarningLogged(err)) {
+          // HttpService already emitted the single scoped warning.
+        } else if (isOptionalArticleIngestStatus(err) || isArticleIngestRejection(err)) {
+          this.logger.warn(`Failed to process web article from ${source.name}`, {
+            url: articleUrl,
+            status: getHttpStatus(err),
+          });
+        } else {
+          this.logger.error(`Failed to process web article from ${source.name}`, err, {
+            url: articleUrl,
+          });
+        }
       }
     }
 
@@ -218,6 +238,13 @@ export class WebSourceFetcherService {
     articleUrl: string,
   ): Promise<boolean> {
     const normalizedUrl = normalizeUrl(articleUrl);
+    if (hasNonHtmlArticleExtension(normalizedUrl)) {
+      this.logger.warn('Web article rejected before fetch', {
+        url: normalizedUrl,
+        reason: 'non_html_url',
+      });
+      return false;
+    }
     const urlHash = createHash('sha256').update(normalizedUrl).digest('hex');
 
     const existing = await this.articlesService.findByUrlHash(urlHash);
@@ -227,7 +254,27 @@ export class WebSourceFetcherService {
       method: 'GET',
       url: normalizedUrl,
       responseType: 'text',
+      timeout: ARTICLE_FETCH_TIMEOUT_MS,
+      maxResponseBytes: ARTICLE_MAX_RESPONSE_BYTES,
+      requireHtmlResponse: true,
+      optionalArticleIngest: true,
     });
+
+    if (response.url && hasNonHtmlArticleExtension(response.url)) {
+      this.logger.warn('Web article rejected after redirect', {
+        url: normalizedUrl,
+        finalUrl: response.url,
+        reason: 'non_html_redirect',
+      });
+      return false;
+    }
+    if (!isHtmlArticleContentType(getContentType(response.headers))) {
+      this.logger.warn('Web article rejected for non-HTML content type', {
+        url: normalizedUrl,
+        contentType: getContentType(response.headers),
+      });
+      return false;
+    }
 
     const extraction = this.contentExtractionService.extract(
       response.data,
