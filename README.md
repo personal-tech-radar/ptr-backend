@@ -286,7 +286,9 @@ payloads for existing data but are not rendered as current email stream links.
 Interactive saved-article management is separate and requires a normal-user JWT:
 `POST /saved-articles/:articleId`, `DELETE /saved-articles/:articleId`, and
 `GET /saved-articles`. Digest emails use `GET /email-action/:id` with a permanent opaque UUID;
-there is no user ID or reusable authentication secret in the URL.
+there is no user ID or reusable authentication secret in the URL. It returns an empty, uncached
+HTTP 301 to configured `FRONT_APP_URL/radar` with `emailAction=save|useful|not_useful|error`;
+`FRONT_APP_URL` must be an absolute HTTP(S) portal origin without credentials, path, query, or fragment.
 
 ## Source health and administration
 
