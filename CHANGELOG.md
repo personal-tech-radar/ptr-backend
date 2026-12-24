@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-24
+
+- Save, Useful, and Not useful links in digest emails now redirect to the radar after processing.
+  Set `FRONT_APP_URL` to the portal origin. An invalid origin returns HTTP 503 before any action is recorded.
+
 ## 2026-12-17
 
 - Added persisted digest subscription preferences with strict profile API validation and delivery-time opt-out gates.
