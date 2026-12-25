@@ -48,7 +48,11 @@ import {
 import { DigestDirection, DigestItem } from '../entities/digest-item.entity';
 import { Digest, DigestDeliveryMode, DigestStatus, DigestType } from '../entities/digest.entity';
 import { DigestDeliveryFact } from '../entities/digest-delivery-fact.entity';
-import { AiDigestService, PersonalDigestBatchCandidate } from './ai-digest.service';
+import {
+  AiDigestService,
+  PersonalDigestBatchCandidate,
+  PersonalDigestBatchOptions,
+} from './ai-digest.service';
 import { DigestEmailItem, EmailTemplateService } from './email-template.service';
 import { getDigestCandidateThresholds } from '../digest-config';
 
@@ -119,6 +123,7 @@ export class PersonalDigestBuilderService {
       };
       subjectDate?: string;
       weeklyPreviewDigestIds?: string[];
+      aiBatchOptions?: PersonalDigestBatchOptions;
     } = {},
   ): Promise<Digest> {
     const deliveryMode = delivery.mode ?? DigestDeliveryMode.SCHEDULED;
@@ -197,6 +202,7 @@ export class PersonalDigestBuilderService {
         periodStart,
         periodEnd,
         weeklyDirections,
+        delivery.aiBatchOptions,
       );
     } catch (error) {
       const statistics = await this.buildStatistics(periodStart, periodEnd, 0);
@@ -613,6 +619,7 @@ export class PersonalDigestBuilderService {
     periodStart: Date,
     periodEnd: Date,
     historicalDirections: Map<string, DigestDirection>,
+    aiBatchOptions?: PersonalDigestBatchOptions,
   ): Promise<{
     items: Array<
       PersonalDigestScoredCandidate & { direction: DigestDirection; isCandidate?: boolean }
@@ -696,6 +703,7 @@ export class PersonalDigestBuilderService {
         periodEnd: periodEnd.toISOString(),
         timezone: user.timezone!,
       },
+      aiBatchOptions,
     );
     const selectedDirections = new Map<string, DigestDirection>();
     for (const articleId of batch.discoverArticleIds)

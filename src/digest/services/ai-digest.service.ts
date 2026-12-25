@@ -1,6 +1,6 @@
 import { Injectable, OnModuleInit } from '@nestjs/common';
 import { readFileSync } from 'fs';
-import OpenAI from 'openai';
+import OpenAI, { APIConnectionError } from 'openai';
 import { ChatCompletion } from 'openai/resources/chat/completions';
 import * as path from 'path';
 import { LoggingService } from '../../common/logging/logging.service';
@@ -46,6 +46,13 @@ export interface PersonalDigestBatchWindow {
   timezone: string;
 }
 
+export interface PersonalDigestBatchOptions {
+  /** Scheduled Weekly gets one same-request retry for provider transport failures. */
+  retryTransportErrors?: boolean;
+}
+
+const WEEKLY_TRANSPORT_RETRY_DELAY_MS = 1_000;
+
 @Injectable()
 export class AiDigestService implements OnModuleInit {
   private readonly logger = new LoggingService(AiDigestService.name);
@@ -77,6 +84,7 @@ export class AiDigestService implements OnModuleInit {
     candidates: PersonalDigestBatchCandidate[],
     limits: { discover: number; protect: number },
     window: PersonalDigestBatchWindow,
+    options: PersonalDigestBatchOptions = {},
   ): Promise<PersonalDigestBatchResponse> {
     if (candidates.length === 0)
       return { discoverArticleIds: [], protectArticleIds: [], intro: '' };
@@ -120,8 +128,21 @@ export class AiDigestService implements OnModuleInit {
         },
       },
     });
+    const requestBody = request(input);
     let response: ChatCompletion;
-    response = (await this.openai.chat.completions.create(request(input))) as ChatCompletion;
+    let attempt = 1;
+    try {
+      response = (await this.openai.chat.completions.create(requestBody)) as ChatCompletion;
+    } catch (error) {
+      if (!options.retryTransportErrors || !(error instanceof APIConnectionError)) throw error;
+      this.logger.warn('Retrying Weekly digest assembly after an OpenAI transport failure', {
+        operation: `digest-assembly:${type}`,
+        retryDelayMs: WEEKLY_TRANSPORT_RETRY_DELAY_MS,
+      });
+      await new Promise((resolve) => setTimeout(resolve, WEEKLY_TRANSPORT_RETRY_DELAY_MS));
+      attempt = 2;
+      response = (await this.openai.chat.completions.create(requestBody)) as ChatCompletion;
+    }
     const parsed = completionJson<Record<string, unknown>>(response, 'Personal digest assembly');
     const discover = validateIndexes(
       parsed.discoverCandidateIndexes,
@@ -146,7 +167,7 @@ export class AiDigestService implements OnModuleInit {
       outcome: 'model',
       model: response.model ?? this.model,
       usage: response.usage ?? null,
-      attempt: 1,
+      attempt,
     });
     return { discoverArticleIds: discover, protectArticleIds: protect, intro };
   }

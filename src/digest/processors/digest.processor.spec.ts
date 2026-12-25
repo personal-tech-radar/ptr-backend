@@ -69,7 +69,7 @@ describe('DigestProcessor', () => {
     expect(mockDigestQueryService.markSent).toHaveBeenCalledWith('digest-1', user.email);
   });
 
-  it('builds the weekly digest for a send-personal-digest weekly job', async () => {
+  it('sends exactly one email when scheduled Weekly assembly recovers', async () => {
     jest.setSystemTime(new Date('2026-08-07T12:00:00Z'));
     mockDigestBootstrapService.buildWeeklyDigest.mockResolvedValue(digest);
 
@@ -83,6 +83,23 @@ describe('DigestProcessor', () => {
       'weekly:2026-08-07',
     );
     expect(mockMailService.sendDigest).toHaveBeenCalledWith(digest, user.email);
+    expect(mockMailService.sendDigest).toHaveBeenCalledTimes(1);
+    expect(mockDigestQueryService.markSent).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends zero emails when scheduled Weekly assembly is exhausted', async () => {
+    jest.setSystemTime(new Date('2026-08-07T12:00:00Z'));
+    mockDigestBootstrapService.buildWeeklyDigest.mockRejectedValue(new Error('provider failure'));
+
+    await expect(
+      processor.process({
+        name: 'send-personal-digest',
+        data: { userId: 'user-1', type: DigestType.WEEKLY, periodKey: 'weekly:2026-08-07' },
+      } as any),
+    ).rejects.toThrow('provider failure');
+
+    expect(mockMailService.sendDigest).not.toHaveBeenCalled();
+    expect(mockDigestQueryService.markSent).not.toHaveBeenCalled();
   });
 
   it('finalizes an unsubscribed queued Daily job without building or sending', async () => {

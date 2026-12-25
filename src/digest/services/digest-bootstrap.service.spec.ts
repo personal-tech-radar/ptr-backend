@@ -89,6 +89,7 @@ describe('DigestBootstrapService', () => {
       mockUser,
       DigestType.WEEKLY,
       undefined,
+      { aiBatchOptions: { retryTransportErrors: true } },
     );
   });
 
