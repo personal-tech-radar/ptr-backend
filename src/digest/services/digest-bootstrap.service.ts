@@ -17,7 +17,9 @@ export class DigestBootstrapService {
 
   async buildWeeklyDigest(userId: string, periodKey?: string): Promise<Digest> {
     const user = await this.userQueryService.findById(userId);
-    return this.personalDigestBuilderService.buildForUser(user, DigestType.WEEKLY, periodKey);
+    return this.personalDigestBuilderService.buildForUser(user, DigestType.WEEKLY, periodKey, {
+      aiBatchOptions: { retryTransportErrors: true },
+    });
   }
 
   async buildAdministratorPreview(

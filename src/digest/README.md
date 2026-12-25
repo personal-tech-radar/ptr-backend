@@ -16,9 +16,13 @@ local delivery weekday before building and immediately before mailing; a delayed
 recorded as a valid skipped outcome and never invokes the model or mail provider. Administrator
 previews and replays use a separate delivery mode and are not blocked by this guard. Delivery
 retries reuse the same digest and permanent action identifiers.
-The scheduled BullMQ job has one attempt: a Monday provider or mail failure is terminal for that
-scheduled issue and does not create eventual coverage after midnight; recovery must use the
-existing explicit replay/resend operations rather than an implicit new retry process.
+The scheduled BullMQ job has one attempt. Scheduled Weekly assembly has one additional retry for
+an OpenAI transport or timeout failure, using the identical request after a bounded one-second
+delay. Each OpenAI request has a 60-second timeout; a persistent transport failure is terminal and
+is stored as a failed issue. Daily assembly, administrator previews, malformed or empty responses,
+and mail delivery do not use this provider retry. A successful recovery still produces one
+persisted digest and one email. Other recovery remains available through the explicit replay/resend
+operations rather than an implicit new scheduled job.
 
 ## Invariants and extension
 
@@ -51,10 +55,11 @@ fuzzy matching or UUID mutation. See the provider's [structured outputs document
 Mapped selections are validated against the supplied set, independent section limits, and exact
 source and technology rules. Daily model guidance prefers at most two candidate-source publications
 per section, but runtime validation applies no hard candidate quota. Weekly keeps its historical
-direction and has no extra candidate quota. A provider/API error or malformed
-response is an explicit terminal failure, not a synthetic successful empty result; there is no
-repair request, extra retry, or input cap. SDK retries are disabled and the BullMQ job has one
-attempt.
+direction and has no extra candidate quota. A provider/API error or malformed response is an
+explicit terminal failure, not a synthetic successful empty result; there is no repair request or
+input cap. SDK retries are disabled. The only provider retry is the one-second same-request retry
+for scheduled Weekly transport/timeout failures described above; malformed responses remain
+terminal. The BullMQ job still has one attempt.
 
 ## Immutable sent archive
 
